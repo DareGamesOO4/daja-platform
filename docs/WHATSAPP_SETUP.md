@@ -132,7 +132,7 @@ To unsubscribe from this watch, send STOP WATCH {{5}}.
 
 ### daja_price_regular_increase_coupon_v1 — Marketing
 
-Serbian, numeričke promenljive, Header Image. Dugme **Pogledaj sat** je dinamički URL sa osnovom `https://dajashop.rs/`.
+Serbian, numeričke promenljive, Header Image. Dugme **Kopiraj kod ponude** je na indeksu 0. Dugme **Pogledaj sat** je na indeksu 1 i koristi dinamički URL sa osnovom `https://dajashop.rs/`.
 
 ```text
 DajaShop — lični kupon za sat sa liste želja
@@ -177,7 +177,7 @@ WHATSAPP_WEBHOOK_VERIFY_TOKEN=<nasumicna tajna najmanje 32 znaka>
 WHATSAPP_OTP_SECRET=<zasebna nasumicna tajna najmanje 32 znaka>
 WHATSAPP_OTP_TEMPLATE_NAME=daja_verification_v1
 WHATSAPP_NEWSLETTER_TEMPLATE=daja_newsletter_v2
-WHATSAPP_PRICE_TEMPLATE=daja_price_change_v2
+WHATSAPP_PRICE_TEMPLATE=daja_price_change_v1
 WHATSAPP_PRICE_CHANGE_V2_APPROVED=false
 WHATSAPP_SALE_START_TEMPLATE_APPROVED=false
 WHATSAPP_STOCK_TEMPLATE=daja_back_in_stock_v1

@@ -26,6 +26,7 @@ interface OrderAlert {
 }
 
 const storefront = 'https://dajashop.rs';
+const textOrderTemplate = 'daja_nova_porudzbina';
 const maxPhotos = 16;
 const maxPhotoBytes = 8 * 1024 * 1024;
 const internalTemplates = {
@@ -293,38 +294,46 @@ export class OrderWhatsAppService implements OnModuleInit, OnModuleDestroy {
   }
 
   private async deliver(order: OrderAlert) {
-    const graph = `https://graph.facebook.com/${this.config.WHATSAPP_GRAPH_API_VERSION}/${this.config.WHATSAPP_PHONE_NUMBER_ID}`;
-    const authorization = `Bearer ${this.config.WHATSAPP_ACCESS_TOKEN}`;
+    const { WHATSAPP_ORDER_ALERT_PHONE: phone, WHATSAPP_ORDER_ALERT_TEMPLATE: template,
+      WHATSAPP_ORDER_ALERT_LANGUAGE: fallbackLanguage } = this.config;
     let stage: 'preparing' | 'sending' = 'preparing';
     let state = 'unknown';
     let code: string | null = 'no_ack';
     let providerId: string | null = null;
     try {
-      const origin = new URL(this.config.MEDIA_PUBLIC_BASE_URL || 'https://cdn.dajashop.rs').origin;
-      const image = await orderImage(order, origin);
-      const values = templateValues(order);
-      const form = new FormData();
-      form.append('messaging_product', 'whatsapp');
-      form.append('file', new Blob([Uint8Array.from(image)], { type: 'image/jpeg' }), 'daja-porudzbina.jpg');
-      const uploaded = await fetch(`${graph}/media`, {
-        method: 'POST', headers: { Authorization: authorization }, body: form, signal: AbortSignal.timeout(15_000)
-      });
-      const media = await uploaded.json() as { id?: string; error?: { code?: number } };
-      if (!uploaded.ok || !media.id) {
-        code = String(media.error?.code ?? `media_http_${uploaded.status}`);
-        state = uploaded.status === 429 || uploaded.status >= 500 ? 'queued' : 'failed';
-      } else {
+      let mediaId: string | undefined;
+      // The approved DAJA template carries eight body values and has no header.
+      // A custom template can still use the original image-and-text layout.
+      if (template !== textOrderTemplate) {
+        const origin = new URL(this.config.MEDIA_PUBLIC_BASE_URL || 'https://cdn.dajashop.rs').origin;
+        const image = await orderImage(order, origin);
+        const form = new FormData();
+        form.append('messaging_product', 'whatsapp');
+        form.append('file', new Blob([Uint8Array.from(image)], { type: 'image/jpeg' }), 'daja-porudzbina.jpg');
+        const graph = `https://graph.facebook.com/${this.config.WHATSAPP_GRAPH_API_VERSION}/${this.config.WHATSAPP_PHONE_NUMBER_ID}`;
+        const uploaded = await fetch(`${graph}/media`, {
+          method: 'POST', headers: { Authorization: `Bearer ${this.config.WHATSAPP_ACCESS_TOKEN}` },
+          body: form, signal: AbortSignal.timeout(15_000)
+        });
+        const media = await uploaded.json() as { id?: string; error?: { code?: number } };
+        if (uploaded.ok && media.id) {
+          mediaId = media.id;
+        } else {
+          code = String(media.error?.code ?? `media_http_${uploaded.status}`);
+          state = uploaded.status === 429 || uploaded.status >= 500 ? 'queued' : 'failed';
+        }
+      }
+      if (template === textOrderTemplate || mediaId) {
+        const values = templateValues(order);
         const claim = await this.db.pool.query(`UPDATE order_whatsapp_alerts a SET state = 'sending', updated_at = now()
           WHERE a.order_id = $1 AND a.attempts = $2 AND a.state = 'preparing'
             AND EXISTS (SELECT 1 FROM orders WHERE id = a.order_id AND deleted_at IS NULL)`, [order.order_id, order.attempts]);
         if (!claim.rowCount) return;
         stage = 'sending';
         const components = [
-          { type: 'header', parameters: [{ type: 'image', image: { id: media.id } }] },
+          ...(mediaId ? [{ type: 'header', parameters: [{ type: 'image', image: { id: mediaId } }] }] : []),
           { type: 'body', parameters: values.map(text => ({ type: 'text', text })) }
         ];
-        const { WHATSAPP_ORDER_ALERT_PHONE: phone, WHATSAPP_ORDER_ALERT_TEMPLATE: template,
-          WHATSAPP_ORDER_ALERT_LANGUAGE: fallbackLanguage } = this.config;
         ({ state, code, providerId } = await this.sendTemplate(phone, template, 'sr', components));
         if (code === '132001' && state === 'failed' && fallbackLanguage !== 'sr') {
           ({ state, code, providerId } = await this.sendTemplate(phone, template, fallbackLanguage, components));

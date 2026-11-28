@@ -1,7 +1,7 @@
 import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 import { Inject, Injectable, type OnModuleInit, type OnModuleDestroy } from '@nestjs/common';
 import type { AppConfig } from '@daja/config';
-import { TransactionManager, WISHLIST_PRICE_COUPON_CONSENT, WISHLIST_PRICE_COUPON_TEMPLATE, type Database, type DbClient } from '@daja/database';
+import { ProductAlertDispatcher, TransactionManager, WISHLIST_PRICE_COUPON_CONSENT, WISHLIST_PRICE_COUPON_TEMPLATE, type Database, type DbClient } from '@daja/database';
 import type { Logger } from '@daja/observability';
 import { ValidationFailedError } from '@daja/security';
 import { z } from 'zod';
@@ -11,7 +11,10 @@ import { whatsappPreferenceCommand } from './whatsapp-preference-command.js';
 import { fetchWhatsAppJpeg } from './order-whatsapp.service.js';
 
 const NEWSLETTER_TEMPLATE = 'daja_newsletter_v2';
+const LEGACY_NEWSLETTER_TEMPLATE = 'daja_newsletter_v1';
+const NEWSLETTER_TEMPLATES = [NEWSLETTER_TEMPLATE, LEGACY_NEWSLETTER_TEMPLATE];
 const PRICE_TEMPLATE = 'daja_price_change_v2';
+const LEGACY_PRICE_TEMPLATE = 'daja_price_change_v1';
 const REGULAR_DECREASE_TEMPLATE = 'daja_price_regular_decrease_v1';
 const SALE_START_TEMPLATE = 'daja_price_sale_start_v1';
 const WHATSAPP_NOTICE_VERSION = 'whatsapp-preferences-v2';
@@ -25,6 +28,17 @@ function newsletterLinkSuffix(value: string) {
   } catch {
     return undefined;
   }
+}
+
+function textTemplateComponents(name: string, language: string, parameters: string[]) {
+  const values = NEWSLETTER_TEMPLATES.includes(name) ? parameters.slice(0, 1)
+    : name === LEGACY_PRICE_TEMPLATE ? parameters.slice(0, 4) : parameters;
+  const body = { type: 'body', parameters: values.map(text => ({ type: 'text', text })) };
+  if (name !== NEWSLETTER_TEMPLATE) return [body];
+  if (language === 'sr') return [body, { type: 'button', sub_type: 'url', index: '0',
+    parameters: [{ type: 'text', text: parameters[1] || 'catalog' }] }];
+  return [body, ...['STOP NEWS', 'STOP ALL'].map((payload, index) => ({ type: 'button', sub_type: 'quick_reply',
+    index: String(index), parameters: [{ type: 'payload', payload }] }))];
 }
 
 type VerifiedAccount = { customerId: string; organizationId: string };
@@ -56,6 +70,7 @@ export class WhatsAppNotificationsService implements OnModuleInit, OnModuleDestr
   private timer: ReturnType<typeof setTimeout> | undefined;
   private stopped = false;
   private nextHistoryCleanup = 0;
+  private nextCouponScan = 0;
   constructor(@Inject(CONFIG) private readonly config: AppConfig,
     @Inject(DATABASE) private readonly db: Database,
     @Inject(LOGGER) private readonly logger: Logger,
@@ -64,14 +79,16 @@ export class WhatsAppNotificationsService implements OnModuleInit, OnModuleDestr
   available() {
     const c = this.config;
     return c.WHATSAPP_NOTIFICATIONS_ENABLED && c.WHATSAPP_NOTIFICATION_TEMPLATES_APPROVED &&
-      c.WHATSAPP_NEWSLETTER_TEMPLATE === NEWSLETTER_TEMPLATE &&
+      NEWSLETTER_TEMPLATES.includes(c.WHATSAPP_NEWSLETTER_TEMPLATE) &&
       Boolean(c.PUBLIC_ORGANIZATION_ID && c.WHATSAPP_ACCESS_TOKEN && c.WHATSAPP_PHONE_NUMBER_ID &&
         c.WHATSAPP_GRAPH_API_VERSION && c.WHATSAPP_BUSINESS_PHONE && c.WHATSAPP_APP_SECRET.length >= 32 &&
         c.WHATSAPP_WEBHOOK_VERIFY_TOKEN.length >= 32);
   }
 
-  private genericPriceAvailable() {
-    return this.config.WHATSAPP_PRICE_CHANGE_V2_APPROVED && this.config.WHATSAPP_PRICE_TEMPLATE === PRICE_TEMPLATE;
+  private genericPriceTemplate() {
+    const name = this.config.WHATSAPP_PRICE_TEMPLATE;
+    if (name === PRICE_TEMPLATE && this.config.WHATSAPP_PRICE_CHANGE_V2_APPROVED) return PRICE_TEMPLATE;
+    return name === LEGACY_PRICE_TEMPLATE || name === PRICE_TEMPLATE ? LEGACY_PRICE_TEMPLATE : null;
   }
 
   wishlistCouponsAvailable() {
@@ -274,14 +291,24 @@ export class WhatsAppNotificationsService implements OnModuleInit, OnModuleDestr
       return reply(`Vaša praćenja cena\n${list}\nZa odjavu pošaljite STOP SAT <šifra>.${rows.rows.length > 10 ? ` Sledeća strana: MOJI SATOVI ${command.page + 1}.` : ''}`,
         `Your price alerts\n${list}\nTo unsubscribe, send STOP WATCH <code>.${rows.rows.length > 10 ? ` Next page: MY WATCHES ${command.page + 1}.` : ''}`);
     }
-    if (command.kind === 'watch') {
+    const stopTarget = command.kind === 'newsletter' && command.legacyEligible
+      ? (await client.query<{ id: string; template_name: string; notice_version: string | null }>(`
+        SELECT s.id,d.template_name,s.notice_version FROM whatsapp_deliveries d
+        JOIN whatsapp_subscriptions s ON s.id=d.subscription_id
+        WHERE s.organization_id=$1 AND s.phone=$2 AND d.kind='template' AND d.provider_id IS NOT NULL
+          AND d.state<>'failed' AND COALESCE(d.attempted_at,d.created_at)<=$3
+          AND ($4::text IS NULL OR d.provider_id=$4)
+        ORDER BY COALESCE(d.attempted_at,d.created_at) DESC,d.id DESC LIMIT 1`,
+      [this.org(),phone,before,contextId ?? null])).rows[0] : undefined;
+    const legacyWatchId = stopTarget?.template_name === LEGACY_PRICE_TEMPLATE && stopTarget.notice_version === WHATSAPP_NOTICE_VERSION
+      ? stopTarget.id : undefined;
+    if (command.kind === 'watch' || legacyWatchId) {
       const code = 'code' in command ? command.code : null;
-      const target = await client.query<{ id: string }>(`SELECT s.id FROM whatsapp_subscriptions s
+      const id = legacyWatchId ?? (await client.query<{ id: string }>(`SELECT s.id FROM whatsapp_subscriptions s
         WHERE s.organization_id=$1 AND s.phone=$2 AND s.purpose='price_change'
           AND (($3::text IS NOT NULL AND s.watch_code::text=$3) OR
             ($3::text IS NULL AND EXISTS (SELECT 1 FROM whatsapp_deliveries d WHERE d.subscription_id=s.id AND d.provider_id=$4)))`,
-        [this.org(),phone,code,contextId ?? null]);
-      const id = target.rows[0]?.id;
+        [this.org(),phone,code,contextId ?? null])).rows[0]?.id;
       if (!id) return reply('Sat nije pronađen. Pošaljite MOJI SATOVI da vidite šifre.', 'Watch not found. Send MY WATCHES for your codes.');
       const revoked = await this.revokeByCommand(client,phone,before,'price_change',id);
       return revoked
@@ -398,15 +425,23 @@ export class WhatsAppNotificationsService implements OnModuleInit, OnModuleDestr
 
   async campaign(organizationId: string, campaignId: string, text: string, language: 'sr' | 'en', link?: string) {
     if (!this.available() || organizationId !== this.org()) throw new ValidationFailedError(unavailable);
-    const parameters = [text];
-    if (language === 'sr') {
+    const template = this.config.WHATSAPP_NEWSLETTER_TEMPLATE;
+    const parameters = [text.replace(/\s+/g, ' ').trim()];
+    if (template === NEWSLETTER_TEMPLATE && language === 'sr') {
       const explicit = link ? newsletterLinkSuffix(link) : undefined;
       if (link && !explicit) throw new ValidationFailedError('Unesite važeći link sa sajta https://dajashop.rs.');
       const embedded = text.match(/https?:\/\/[^\s<>"']+/gi)?.map(value => newsletterLinkSuffix(value.replace(/[.,!;:)\]]+$/, ''))).find(Boolean);
       parameters.push(explicit || embedded || 'catalog');
+    } else if (template === LEGACY_NEWSLETTER_TEMPLATE && link) {
+      const suffix = newsletterLinkSuffix(link);
+      if (!suffix) throw new ValidationFailedError('Unesite važeći link sa sajta https://dajashop.rs.');
+      const body = parameters[0] + ' ' + NEWSLETTER_LINK_ORIGIN + '/' + suffix;
+      if (body.length > 800) throw new ValidationFailedError('Tekst i link zajedno mogu imati najviše 800 znakova.');
+      parameters[0] = body;
     }
     const previousContentHash = hash(language + ':' + text);
-    const contentHash = language === 'sr' ? hash(JSON.stringify([language, ...parameters])) : previousContentHash;
+    const contentHash = language === 'sr' || (template === LEGACY_NEWSLETTER_TEMPLATE && link)
+      ? hash(JSON.stringify([language, ...parameters])) : previousContentHash;
     return this.transaction(async client => {
     await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))', ['wa-campaign:' + organizationId]);
     const duplicate = await client.query(`SELECT 1 FROM whatsapp_campaigns
@@ -429,7 +464,7 @@ export class WhatsAppNotificationsService implements OnModuleInit, OnModuleDestr
         ORDER BY phone, confirmed_at DESC, id
       ) recipients
       ON CONFLICT(dedupe_key) DO NOTHING RETURNING id`,
-      [organizationId, 'campaign:' + campaignId, this.config.WHATSAPP_NEWSLETTER_TEMPLATE, JSON.stringify(parameters), language]);
+      [organizationId, 'campaign:' + campaignId, template, JSON.stringify(parameters), language]);
     return { queued: result.rowCount ?? 0 };
     });
   }
@@ -474,6 +509,12 @@ export class WhatsAppNotificationsService implements OnModuleInit, OnModuleDestr
       await this.expireHistory().catch(() => this.logger.warn('WhatsApp history cleanup failed'));
     }
     if (!this.available()) return;
+    const genericPrice = this.genericPriceTemplate();
+    if (this.wishlistCouponsAvailable() && Date.now() >= this.nextCouponScan) {
+      this.nextCouponScan = Date.now() + 60_000;
+      await this.transaction(client => ProductAlertDispatcher.queueDueWishlistPriceCoupons(client, this.org()))
+        .catch(() => this.logger.warn('WhatsApp wishlist coupon scan failed'));
+    }
     if (this.config.WHATSAPP_WISHLIST_PRICE_COUPONS_ENABLED) await this.activateDeliveredCoupon(this.db.pool);
     await this.db.pool.query(`UPDATE whatsapp_deliveries d SET state=s.state,error_code=s.error_code,updated_at=now()
       FROM whatsapp_delivery_statuses s WHERE d.provider_id=s.provider_id AND
@@ -514,7 +555,7 @@ export class WhatsAppNotificationsService implements OnModuleInit, OnModuleDestr
           }
           const sale = priceChanged && this.config.WHATSAPP_SALE_START_TEMPLATE_APPROVED &&
             p.sale_id && p.sale_end && Number(p.price) < Number(s.last_price);
-          let template = stock ? this.config.WHATSAPP_STOCK_TEMPLATE : this.genericPriceAvailable() ? PRICE_TEMPLATE : null;
+          let template = stock ? this.config.WHATSAPP_STOCK_TEMPLATE : genericPrice;
           let event = stock ? 'stock' : 'price:' + s.last_price + ':' + p.price + ':' + s.updated_at.toISOString();
           if (regularDecrease) {
             template = REGULAR_DECREASE_TEMPLATE;
@@ -538,17 +579,17 @@ export class WhatsAppNotificationsService implements OnModuleInit, OnModuleDestr
     await this.transaction(async client => {
       const picked = await client.query<{ id: string; subscription_id: string; phone: string; language: string; template_name: string; kind: string; parameters: string[]; alert_price_amount: string | null; alert_sale_id: string | null }>(
         `SELECT d.id,d.subscription_id,s.phone,
-         COALESCE(d.delivery_language,CASE WHEN d.template_name=$3 THEN s.language ELSE 'sr' END) AS language,
+         COALESCE(d.delivery_language,CASE WHEN d.template_name=ANY($3::text[]) THEN s.language ELSE 'sr' END) AS language,
          d.template_name,d.kind,d.parameters,d.alert_price_amount,d.alert_sale_id FROM whatsapp_deliveries d
          JOIN whatsapp_subscriptions s ON s.id=d.subscription_id WHERE d.state='queued' AND s.organization_id=$1
          AND s.active AND s.revoked_at IS NULL AND s.confirmed_at IS NOT NULL
          AND d.send_after<=now() AND d.expires_at>now()
          AND (d.kind='text' OR d.template_name=ANY($2::text[]))
          ORDER BY d.created_at LIMIT 1 FOR UPDATE OF d SKIP LOCKED`,
-        [this.org(),[NEWSLETTER_TEMPLATE,REGULAR_DECREASE_TEMPLATE,this.config.WHATSAPP_STOCK_TEMPLATE,
-          ...(this.genericPriceAvailable() ? [PRICE_TEMPLATE] : []),
+        [this.org(),[...NEWSLETTER_TEMPLATES,REGULAR_DECREASE_TEMPLATE,this.config.WHATSAPP_STOCK_TEMPLATE,
+          ...(genericPrice ? [genericPrice] : []),
           ...(this.config.WHATSAPP_SALE_START_TEMPLATE_APPROVED ? [SALE_START_TEMPLATE] : []),
-          ...(this.wishlistCouponsAvailable() ? [WISHLIST_PRICE_COUPON_TEMPLATE] : [])], NEWSLETTER_TEMPLATE]);
+          ...(this.wishlistCouponsAvailable() ? [WISHLIST_PRICE_COUPON_TEMPLATE] : [])], NEWSLETTER_TEMPLATES]);
       const item = picked.rows[0];
       if (!item) return;
       await client.query(`UPDATE whatsapp_deliveries SET state='sending',delivery_language=$2,updated_at=now() WHERE id=$1`, [item.id,item.language]);
@@ -577,14 +618,8 @@ export class WhatsAppNotificationsService implements OnModuleInit, OnModuleDestr
         }
         if (item.kind === 'template' && !await this.reserveDelivery(client, item, subscription.variant_id)) return;
         let state = 'unknown'; let providerId: string | null = null; let errorCode: string | null = null;
+        let templateName = item.template_name;
         try {
-          const hasNewsletterLink = item.template_name === NEWSLETTER_TEMPLATE && item.language === 'sr';
-          const buttonPayloads = item.template_name === NEWSLETTER_TEMPLATE && !hasNewsletterLink ? ['STOP NEWS','STOP ALL'] : [];
-          const buttons = buttonPayloads.map((payload, index) => ({ type: 'button', sub_type: 'quick_reply',
-            index: String(index), parameters: [{ type: 'payload', payload }] }));
-          const bodyParameters = hasNewsletterLink ? item.parameters.slice(0, 1) : item.parameters;
-          const linkButton = hasNewsletterLink ? [{ type: 'button', sub_type: 'url', index: '0',
-            parameters: [{ type: 'text', text: item.parameters[1] || 'catalog' }] }] : [];
           const coupon = item.template_name === WISHLIST_PRICE_COUPON_TEMPLATE
             ? await this.prepareWishlistCoupon(client, item.id, item.parameters) : null;
           if (item.template_name === WISHLIST_PRICE_COUPON_TEMPLATE && !coupon) {
@@ -602,22 +637,35 @@ export class WhatsAppNotificationsService implements OnModuleInit, OnModuleDestr
             await client.query(`UPDATE whatsapp_deliveries SET state='cancelled',error_code='outdated_price',updated_at=now() WHERE id=$1`, [item.id]);
             return;
           }
-          const response = await fetch(`https://graph.facebook.com/${this.config.WHATSAPP_GRAPH_API_VERSION}/${this.config.WHATSAPP_PHONE_NUMBER_ID}/messages`, {
-            method: 'POST', redirect: 'error', signal: AbortSignal.timeout(10_000),
-            headers: { Authorization: 'Bearer ' + this.config.WHATSAPP_ACCESS_TOKEN, 'Content-Type': 'application/json' },
-            body: JSON.stringify({ messaging_product: 'whatsapp', to: item.phone.slice(1), ...(item.kind === 'text'
-              ? { type: 'text', text: { body: item.parameters[0] } }
-              : { type: 'template', template: {
-              name: item.template_name, language: { code: item.language },
-              components: coupon ?? priceComponents ?? [{ type: 'body', parameters: bodyParameters.map(text => ({ type: 'text', text })) }, ...linkButton, ...buttons]
-            } }) })
-          });
-          const data = await response.json() as { messages?: Array<{ id?: string }>; error?: { code?: number } };
+          const send = async (name: string) => {
+            const response = await fetch(`https://graph.facebook.com/${this.config.WHATSAPP_GRAPH_API_VERSION}/${this.config.WHATSAPP_PHONE_NUMBER_ID}/messages`, {
+              method: 'POST', redirect: 'error', signal: AbortSignal.timeout(10_000),
+              headers: { Authorization: 'Bearer ' + this.config.WHATSAPP_ACCESS_TOKEN, 'Content-Type': 'application/json' },
+              body: JSON.stringify({ messaging_product: 'whatsapp', to: item.phone.slice(1), ...(item.kind === 'text'
+                ? { type: 'text', text: { body: item.parameters[0] } }
+                : { type: 'template', template: { name, language: { code: item.language },
+                  components: coupon ?? priceComponents ?? textTemplateComponents(name,item.language,item.parameters) } }) })
+            });
+            const data = await response.json() as { messages?: Array<{ id?: string }>; error?: { code?: number } };
+            return { response, data };
+          };
+          let { response, data } = await send(templateName);
+          // A missing template is a definitive rejection. Preserve the no-retry rule for ambiguous responses.
+          if (templateName === PRICE_TEMPLATE && response.status >= 400 && response.status < 500 &&
+              data.error?.code === 132001) {
+            if (stalePrice(await this.product(client, subscription.variant_id!))) {
+              await client.query(`UPDATE whatsapp_deliveries SET state='cancelled',error_code='outdated_price',updated_at=now() WHERE id=$1`, [item.id]);
+              return;
+            }
+            templateName = LEGACY_PRICE_TEMPLATE;
+            ({ response, data } = await send(templateName));
+          }
           providerId = data.messages?.[0]?.id ?? null;
           state = response.ok && providerId ? 'accepted' : response.status >= 400 && response.status < 500 && data.error?.code ? 'failed' : 'unknown';
           errorCode = data.error?.code?.toString() ?? null;
         } catch { errorCode = 'ambiguous_provider_response'; }
-        await client.query(`UPDATE whatsapp_deliveries SET state=$2,provider_id=$3,error_code=$4,updated_at=now() WHERE id=$1`, [item.id,state,providerId,errorCode]);
+        await client.query(`UPDATE whatsapp_deliveries SET state=$2,provider_id=$3,error_code=$4,
+          template_name=$5,updated_at=now() WHERE id=$1`, [item.id,state,providerId,errorCode,templateName]);
         if (state === 'accepted' && providerId && item.template_name === WISHLIST_PRICE_COUPON_TEMPLATE) {
           await this.activateDeliveredCoupon(client, providerId);
         }
@@ -643,8 +691,8 @@ export class WhatsAppNotificationsService implements OnModuleInit, OnModuleDestr
   }
 
   private async prepareWishlistCoupon(client: DbClient, id: string, parameters: Array<string | number>) {
-    const match = (await client.query<{ promotion_id: string; product_id: string; slug: string }>(`
-      SELECT coupon.promotion_id,p.id AS product_id,p.slug
+    const match = (await client.query<{ promotion_id: string; product_id: string; slug: string; code: string }>(`
+      SELECT coupon.promotion_id,p.id AS product_id,p.slug,code.code
       FROM wishlist_price_coupons coupon
       JOIN product_regular_price_alert_events e ON e.id=coupon.price_event_id
       JOIN whatsapp_deliveries d ON d.id=coupon.delivery_id JOIN whatsapp_subscriptions s ON s.id=d.subscription_id
@@ -673,15 +721,20 @@ export class WhatsAppNotificationsService implements OnModuleInit, OnModuleDestr
     const ends = new Date(starts.getTime() + 72 * 60 * 60_000);
     const dates = new Intl.DateTimeFormat('sr-Latn-RS', { timeZone: 'Europe/Belgrade', dateStyle: 'short', timeStyle: 'medium' });
     const money = new Intl.NumberFormat('sr-Latn-RS', { style: 'currency', currency: 'RSD' });
-    const [name, oldPrice, newPrice, amount, code, watchCode] = parameters;
+    const [name, oldPrice, newPrice, amount, , watchCode] = parameters;
+    // Old queued offers may still have a UUID-length code. Replace it before the first send.
+    const code = match.code.length <= 15 ? match.code : randomBytes(7).toString('hex').toUpperCase();
     const values = [String(name), ...[oldPrice,newPrice,amount].map(value => money.format(Number(value)/100)),
       String(code), dates.format(starts), dates.format(ends), String(watchCode)];
-    await client.query('UPDATE promotions SET starts_at=$2,ends_at=$3 WHERE id=$1 AND starts_at IS NULL',
-      [match.promotion_id, starts, ends]);
+    await client.query('UPDATE promotions SET starts_at=$2,ends_at=$3,code=$4 WHERE id=$1 AND starts_at IS NULL',
+      [match.promotion_id, starts, ends, code]);
+    if (code !== match.code) await client.query(`UPDATE whatsapp_deliveries SET parameters=jsonb_set(parameters,'{4}',to_jsonb($2::text))
+      WHERE id=$1`, [id,code]);
     return [
       { type: 'header', parameters: [{ type: 'image', image: { id: mediaId } }] },
       { type: 'body', parameters: values.map(text => ({ type: 'text', text })) },
-      { type: 'button', sub_type: 'url', index: '0', parameters: [{ type: 'text', text: 'product/' + encodeURIComponent(match.slug) }] }
+      { type: 'button', sub_type: 'copy_code', index: '0', parameters: [{ type: 'coupon_code', coupon_code: code }] },
+      { type: 'button', sub_type: 'url', index: '1', parameters: [{ type: 'text', text: 'product/' + encodeURIComponent(match.slug) }] }
     ];
   }
 
@@ -708,9 +761,9 @@ export class WhatsAppNotificationsService implements OnModuleInit, OnModuleDestr
     // Coupon messages have their own consent and expiry. Count them toward the
     // recipient cap without applying the same-watch cooldown to the coupon.
     const exceedsRecipientLimit = recent.total >= 5 ||
-      (item.template_name === NEWSLETTER_TEMPLATE && recent.newsletter) ||
+      (NEWSLETTER_TEMPLATES.includes(item.template_name) && recent.newsletter) ||
       (variantId !== null && recent.same_variant &&
-        [PRICE_TEMPLATE, REGULAR_DECREASE_TEMPLATE, SALE_START_TEMPLATE].includes(item.template_name));
+        [PRICE_TEMPLATE, LEGACY_PRICE_TEMPLATE, REGULAR_DECREASE_TEMPLATE, SALE_START_TEMPLATE].includes(item.template_name));
     if (exceedsRecipientLimit) {
       await client.query(`UPDATE whatsapp_deliveries
         SET state='cancelled',error_code='recipient_frequency_limit',updated_at=now() WHERE id=$1`, [item.id]);

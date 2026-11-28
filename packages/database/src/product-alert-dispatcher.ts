@@ -72,17 +72,18 @@ export class ProductAlertDispatcher {
     if (this.dispatchingDueRegularPrices) return;
     this.dispatchingDueRegularPrices = true;
     try {
+      const organizationId = this.config.PUBLIC_ORGANIZATION_ID;
+      if (organizationId && this.config.WHATSAPP_WISHLIST_PRICE_COUPONS_ENABLED &&
+          this.config.WHATSAPP_WISHLIST_PRICE_COUPON_TEMPLATE_APPROVED) {
+        await new TransactionManager(this.database.pool, this.logger).run(client =>
+          ProductAlertDispatcher.queueDueWishlistPriceCoupons(client, organizationId))
+          .catch(error => this.logger.error({ err: error }, 'Unable to queue WhatsApp wishlist coupons'));
+      }
       const sms: Array<() => Promise<void>> = [];
       await new TransactionManager(this.database.pool, this.logger).run(async client => {
       const changes = await new StorefrontRepository(client).claimDueRegularPriceAlerts();
       await Promise.all(
         changes.map(async (change) => {
-          if (this.config.WHATSAPP_WISHLIST_PRICE_COUPONS_ENABLED &&
-              this.config.WHATSAPP_WISHLIST_PRICE_COUPON_TEMPLATE_APPROVED &&
-              change.organizationId === this.config.PUBLIC_ORGANIZATION_ID &&
-              change.previousPriceAmount > 0 && change.previousPriceAmount < change.currentPriceAmount) {
-            await this.queueWishlistPriceCoupons(client, change.eventId);
-          }
           await this.sendPriceAlertEvent(change.organizationId, change.variantId, {
             kind: change.previousPriceAmount > change.currentPriceAmount
               ? 'regular_price_drop'
@@ -101,7 +102,20 @@ export class ProductAlertDispatcher {
     }
   }
 
-  private async queueWishlistPriceCoupons(client: DbClient, eventId: string) {
+  static async queueDueWishlistPriceCoupons(client: DbClient, organizationId: string) {
+    const events = await client.query<{ id: string }>(`WITH due AS (
+      SELECT id FROM product_regular_price_alert_events
+      WHERE organization_id=$1 AND available_at<=now() AND created_at>now()-interval '6 hours'
+        AND whatsapp_coupon_checked_at IS NULL AND superseded_at IS NULL
+        AND previous_price_amount>0 AND current_price_amount>previous_price_amount
+      ORDER BY available_at,id LIMIT 25 FOR UPDATE SKIP LOCKED
+    )
+    UPDATE product_regular_price_alert_events e SET whatsapp_coupon_checked_at=now()
+    FROM due WHERE e.id=due.id RETURNING e.id`, [organizationId]);
+    for (const event of events.rows) await ProductAlertDispatcher.queueWishlistPriceCoupons(client, event.id);
+  }
+
+  private static async queueWishlistPriceCoupons(client: DbClient, eventId: string) {
     await client.query(`WITH eligible_price AS (
       SELECT e.*, v.product_id, v.name AS variant_name, v.currency, p.name,
         e.current_price_amount - e.previous_price_amount AS discount
@@ -125,7 +139,7 @@ export class ProductAlertDispatcher {
         )
     ), candidates AS MATERIALIZED (
       SELECT DISTINCT ON (c.id) e.*, c.id AS customer_id, s.id AS subscription_id, s.watch_code,
-        gen_random_uuid() AS promotion_id, 'DAJA-' || upper(replace(gen_random_uuid()::text, '-', '')) AS code
+        gen_random_uuid() AS promotion_id, upper(encode(gen_random_bytes(7), 'hex')) AS code
       FROM eligible_price e
       JOIN customer_wishlist_items w ON w.organization_id = e.organization_id AND w.product_id = e.product_id
         AND (nullif(w.item_snapshot->>'variantId', '') IS NULL OR w.item_snapshot->>'variantId' = e.variant_id::text)
