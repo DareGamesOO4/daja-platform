@@ -5,14 +5,24 @@ import type { Logger } from '@daja/observability';
 import pg from 'pg';
 import { invalidateCatalogPages, prepareNewestBrandPages, publicCatalogPage } from './catalog-page.js';
 import { publicListingParams } from './catalog-page-params.js';
+import { catalogEntry } from './public-catalog-cache.js';
 import { apiUnderLoad } from './runtime/abuse-protection.js';
 import { CONFIG, DATABASE, LOGGER } from './tokens.js';
 
 const REFRESH_INTERVAL = 5 * 60_000;
 const CHANGE_DELAY = 500;
 const CHANNEL = 'public_catalog_changed';
+const DEFAULT_LISTINGS = {
+  '/catalog': 'satovi',
+  '/muski-satovi': 'satovi',
+  '/zenski-satovi': 'satovi',
+  '/naocare': 'naocare',
+  '/baterije': 'baterije',
+  '/daljinski': 'daljinski'
+} as const;
 type Query = Parameters<typeof publicCatalogPage>[2];
 type BrandPages = Awaited<ReturnType<typeof prepareNewestBrandPages>>;
+type Listing = Awaited<ReturnType<typeof publicCatalogPage>>;
 
 @Injectable()
 export class PublicBrandCacheService implements OnModuleInit, OnModuleDestroy {
@@ -21,6 +31,7 @@ export class PublicBrandCacheService implements OnModuleInit, OnModuleDestroy {
   private refreshTimer: NodeJS.Timeout | undefined;
   private warming: AbortController | undefined;
   private cache: BrandPages | undefined;
+  private readonly defaults = new Map<string, { value: Listing; expiresAt: number }>();
   private listening = false;
   private stopped = false;
 
@@ -43,12 +54,24 @@ export class PublicBrandCacheService implements OnModuleInit, OnModuleDestroy {
   }
 
   get(organizationId: string, input: Query) {
-    const cache = this.cache;
-    if (!cache || cache.expiresAt <= Date.now() || organizationId !== this.config.PUBLIC_ORGANIZATION_ID ||
-        input.department !== 'satovi' || input.prepareOnly === '1' || input.fixedGender ||
-        input.page > 2 || !input.pathname) return undefined;
-
+    if (organizationId !== this.config.PUBLIC_ORGANIZATION_ID || input.prepareOnly === '1' ||
+        input.fixedGender || input.page > 2 || !input.pathname) return undefined;
     const pathname = input.pathname.replace(/\/$/, '');
+    const plain = input.params === '' || input.params === 'sort=newest';
+    if (plain && input.page === 1 &&
+        DEFAULT_LISTINGS[pathname as keyof typeof DEFAULT_LISTINGS] === input.department) {
+      const cached = this.defaults.get(pathname);
+      if (cached && cached.expiresAt > Date.now()) {
+        const { configuration, ...value } = cached.value;
+        return { expiresAt: cached.expiresAt, value: {
+          ...value, pathname: input.pathname,
+          ...(input.configurationVersion === value.configurationVersion ? {} : { configuration })
+        } };
+      }
+    }
+
+    const cache = this.cache;
+    if (!cache || cache.expiresAt <= Date.now() || input.department !== 'satovi') return undefined;
     let pages: ReturnType<BrandPages['pages']['get']>;
     if (pathname.startsWith('/brend/') && (input.params === '' || input.params === 'sort=newest')) {
       pages = cache.pages.get(pathname);
@@ -112,6 +135,7 @@ export class PublicBrandCacheService implements OnModuleInit, OnModuleDestroy {
   private invalidate() {
     if (this.config.PUBLIC_ORGANIZATION_ID) invalidateCatalogPages(this.config.PUBLIC_ORGANIZATION_ID);
     this.cache = undefined;
+    this.defaults.clear();
     this.warming?.abort();
     this.schedule(CHANGE_DELAY);
   }
@@ -139,6 +163,19 @@ export class PublicBrandCacheService implements OnModuleInit, OnModuleDestroy {
           AND cancelled_at IS NULL AND valid_from > now()
       `, [organizationId]);
       const startsAt = upcoming.rows[0]?.starts_at?.getTime() ?? Infinity;
+      let nextBoundary = startsAt;
+      for (const [pathname, department] of Object.entries(DEFAULT_LISTINGS)) {
+        controller.signal.throwIfAborted();
+        if (apiUnderLoad()) { this.schedule(1000); return; }
+        const generatedAt = Date.now();
+        const value = await publicCatalogPage(this.database.pool, organizationId, {
+          pathname, department, page: 1, params: 'sort=newest'
+        });
+        controller.signal.throwIfAborted();
+        const expiresAt = Math.min(startsAt, catalogEntry(value, generatedAt, REFRESH_INTERVAL + 60_000).freshUntil);
+        if (expiresAt > Date.now()) this.defaults.set(pathname, { value, expiresAt });
+        nextBoundary = Math.min(nextBoundary, expiresAt);
+      }
       controller.signal.throwIfAborted();
       const cache = await prepareNewestBrandPages(this.database.pool, organizationId, controller.signal);
       controller.signal.throwIfAborted();
@@ -147,7 +184,7 @@ export class PublicBrandCacheService implements OnModuleInit, OnModuleDestroy {
       if (saleBoundary > now) {
         this.cache = { ...cache, expiresAt: Math.min(saleBoundary, now + REFRESH_INTERVAL + 60_000) };
       }
-      this.schedule(Math.min(REFRESH_INTERVAL, Math.max(0, saleBoundary - now)));
+      this.schedule(Math.min(REFRESH_INTERVAL, Math.max(250, Math.min(saleBoundary, nextBoundary) - now)));
     } catch (error) {
       if (!controller.signal.aborted) {
         this.logger.warn({ err: error }, 'Public brand catalog cache refresh failed');
