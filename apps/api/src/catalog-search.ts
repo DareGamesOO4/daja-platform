@@ -2,6 +2,7 @@ import { readSearchChanges, searchIndexState, searchSourceRows } from './catalog
 import { setImmediate as yieldToRequests } from 'node:timers/promises';
 import { recordSearchTiming } from './catalog-search-metrics.js';
 import { HttpException } from '@nestjs/common';
+import { SearchWordIndex } from './catalog-search-prediction.js';
 import { scalarText } from './scalar-text.js';
 import { watchSeries } from './catalog-landings.js';
 import { createHash } from 'node:crypto';
@@ -24,6 +25,7 @@ export const publicSearchQuerySchema = z.object({
   q: z.string().trim().max(120).default(''),
   mode: z.enum(['suggestions', 'results']).default('suggestions'),
   department: z.enum(departments).optional(),
+  preferDepartment: z.enum(departments).optional(),
   sort: z.enum(['relevance', 'price_asc', 'price_desc']).default('relevance'),
   cursor: z.string().max(1000).optional(),
   phase: z.enum(['instant', 'assist']).optional(),
@@ -499,24 +501,6 @@ function prepareQuery(query: string, custom: SearchSynonym[] = defaultSearchSyno
     .replace(/\s+/g, ' ')
     .trim();
 }
-const colors = new Set([
-  'bela',
-  'crna',
-  'plava',
-  'zelena',
-  'crvena',
-  'srebrna',
-  'zlatna',
-  'braon',
-  'siva',
-  'bez',
-  'krem',
-  'bordo',
-  'ljubicasta',
-  'narandzasta',
-  'roze',
-  'zuta'
-]);
 function normalize(value: unknown): string {
   return scalarText(value)
     .toLowerCase()
@@ -1084,7 +1068,8 @@ export async function warmPublicSearch(pool: Pool, org: string) {
   if (!data) return;
   keywordPostings(data.entries);
   conditionIndex(data.entries);
-  for (const { label } of normalizedStorefrontPhrases) {
+  predictionWords(data.facets);
+  for (const { label } of catalogColorIndex(data.entries).phrases) {
     await yieldToRequests();
     phraseAvailable(label, data.entries, data.facets, data.synonyms);
   }
@@ -1097,6 +1082,7 @@ function amount(value: string): number {
   return Number(numeric) * multiplier * 100;
 }
 interface IndexedCondition {
+  color?: string;
   department?: string;
   gender?: string;
   stock?: boolean;
@@ -1155,25 +1141,45 @@ function booleanAttribute(row: SearchRow, pattern: RegExp, expected: boolean) {
     )
   );
 }
+interface VariantColors {
+  all: Set<string>;
+  parts: Map<string, Set<string>>;
+}
+const variantColors = new WeakMap<SearchRow, VariantColors>();
+function palette(row: SearchRow): VariantColors {
+  const known = variantColors.get(row);
+  if (known) return known;
+  const all = new Set<string>();
+  const parts = new Map<string, Set<string>>();
+  function collect(value: unknown, part?: string) {
+    const words = canonical(Array.isArray(value) ? value.join(' ') : value).split(' ');
+    for (const word of words) {
+      if (!colors.has(word)) continue;
+      all.add(word);
+      if (part) {
+        let set = parts.get(part);
+        if (!set) parts.set(part, set = new Set());
+        set.add(word);
+      }
+    }
+  }
+  for (const [field, value] of Object.entries(publicAttributes(row.attributes))) {
+    const key = normalize(field);
+    const part = /narukvic|kais|strap|bracelet|band/.test(key) ? 'narukvica'
+      : /brojcanik|dial/.test(key) ? 'brojcanik'
+      : /kucist|case/.test(key) ? 'kuciste' : undefined;
+    if (/boja|boj[aeu]|colou?r/.test(key) || /^(brojcanik|dial|narukvica|strap|kuciste|case)$/.test(key))
+      collect(value, part);
+  }
+  // A variant can carry its finish only in its own name. Structured colors take priority.
+  if (!all.size) collect((row.variant_name || row.name).replace(/\bbez\b/gi, ' '));
+  const result = { all, parts };
+  variantColors.set(row, result);
+  return result;
+}
 function colorMatch(row: SearchRow, color: string, part?: string) {
-  const qualifier =
-    part === 'narukvica'
-      ? /narukvic|kais|strap|bracelet/
-      : part === 'brojcanik'
-        ? /brojcanik|dial/
-        : part === 'kuciste'
-          ? /kucist|case/
-          : null;
-  return cachedRowTest(row, `color:${color}:${part || ''}`, () =>
-    Object.entries(publicAttributes(row.attributes)).some(
-      ([key, value]) =>
-        /boja|color|colour/.test(normalize(key)) &&
-        (!qualifier || qualifier.test(normalize(key))) &&
-        canonical(Array.isArray(value) ? value.join(' ') : value)
-          .split(' ')
-          .includes(color)
-    )
-  );
+  const value = palette(row);
+  return part ? value.parts.get(part)?.has(color) === true : value.all.has(color);
 }
 const parsedQueries = new WeakMap<Facet[], Map<string, Parsed>>();
 const parserIndexes = new WeakMap<
@@ -1449,12 +1455,15 @@ function parseUncachedQuery(query: string, facets: Facet[], custom: SearchSynony
       add(
         match,
         `${negative ? 'Isključena boja' : 'Boja'}${part ? ` ${part === 'narukvica' ? 'narukvice' : part === 'brojcanik' ? 'brojčanika' : 'kućišta'}` : ''}: ${displayValue(color)}`,
-        (row) => (negative ? !colorMatch(row, color, part) : colorMatch(row, color, part))
+        (row) => (negative ? !colorMatch(row, color, part) : colorMatch(row, color, part)),
+        negative ? undefined : { color }
       )
   );
   for (const { alias, pattern, matching } of index.aliases) {
     if (!text.includes(alias)) continue;
     text = text.replace(pattern, (match, negative: string | undefined) => {
+      // A department noun is a scope, even when a configured facet has the same label.
+      if (!negative && (departments as readonly string[]).includes(alias)) return match;
       const facet = matching[0];
       const label =
         facet && /^(da|ne|yes|no|true|false|0|1)$/i.test(facet.option.label)
@@ -1690,6 +1699,14 @@ function priceBoundary(entries: Entry[], price: number, inclusiveEnd: boolean) {
 }
 function* conditionCandidates(entries: Entry[], parsed: Parsed): Generator<Entry> {
   const filters = parsed.conditions.flatMap(c => c.index ? [c.index] : []);
+  const colorFilters = filters.flatMap(filter => filter.color ? [filter.color] : []);
+  if (colorFilters.length) {
+    const index = catalogColorIndex(entries);
+    // The remaining predicates are checked on this same variant by the caller.
+    const smallest = colorFilters.map(color => index.rows.get(color) ?? []).sort((a, b) => a.length - b.length)[0]!;
+    yield* smallest;
+    return;
+  }
   if (!filters.length) { yield* entries; return; }
   const min = Math.max(...filters.map(f => f.min ?? -Infinity));
   const max = Math.min(...filters.map(f => f.max ?? Infinity));
@@ -1705,6 +1722,7 @@ function* conditionCandidates(entries: Entry[], parsed: Parsed): Generator<Entry
 const rankedQueries = new WeakMap<Entry[], Map<Parsed, { query: string; rows: RankedEntry[] }>>();
 const productNames = new Intl.Collator('sr-Latn', { numeric: true });
 function rankEntries(entries: Entry[], parsed: Parsed, query: string): readonly RankedEntry[] {
+  if (!parsed.terms.length && !parsed.conditions.length && !parsed.model) return [];
   let cached = rankedQueries.get(entries);
   if (!cached) {
     cached = new Map();
@@ -1727,6 +1745,11 @@ function rankEntries(entries: Entry[], parsed: Parsed, query: string): readonly 
     }
     if (entry.codes.includes(whole)) score += 5000;
     else if (whole && entry.codes.some((code) => code.startsWith(whole))) score += 4000;
+    for (const condition of parsed.conditions) {
+      const hint = condition.index;
+      if (hint?.gender && canonical(entry.row.gender) === hint.gender) score += 20;
+      if (hint?.color && colorMatch(entry.row, hint.color, 'brojcanik')) score += 8;
+    }
     rows.push({ entry, score: score + parsed.tests.length * 500 });
   };
   // Scan only for the most specific word first. A cold search no longer builds
@@ -1963,8 +1986,16 @@ const colorForms: Record<string, [string, string, string, string]> = {
   bez: ['bež', 'bež', 'bež', 'bež'],
   krem: ['krem', 'krem', 'krem', 'krem'],
   bordo: ['bordo', 'bordo', 'bordo', 'bordo'],
-  roze: ['roze', 'roze', 'roze', 'roze']
+  roze: ['roze', 'roze', 'roze', 'roze'],
+  tirkizna: ['tirkizni', 'tirkizne', 'tirkiznim', 'tirkiznom'],
+  maslinasta: ['maslinasti', 'maslinaste', 'maslinastim', 'maslinastom'],
+  bakarna: ['bakarni', 'bakarne', 'bakarnim', 'bakarnom'],
+  providna: ['providni', 'providne', 'providnim', 'providnom']
 };
+const colors = new Set(Object.keys(colorForms));
+for (const [color, forms] of Object.entries(colorForms)) {
+  for (const form of forms) synonyms[normalize(form)] = color;
+}
 const adjectiveForms: Record<string, [string, string]> = {
   muski: ['muški', 'muške'],
   zenski: ['ženski', 'ženske'],
@@ -2164,7 +2195,75 @@ const storefrontPhrases = [
   "Men's automatic watches", "Women's automatic watches", 'Sunglasses', 'Batteries CR2032', 'Remotes in stock'
 ];
 
-const normalizedStorefrontPhrases = storefrontPhrases.map(label => ({ label, key: normalize(label) }));
+const englishColors: Record<string, string> = {
+  zelena: 'Green', zlatna: 'Gold', crna: 'Black', bela: 'White', plava: 'Blue', crvena: 'Red',
+  srebrna: 'Silver', siva: 'Grey', ljubicasta: 'Purple', narandzasta: 'Orange', zuta: 'Yellow',
+  braon: 'Brown', bez: 'Beige', krem: 'Cream', bordo: 'Burgundy', roze: 'Pink',
+  tirkizna: 'Turquoise', maslinasta: 'Olive', bakarna: 'Copper', providna: 'Transparent'
+};
+Object.assign(synonyms, Object.fromEntries(Object.entries(englishColors).map(([color, name]) => [normalize(name), color])));
+interface IndexedPhrase { label: string; key: string; meaning: string; department?: string }
+const normalizedStorefrontPhrases = storefrontPhrases.map(label => {
+  const department = departments.find(id => prepareQuery(label).split(' ').includes(id));
+  return { label, key: normalize(label), meaning: normalize(prepareQuery(label)), ...(department ? { department } : {}) };
+});
+const colorIndexes = new WeakMap<Entry[], { rows: Map<string, Entry[]>; phrases: IndexedPhrase[] }>();
+function catalogColorIndex(entries: Entry[]) {
+  const known = colorIndexes.get(entries);
+  if (known) return known;
+  const rows = new Map<string, Entry[]>();
+  const labels = new Map<string, IndexedPhrase>();
+  function add(label: string, department: string) {
+    if (!labels.has(label)) labels.set(label, { label: label[0]!.toLocaleUpperCase('sr') + label.slice(1), key: normalize(label), meaning: normalize(prepareQuery(label)), department });
+  }
+  const englishNouns: Record<string, string> = { satovi: 'watches', naocare: 'sunglasses', baterije: 'batteries', daljinski: 'remotes' };
+  for (const entry of entries) {
+    const { department, gender } = entry.row;
+    const noun = displayValue(department);
+    const feminine = department === 'naocare' || department === 'baterije';
+    const form = feminine ? 1 : 0;
+    const normalizedGender = canonical(gender);
+    const genderForm = adjectiveForms[normalizedGender]?.[form];
+    const englishGender = normalizedGender === 'muski' ? "Men's" : normalizedGender === 'zenski' ? "Women's" : normalizedGender === 'unisex' ? 'Unisex' : undefined;
+    const paletteForVariant = palette(entry.row);
+    for (const color of paletteForVariant.all) {
+      let bucket = rows.get(color);
+      if (!bucket) rows.set(color, bucket = []);
+      bucket.push(entry);
+      const adjective = colorForms[color]![form];
+      add(adjective + ' ' + noun, department);
+      const english = englishColors[color]!.toLowerCase();
+      add(english + ' ' + englishNouns[department], department);
+      if (englishGender) add(englishGender + ' ' + english + ' ' + englishNouns[department], department);
+      if (genderForm) add(genderForm + ' ' + adjective + ' ' + noun, department);
+      if (department === 'satovi') {
+        for (const [part, values] of paletteForVariant.parts) {
+          if (!values.has(color)) continue;
+          add(noun + ' ' + colorPhrase(color, part), department);
+          const englishPart = part === 'brojcanik' ? 'dial' : part === 'narukvica' ? 'strap' : 'case';
+          add('Watches with ' + (/^[aeiou]/.test(english) ? 'an ' : 'a ') + english + ' ' + englishPart, department);
+        }
+      }
+    }
+  }
+  const index = { rows, phrases: [...normalizedStorefrontPhrases, ...labels.values()] };
+  colorIndexes.set(entries, index);
+  return index;
+}
+const wordIndexes = new WeakMap<Facet[], SearchWordIndex>();
+function predictionWords(facets: Facet[]) {
+  const known = wordIndexes.get(facets);
+  if (known) return known;
+  const index = new SearchWordIndex();
+  const concepts = new Set([...colors, ...departments, ...Object.keys(adjectiveForms)]);
+  for (const facet of facets) {
+    for (const alias of facet.aliases) if (/^[a-z]{3,30}$/.test(alias)) concepts.add(canonical(alias));
+  }
+  for (const concept of concepts) index.add(concept, concept);
+  for (const [alias, target] of Object.entries(synonyms)) if (concepts.has(target)) index.add(alias, target);
+  wordIndexes.set(facets, index);
+  return index;
+}
 const phraseCaches = new WeakMap<Entry[], { facets: Facet[]; synonyms: SearchSynonym[]; available: Map<string, boolean> }>();
 
 function phrasePredicate(label: string, parsed: Parsed) {
@@ -2204,28 +2303,44 @@ export async function publicSearchPhrases(pool: Pool, organizationId: string) {
   if (!cache || cache.facets !== data.facets || cache.synonyms !== data.synonyms) return empty;
   const state = await searchIndexState(pool, organizationId);
   if (!state?.ready || state.pending || state.revision !== prepared.revision || state.settings_revision !== prepared.settings) return empty;
-  const available = normalizedStorefrontPhrases.filter(({ label }) => cache.available.get(label));
+  const available = catalogColorIndex(data.entries).phrases.filter(({ label }) => cache.available.get(label))
+    .map(({ label, key, department }) => ({ label, key, department }));
   return { phrases: available, cacheUntil: Math.min(data.expires, state.next_due ?? Infinity, Date.now() + 30_000) };
 }
 
-function suggestedSearches(raw: string, entries: Entry[], ranked: readonly RankedEntry[], facets: Facet[], synonyms: SearchSynonym[]) {
+function suggestedSearches(raw: string, effective: string, entries: Entry[], ranked: readonly RankedEntry[], facets: Facet[], synonyms: SearchSynonym[], preferred: string) {
   const prefix = normalize(raw).replace(/^(?:(?:trazim|zelim|treba mi|molim vas|i am looking for|i want|looking for)\s+)+/, '')
     .replace(/\bsat(?=\s)/g, 'satovi');
   const result: string[] = [];
   const seen = new Set([prefix]);
   if (prefix.length < 2) return result;
 
-  function offer(label: string | null | undefined, example?: Entry) {
+  function offer(label: string | null | undefined, example?: Entry, semanticMatch = false) {
     if (!label || label.length > 120 || result.length >= 3) return;
     const key = normalize(label);
-    if (seen.has(key) || !(' ' + key).includes(' ' + prefix)) return;
+    if (seen.has(key) || (!semanticMatch && !(' ' + key).includes(' ' + prefix))) return;
     if (example ? phrasePredicate(label, parseQuery(label, facets, synonyms))(example) : phraseAvailable(label, entries, facets, synonyms)) {
       result.push(label);
       seen.add(key);
     }
   }
-  for (const phrase of normalizedStorefrontPhrases) if (phrase.key.startsWith(prefix)) offer(phrase.label);
-  for (const phrase of normalizedStorefrontPhrases) if (!phrase.key.startsWith(prefix)) offer(phrase.label);
+  const natural = normalize(effective).replace(/^(?:(?:trazim|zelim|treba mi|molim vas|i am looking for|i want|looking for)\s+)+/, '');
+  const words = natural.split(' ');
+  const reorderable = words.every(word => colors.has(word) || Object.hasOwn(adjectiveForms, word) ||
+    (departments as readonly string[]).includes(word) || ['brojcanik', 'kuciste', 'narukvica'].includes(word));
+  const choices = searchIdentifier(raw) ? normalizedStorefrontPhrases : catalogColorIndex(entries).phrases;
+  const phrases = choices.flatMap(phrase => {
+    const rawMatch = (' ' + phrase.key).includes(' ' + prefix);
+    const semantic = natural.length >= 2 && ((' ' + phrase.meaning).includes(' ' + natural) ||
+      (reorderable && words.every(word => (' ' + phrase.meaning + ' ').includes(' ' + word + ' '))));
+    if (!rawMatch && !semantic) return [];
+    const score = Number(rawMatch) * 4 + Number(phrase.department === preferred) * 2 + Number(phrase.key.startsWith(prefix));
+    return [{ phrase, score }];
+  }).sort((a, b) => b.score - a.score);
+  for (const { phrase } of phrases) {
+    offer(phrase.label, undefined, true);
+    if (result.length === 3) return result;
+  }
   for (const { entry } of ranked.slice(0, 16)) {
     const { brand, name, sku, variant_name } = entry.row;
     offer(brand, entry);
@@ -2742,11 +2857,38 @@ async function searchSnapshot(
     return { effective, parsed, ranked: query ? find(parsed, effective) : [] };
   }
   let { effective, parsed, ranked } = directMatches(raw, code);
-  const exactEmpty = Boolean(raw && !ranked.length);
+  let appliedCorrection: CatalogSearchResponse['appliedCorrection'] = null;
+  if (input.literal !== 'yes' && !code && !parsed.model && parsed.terms.length) {
+    const words = predictionWords(facets);
+    const replacements = new Map<string, string>();
+    let misspelling = false;
+    for (const term of parsed.terms) {
+      const prefix = words.predict(term, false);
+      const target = prefix ?? (!ranked.length ? words.predict(term, true) : undefined);
+      if (!target || target === term) continue;
+      // An exact model, product word or brand takes precedence over a longer attribute.
+      if (ranked.some(({ entry }) => entry.codes.includes(term) || entry.name.split(' ').includes(term) ||
+          entry.brand.split(' ').includes(term))) continue;
+      replacements.set(term, target);
+      if (!prefix) misspelling = true;
+    }
+    if (replacements.size) {
+      const candidate = effective.replace(/\b[a-z]+\b/g, term => replacements.get(term) ?? term);
+      const next = parseQuery(candidate, facets);
+      const matches = find(next, candidate);
+      if (matches.length) {
+        effective = candidate;
+        parsed = next;
+        ranked = matches;
+        if (misspelling) appliedCorrection = { original: raw, query: candidate, label: displaySearchQuery(candidate, facets) };
+      }
+    }
+  }
+  const searchable = parsed.terms.length > 0 || parsed.conditions.length > 0 || Boolean(parsed.model);
+  const exactEmpty = Boolean(raw && searchable && !ranked.length);
   const assist = exactEmpty && !instant;
   const fixes = assist ? await wordCorrections(raw, scope, facets, data.synonyms, disconnected) : [];
   const corrected: Array<{ label: string; query: string }> = [];
-  let appliedCorrection: CatalogSearchResponse['appliedCorrection'] = null;
   if (assist) {
     // Apply only unambiguous word corrections that actually yield matching catalog products.
     let candidate = effective;
@@ -2806,10 +2948,18 @@ async function searchSnapshot(
   }
   const filtered = applyResultFilters(ranked, facets, input);
   ranked = filtered.rows;
+  // A color or gender alone describes many departments. Use the catalog the
+  // shopper is browsing to break relevance ties. Keep other departments searchable.
+  const broadAttribute = !parsed.model && !parsed.terms.length &&
+    parsed.conditions.some(condition => condition.index?.color || condition.index?.gender);
+  const preferred = input.department ?? input.preferDepartment ?? 'satovi';
+  const departmentPriority = (row: SearchRow) => Number(broadAttribute && row.department === preferred);
   const compare = (a: RankedEntry, b: RankedEntry) => {
     const price = a.entry.row.price - b.entry.row.price;
     if (input.sort !== 'relevance' && price) return input.sort === 'price_asc' ? price : -price;
     return (
+      departmentPriority(b.entry.row) - departmentPriority(a.entry.row) ||
+      Number(broadAttribute && b.entry.row.in_stock) - Number(broadAttribute && a.entry.row.in_stock) ||
       b.score - a.score ||
       Number(b.entry.row.in_stock) - Number(a.entry.row.in_stock) ||
       productNames.compare(a.entry.row.name, b.entry.row.name) ||
@@ -2832,6 +2982,7 @@ async function searchSnapshot(
         input.q,
         effective,
         input.department,
+        input.preferDepartment,
         input.sort,
         input.literal,
         input.facets,
@@ -2876,6 +3027,7 @@ async function searchSnapshot(
       )
         continue;
       const relaxed = { ...parsed, tests: parsed.tests.filter((_, j) => j !== i), conditions: parsed.conditions.filter((_, j) => j !== i) };
+      if (!relaxed.terms.length && !relaxed.conditions.length) continue;
       const broader = uniqueProducts(
         applyResultFilters(find(relaxed, effective), facets, { ...input, mode: 'suggestions' }).rows
       );
@@ -2899,7 +3051,7 @@ async function searchSnapshot(
     ? { brands: [], collections: [], attributes: [] }
     : suggestions(facets, raw ? ranked.map(v => v.entry) : scope, canonical(effective));
   const intent = parsed.model ? 'products' : groups.brands.length ? 'brands' : groups.collections.length ? 'collections' : 'products';
-  const querySuggestions = raw && input.mode === 'suggestions' ? suggestedSearches(raw, scope, ranked, facets, data.synonyms) : [];
+  const querySuggestions = raw && input.mode === 'suggestions' ? suggestedSearches(raw, effective, scope, ranked, facets, data.synonyms, preferred) : [];
   const corrections = corrected.slice(0, 3);
   const buildCompletions = (limit: number) => raw && !parsed.model && input.mode === 'suggestions'
     ? completionQueries(effective, parsed, filtered.rows, facets, limit) : [];
