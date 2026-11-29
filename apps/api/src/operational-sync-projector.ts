@@ -11,11 +11,23 @@ import { requirePermission, ValidationFailedError } from '@daja/security';
 import type { RequestContext, SystemRequestContext } from '@daja/shared';
 import { normalizeEpc } from '@daja/validation';
 import type pg from 'pg';
-import { saveBultimeLink, saveEkkaLink, saveLinkelLink, saveAdditionalLink } from './supplier-links.js';
+import {
+  saveBultimeLink,
+  saveEkkaLink,
+  saveLinkelLink,
+  saveAdditionalLink
+} from './supplier-links.js';
 import { authorizeSyncEvent } from './sync-authorization.js';
 import type { PricePlan } from './sync-price-conflicts.js';
 import { projectStockTransfer } from './stock-transfer-projector.js';
-import { assertGrantablePermissions, assignableLocation, grantableRole, lockAccessPolicy, manageableUser, requireActiveOwner } from './access-policy.js';
+import {
+  assertGrantablePermissions,
+  assignableLocation,
+  grantableRole,
+  lockAccessPolicy,
+  manageableUser,
+  requireActiveOwner
+} from './access-policy.js';
 
 type ItemCommand = {
   kind: 'item.create' | 'item.update' | 'item.archive' | 'item.delete';
@@ -176,12 +188,14 @@ function catalogSlug(value: string, fallbackId: string): string {
 }
 
 function specificationAttributeKey(value: string): string {
-  return value
-    .normalize('NFKD')
-    .replace(/[\u0300-\u036f]/g, '')
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, '_')
-    .replace(/^_+|_+$/g, '') || 'specification';
+  return (
+    value
+      .normalize('NFKD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '_')
+      .replace(/^_+|_+$/g, '') || 'specification'
+  );
 }
 
 function specificationAttributeKeys(name: string, slugValue: string): string[] {
@@ -206,7 +220,9 @@ export class OperationalSyncProjector {
   private readonly specificationOptionChanges = new Set<string>();
 
   hasSpecificationOptionChanges(results: readonly { eventId: string; status: string }[]): boolean {
-    return results.some(result => result.status === 'applied' && this.specificationOptionChanges.has(result.eventId));
+    return results.some(
+      (result) => result.status === 'applied' && this.specificationOptionChanges.has(result.eventId)
+    );
   }
 
   constructor(
@@ -220,7 +236,11 @@ export class OperationalSyncProjector {
     return keys;
   }
 
-  async materialize(ctx: RequestContext, event: SyncPushEvent, prices?: PricePlan): Promise<SyncPushEvent> {
+  async materialize(
+    ctx: RequestContext,
+    event: SyncPushEvent,
+    prices?: PricePlan
+  ): Promise<SyncPushEvent> {
     await authorizeSyncEvent(this.client, ctx, event);
     const envelope = record(event.payload);
     const operationalSnapshot = record(envelope?.operationalSnapshot);
@@ -235,7 +255,14 @@ export class OperationalSyncProjector {
 
     const entityIds = record(envelope.entityIds);
     if (kind === 'transfer.create' || kind === 'transfer.action') {
-      const snapshot = await projectStockTransfer(this.client, ctx, event, kind, commandPayload, entityIds);
+      const snapshot = await projectStockTransfer(
+        this.client,
+        ctx,
+        event,
+        kind,
+        commandPayload,
+        entityIds
+      );
       return { ...event, payload: { ...event.payload, operationalSnapshot: snapshot } };
     }
     // A desktop writes the business command before it emits the richer RFID
@@ -269,10 +296,15 @@ export class OperationalSyncProjector {
     }
     if (kind === 'item.promotion.clear') {
       await this.setPriceClockContext(prices, ctx);
-      const snapshot = await this.clearItemPromotion(ctx, event, {
-        kind: 'item.promotion.clear',
-        payload: commandPayload
-      }, prices?.preserve.has('promotion'));
+      const snapshot = await this.clearItemPromotion(
+        ctx,
+        event,
+        {
+          kind: 'item.promotion.clear',
+          payload: commandPayload
+        },
+        prices?.preserve.has('promotion')
+      );
       await this.setPriceClockContext(undefined);
       return { ...event, payload: { ...event.payload, operationalSnapshot: snapshot } };
     }
@@ -343,7 +375,10 @@ export class OperationalSyncProjector {
       return { ...event, payload: { ...event.payload, operationalSnapshot: snapshot } };
     }
     if (kind === 'return.confirm') {
-      const snapshot = await this.returnSale(ctx, { kind: 'return.confirm', payload: commandPayload });
+      const snapshot = await this.returnSale(ctx, {
+        kind: 'return.confirm',
+        payload: commandPayload
+      });
       return { ...event, payload: { ...event.payload, operationalSnapshot: snapshot } };
     }
     if (
@@ -536,9 +571,16 @@ export class OperationalSyncProjector {
       const password = text(payload, 'password');
       if (!email || !displayName) throw new ValidationFailedError('User identity is missing.');
       const transportedHash = text(payload, 'passwordHash');
-      if (!transportedHash && (!password || password.length < 8 || password.length > 1024)) throw new ValidationFailedError('User password is missing or invalid.');
-      if (transportedHash && !/^\$argon2id\$v=19\$m=65536,t=3,p=1\$[A-Za-z0-9+/]{22}\$[A-Za-z0-9+/]{43}$/.test(transportedHash)) throw new ValidationFailedError('Invalid password hash parameters.');
-      const passwordHash = transportedHash ?? await hash(password!, { type: argon2id });
+      if (!transportedHash && (!password || password.length < 8 || password.length > 1024))
+        throw new ValidationFailedError('User password is missing or invalid.');
+      if (
+        transportedHash &&
+        !/^\$argon2id\$v=19\$m=65536,t=3,p=1\$[A-Za-z0-9+/]{22}\$[A-Za-z0-9+/]{43}$/.test(
+          transportedHash
+        )
+      )
+        throw new ValidationFailedError('Invalid password hash parameters.');
+      const passwordHash = transportedHash ?? (await hash(password!, { type: argon2id }));
       const created = await this.client.query(
         `INSERT INTO users (id, organization_id, email, display_name, password_hash, active)
          VALUES ($1, $2, $3, $4, $5, true)
@@ -650,7 +692,8 @@ export class OperationalSyncProjector {
         throw new ValidationFailedError('Only the owner can assign the owner role.');
       }
       const locationId = text(assignment ?? {}, 'locationId');
-      if (scope === 'all_locations' && !ctx.isOwner) throw new ValidationFailedError('Only the owner can assign all locations.');
+      if (scope === 'all_locations' && !ctx.isOwner)
+        throw new ValidationFailedError('Only the owner can assign all locations.');
       if (scope === 'location') {
         if (!locationId) throw new ValidationFailedError('Location is required.');
         await assignableLocation(this.client, ctx, locationId);
@@ -1909,7 +1952,14 @@ export class OperationalSyncProjector {
     const unit = typeof rawUnit === 'string' ? rawUnit.trim() : undefined;
     const rawOptionValues = command.payload.optionValues;
     const optionValues = Array.isArray(rawOptionValues)
-      ? [...new Set(rawOptionValues.filter((value): value is string => typeof value === 'string').map((value) => value.trim()).filter((value) => value.length > 0 && value.length <= 160))].slice(0, 100)
+      ? [
+          ...new Set(
+            rawOptionValues
+              .filter((value): value is string => typeof value === 'string')
+              .map((value) => value.trim())
+              .filter((value) => value.length > 0 && value.length <= 160)
+          )
+        ].slice(0, 100)
       : undefined;
     if (
       !name ||
@@ -1935,8 +1985,12 @@ export class OperationalSyncProjector {
       if (!currentSpecification) {
         throw new ValidationFailedError('Desktop specification does not exist on Platform');
       }
-      const oldAttributeKeys = specificationAttributeKeys(currentSpecification.name, currentSpecification.slug);
-      const [primaryAttributeKey, secondaryAttributeKey = '', legacyAttributeKey = ''] = oldAttributeKeys;
+      const oldAttributeKeys = specificationAttributeKeys(
+        currentSpecification.name,
+        currentSpecification.slug
+      );
+      const [primaryAttributeKey, secondaryAttributeKey = '', legacyAttributeKey = ''] =
+        oldAttributeKeys;
       const nextAttributeKey = specificationAttributeKey(name);
       let affected: Array<{ productId: string; variantId: string }> = [];
       if (!oldAttributeKeys.includes(nextAttributeKey)) {
@@ -2034,7 +2088,15 @@ export class OperationalSyncProjector {
            unit = EXCLUDED.unit, data_type = 'text', option_values = EXCLUDED.option_values, active = true, deleted_at = NULL,
            version = spec_keys.version + 1, updated_at = now()
        RETURNING id, slug AS key, name, department_id AS "departmentId", unit, option_values AS "optionValues"`,
-      [specificationId, ctx.organizationId, name, specificationSlug, departmentId, unit || null, JSON.stringify(optionValues ?? [])]
+      [
+        specificationId,
+        ctx.organizationId,
+        name,
+        specificationSlug,
+        departmentId,
+        unit || null,
+        JSON.stringify(optionValues ?? [])
+      ]
     );
     if (!result.rows[0])
       throw new ValidationFailedError('Desktop specification could not be saved');
@@ -2135,12 +2197,19 @@ export class OperationalSyncProjector {
     if (!values || text(command.payload, 'scope') !== 'organization') {
       throw new ValidationFailedError('Desktop organization settings command is incomplete');
     }
-    const company = [text(values, 'company.name'), text(values, 'company.legalName'), text(values, 'company.taxNumber')];
+    const company = [
+      text(values, 'company.name'),
+      text(values, 'company.legalName'),
+      text(values, 'company.taxNumber')
+    ];
     const writesLegalName = Object.hasOwn(values, 'company.legalName');
     const writesTaxNumber = Object.hasOwn(values, 'company.taxNumber');
     const updatesCompany = company[0] !== undefined || writesLegalName || writesTaxNumber;
-    const organizationColumns = 'id, name, legal_name AS "legalName", tax_number AS "taxNumber", version::text AS version';
-    const { rows: [organization] } = await this.client.query<{
+    const organizationColumns =
+      'id, name, legal_name AS "legalName", tax_number AS "taxNumber", version::text AS version';
+    const {
+      rows: [organization]
+    } = await this.client.query<{
       id: string;
       name: string;
       legalName: string | null;
@@ -2154,13 +2223,20 @@ export class OperationalSyncProjector {
          WHERE id = $1 AND deleted_at IS NULL
          RETURNING ${organizationColumns}`
         : `SELECT ${organizationColumns} FROM organizations WHERE id = $1 AND deleted_at IS NULL`,
-      updatesCompany ? [ctx.organizationId, ...company, writesLegalName, writesTaxNumber] : [ctx.organizationId]
+      updatesCompany
+        ? [ctx.organizationId, ...company, writesLegalName, writesTaxNumber]
+        : [ctx.organizationId]
     );
     if (!organization)
       throw new ValidationFailedError('Desktop organization does not exist on Platform');
 
     const salesColumns = 'services, staff, shifts, shift_overrides AS "shiftOverrides"';
-    const salesPatch = ['sales.services', 'sales.staff', 'sales.shifts', 'sales.shiftOverrides'].map((key) => {
+    const salesPatch = [
+      'sales.services',
+      'sales.staff',
+      'sales.shifts',
+      'sales.shiftOverrides'
+    ].map((key) => {
       if (!Object.hasOwn(values, key)) return null;
       const value = values[key];
       if (!Array.isArray(value)) throw new ValidationFailedError(`${key} must be an array`);
@@ -2168,7 +2244,7 @@ export class OperationalSyncProjector {
     });
     const salesResult = salesPatch.some((value) => value !== null)
       ? await this.client.query(
-        `INSERT INTO organization_sales_configuration (organization_id, services, staff, shifts, shift_overrides, updated_by_user_id)
+          `INSERT INTO organization_sales_configuration (organization_id, services, staff, shifts, shift_overrides, updated_by_user_id)
          VALUES ($1, COALESCE($2::jsonb, '[]'), COALESCE($3::jsonb, '[]'), COALESCE($4::jsonb, '[]'), COALESCE($5::jsonb, '[]'), $6)
          ON CONFLICT (organization_id) DO UPDATE
          SET services = COALESCE($2::jsonb, organization_sales_configuration.services),
@@ -2177,15 +2253,17 @@ export class OperationalSyncProjector {
              shift_overrides = COALESCE($5::jsonb, organization_sales_configuration.shift_overrides),
              updated_by_user_id = EXCLUDED.updated_by_user_id, updated_at = now()
          RETURNING ${salesColumns}`,
-        [ctx.organizationId, ...salesPatch, ctx.userId]
-      )
+          [ctx.organizationId, ...salesPatch, ctx.userId]
+        )
       : await this.client.query(
-        `SELECT ${salesColumns} FROM organization_sales_configuration WHERE organization_id = $1`,
-        [ctx.organizationId]
-      );
+          `SELECT ${salesColumns} FROM organization_sales_configuration WHERE organization_id = $1`,
+          [ctx.organizationId]
+        );
     const staffPatch = salesPatch[1];
     if (staffPatch != null) {
-      await this.client.query(`DELETE FROM organization_sales_staff WHERE organization_id = $1`, [ctx.organizationId]);
+      await this.client.query(`DELETE FROM organization_sales_staff WHERE organization_id = $1`, [
+        ctx.organizationId
+      ]);
       await this.client.query(
         `INSERT INTO organization_sales_staff (id, organization_id, name, active)
          SELECT (staff->>'id')::uuid, $1, staff->>'name', COALESCE((staff->>'active')::boolean, true)
@@ -2197,14 +2275,16 @@ export class OperationalSyncProjector {
     return {
       kind: 'organization.settings',
       organization,
-      salesConfiguration: salesResult.rows[0] ?? { services: [], staff: [], shifts: [], shiftOverrides: [] }
+      salesConfiguration: salesResult.rows[0] ?? {
+        services: [],
+        staff: [],
+        shifts: [],
+        shiftOverrides: []
+      }
     };
   }
 
-  private async sale(
-    ctx: RequestContext,
-    command: SaleCommand
-  ): Promise<Record<string, unknown>> {
+  private async sale(ctx: RequestContext, command: SaleCommand): Promise<Record<string, unknown>> {
     const payload = command.payload;
     const saleId = text(payload, 'saleId');
     const locationId = text(payload, 'locationId');
@@ -2215,7 +2295,12 @@ export class OperationalSyncProjector {
     const cashTenderedMinor = integer(payload, 'cashTenderedMinor') ?? cashPaidMinor;
     const cardPaidMinor = integer(payload, 'cardPaidMinor') ?? 0;
     const sellerName = text(payload, 'sellerName');
-    if (!saleId || !locationId || !['cash', 'card', 'mixed'].includes(paymentMethod ?? '') || (physicalLines.length === 0 && serviceLines.length === 0)) {
+    if (
+      !saleId ||
+      !locationId ||
+      !['cash', 'card', 'mixed'].includes(paymentMethod ?? '') ||
+      (physicalLines.length === 0 && serviceLines.length === 0)
+    ) {
       throw new ValidationFailedError('Internal sale command is incomplete');
     }
     if ([cashPaidMinor, cashTenderedMinor, cardPaidMinor].some((amount) => amount < 0)) {
@@ -2228,95 +2313,363 @@ export class OperationalSyncProjector {
       unitPriceMinor: integer(line, 'unitPriceMinor')
     }));
     const normalizedServices = serviceLines.map((line) => ({
-      serviceId: text(line, 'serviceId'), serviceName: text(line, 'serviceName'),
-      quantity: integer(line, 'quantity'), unitPriceMinor: integer(line, 'unitPriceMinor'),
+      serviceId: text(line, 'serviceId'),
+      serviceName: text(line, 'serviceName'),
+      quantity: integer(line, 'quantity'),
+      unitPriceMinor: integer(line, 'unitPriceMinor'),
       consumableProductVariantId: text(line, 'consumableProductVariantId')
     }));
-    if (normalizedPhysical.some((line) => !line.productVariantId || !line.quantity || line.quantity < 1 || line.unitPriceMinor === undefined || line.unitPriceMinor < 0) || normalizedServices.some((line) => !line.serviceId || !line.serviceName || !line.quantity || line.quantity < 1 || line.unitPriceMinor === undefined || line.unitPriceMinor < 0)) {
+    if (
+      normalizedPhysical.some(
+        (line) =>
+          !line.productVariantId ||
+          !line.quantity ||
+          line.quantity < 1 ||
+          line.unitPriceMinor === undefined ||
+          line.unitPriceMinor < 0
+      ) ||
+      normalizedServices.some(
+        (line) =>
+          !line.serviceId ||
+          !line.serviceName ||
+          !line.quantity ||
+          line.quantity < 1 ||
+          line.unitPriceMinor === undefined ||
+          line.unitPriceMinor < 0
+      )
+    ) {
       throw new ValidationFailedError('Internal sale line is invalid');
     }
-    const chequeLines = records(payload.chequeLines).map((line) => ({ count: integer(line, 'count'), nominalMinor: integer(line, 'nominalMinor') }));
-    if (chequeLines.some((line) => !line.count || line.count < 1 || line.nominalMinor === undefined || line.nominalMinor < 0)) throw new ValidationFailedError('Cheque line is invalid');
-    const totalMinor = [...normalizedPhysical, ...normalizedServices].reduce((sum, line) => sum + line.quantity! * line.unitPriceMinor!, 0);
-    const chequeTotal = chequeLines.reduce((sum, line) => sum + line.count! * line.nominalMinor!, 0);
-    if (cashPaidMinor + cardPaidMinor + chequeTotal < totalMinor) throw new ValidationFailedError('Internal sale payment is insufficient');
-    const existing = await this.client.query<{ id: string; totalMinor: number }>(`SELECT id, total_minor AS "totalMinor" FROM internal_sales WHERE organization_id = $1 AND id = $2`, [ctx.organizationId, saleId]);
+    const chequeLines = records(payload.chequeLines).map((line) => ({
+      count: integer(line, 'count'),
+      nominalMinor: integer(line, 'nominalMinor')
+    }));
+    if (
+      chequeLines.some(
+        (line) =>
+          !line.count || line.count < 1 || line.nominalMinor === undefined || line.nominalMinor < 0
+      )
+    )
+      throw new ValidationFailedError('Cheque line is invalid');
+    const totalMinor = [...normalizedPhysical, ...normalizedServices].reduce(
+      (sum, line) => sum + line.quantity! * line.unitPriceMinor!,
+      0
+    );
+    const chequeTotal = chequeLines.reduce(
+      (sum, line) => sum + line.count! * line.nominalMinor!,
+      0
+    );
+    if (cashPaidMinor + cardPaidMinor + chequeTotal < totalMinor)
+      throw new ValidationFailedError('Internal sale payment is insufficient');
+    const existing = await this.client.query<{ id: string; totalMinor: number }>(
+      `SELECT id, total_minor AS "totalMinor" FROM internal_sales WHERE organization_id = $1 AND id = $2`,
+      [ctx.organizationId, saleId]
+    );
     if (existing.rows[0]) return { kind: 'internal.sale', sale: existing.rows[0], duplicate: true };
     await this.client.query(
       `INSERT INTO internal_sales (id, organization_id, location_id, seller_name, actor_user_id, payment_method, total_minor, cash_paid_minor, cash_tendered_minor, card_paid_minor)
        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`,
-      [saleId, ctx.organizationId, locationId, sellerName ?? null, ctx.userId, paymentMethod, totalMinor, cashPaidMinor, cashTenderedMinor, cardPaidMinor]
+      [
+        saleId,
+        ctx.organizationId,
+        locationId,
+        sellerName ?? null,
+        ctx.userId,
+        paymentMethod,
+        totalMinor,
+        cashPaidMinor,
+        cashTenderedMinor,
+        cardPaidMinor
+      ]
     );
     for (const line of normalizedPhysical) {
-      const balance = await this.client.query<{ quantity: number }>(`SELECT quantity FROM inventory_balances WHERE organization_id = $1 AND location_id = $2 AND variant_id = $3 FOR UPDATE`, [ctx.organizationId, locationId, line.productVariantId]);
-      if ((balance.rows[0]?.quantity ?? 0) < line.quantity!) throw new ValidationFailedError('Physical item is no longer available in this store');
-      await this.client.query(`INSERT INTO internal_sale_lines (id, sale_id, product_variant_id, rfid_tag_id, quantity, unit_price_minor) VALUES ($1, $2, $3, $4, $5, $6)`, [randomUUID(), saleId, line.productVariantId, line.rfidTagId ?? null, line.quantity, line.unitPriceMinor]);
-      await this.client.query(`UPDATE inventory_balances SET quantity = quantity - $4, version = version + 1, updated_at = now() WHERE organization_id = $1 AND location_id = $2 AND variant_id = $3`, [ctx.organizationId, locationId, line.productVariantId, line.quantity]);
-      await this.client.query(`INSERT INTO inventory_events (organization_id, variant_id, event_type, quantity_delta, from_location_id, source_type, source_id, actor_user_id, metadata) VALUES ($1, $2, 'sold', $3, $4, 'internal_sale', $5, $6, '{}'::jsonb)`, [ctx.organizationId, line.productVariantId, -line.quantity!, locationId, saleId, ctx.userId]);
+      const balance = await this.client.query<{ quantity: number }>(
+        `SELECT quantity FROM inventory_balances WHERE organization_id = $1 AND location_id = $2 AND variant_id = $3 FOR UPDATE`,
+        [ctx.organizationId, locationId, line.productVariantId]
+      );
+      if ((balance.rows[0]?.quantity ?? 0) < line.quantity!)
+        throw new ValidationFailedError('Physical item is no longer available in this store');
+      await this.client.query(
+        `INSERT INTO internal_sale_lines (id, sale_id, product_variant_id, rfid_tag_id, quantity, unit_price_minor) VALUES ($1, $2, $3, $4, $5, $6)`,
+        [
+          randomUUID(),
+          saleId,
+          line.productVariantId,
+          line.rfidTagId ?? null,
+          line.quantity,
+          line.unitPriceMinor
+        ]
+      );
+      await this.client.query(
+        `UPDATE inventory_balances SET quantity = quantity - $4, version = version + 1, updated_at = now() WHERE organization_id = $1 AND location_id = $2 AND variant_id = $3`,
+        [ctx.organizationId, locationId, line.productVariantId, line.quantity]
+      );
+      await this.client.query(
+        `INSERT INTO inventory_events (organization_id, variant_id, event_type, quantity_delta, from_location_id, source_type, source_id, actor_user_id, metadata) VALUES ($1, $2, 'sold', $3, $4, 'internal_sale', $5, $6, '{}'::jsonb)`,
+        [ctx.organizationId, line.productVariantId, -line.quantity!, locationId, saleId, ctx.userId]
+      );
       if (line.rfidTagId) {
-        const tag = await this.client.query(`UPDATE rfid_tags SET status = 'sold', version = version + 1, updated_at = now() WHERE organization_id = $1 AND id = $2 AND status IN ('in_stock', 'returned', 'transferred') RETURNING id`, [ctx.organizationId, line.rfidTagId]);
+        const tag = await this.client.query(
+          `UPDATE rfid_tags SET status = 'sold', version = version + 1, updated_at = now() WHERE organization_id = $1 AND id = $2 AND status IN ('in_stock', 'returned', 'transferred') RETURNING id`,
+          [ctx.organizationId, line.rfidTagId]
+        );
         if (tag.rowCount !== 1) throw new ValidationFailedError('RFID tag is no longer available');
-        await this.client.query(`INSERT INTO rfid_tag_events (organization_id, tag_id, location_id, event_type, metadata) VALUES ($1, $2, $3, 'sold', $4::jsonb)`, [ctx.organizationId, line.rfidTagId, locationId, JSON.stringify({ saleId })]);
+        await this.client.query(
+          `INSERT INTO rfid_tag_events (organization_id, tag_id, location_id, event_type, metadata) VALUES ($1, $2, $3, 'sold', $4::jsonb)`,
+          [ctx.organizationId, line.rfidTagId, locationId, JSON.stringify({ saleId })]
+        );
       }
     }
     for (const line of normalizedServices) {
-      await this.client.query(`INSERT INTO internal_sale_service_lines (id, sale_id, service_id, service_name, quantity, unit_price_minor, consumable_product_variant_id) VALUES ($1, $2, $3, $4, $5, $6, $7)`, [randomUUID(), saleId, line.serviceId, line.serviceName, line.quantity, line.unitPriceMinor, line.consumableProductVariantId ?? null]);
+      await this.client.query(
+        `INSERT INTO internal_sale_service_lines (id, sale_id, service_id, service_name, quantity, unit_price_minor, consumable_product_variant_id) VALUES ($1, $2, $3, $4, $5, $6, $7)`,
+        [
+          randomUUID(),
+          saleId,
+          line.serviceId,
+          line.serviceName,
+          line.quantity,
+          line.unitPriceMinor,
+          line.consumableProductVariantId ?? null
+        ]
+      );
       if (!line.consumableProductVariantId) continue;
-      const balance = await this.client.query<{ quantity: number }>(`SELECT quantity FROM inventory_balances WHERE organization_id = $1 AND location_id = $2 AND variant_id = $3 FOR UPDATE`, [ctx.organizationId, locationId, line.consumableProductVariantId]);
+      const balance = await this.client.query<{ quantity: number }>(
+        `SELECT quantity FROM inventory_balances WHERE organization_id = $1 AND location_id = $2 AND variant_id = $3 FOR UPDATE`,
+        [ctx.organizationId, locationId, line.consumableProductVariantId]
+      );
       const available = balance.rows[0]?.quantity ?? 0;
       const fulfilled = Math.min(available, line.quantity!);
       if (fulfilled > 0) {
-        await this.client.query(`UPDATE inventory_balances SET quantity = quantity - $4, version = version + 1, updated_at = now() WHERE organization_id = $1 AND location_id = $2 AND variant_id = $3`, [ctx.organizationId, locationId, line.consumableProductVariantId, fulfilled]);
-        await this.client.query(`INSERT INTO inventory_events (organization_id, variant_id, event_type, quantity_delta, from_location_id, source_type, source_id, actor_user_id, metadata) VALUES ($1, $2, 'sold', $3, $4, 'internal_service', $5, $6, $7::jsonb)`, [ctx.organizationId, line.consumableProductVariantId, -fulfilled, locationId, saleId, ctx.userId, JSON.stringify({ serviceId: line.serviceId })]);
+        await this.client.query(
+          `UPDATE inventory_balances SET quantity = quantity - $4, version = version + 1, updated_at = now() WHERE organization_id = $1 AND location_id = $2 AND variant_id = $3`,
+          [ctx.organizationId, locationId, line.consumableProductVariantId, fulfilled]
+        );
+        await this.client.query(
+          `INSERT INTO inventory_events (organization_id, variant_id, event_type, quantity_delta, from_location_id, source_type, source_id, actor_user_id, metadata) VALUES ($1, $2, 'sold', $3, $4, 'internal_service', $5, $6, $7::jsonb)`,
+          [
+            ctx.organizationId,
+            line.consumableProductVariantId,
+            -fulfilled,
+            locationId,
+            saleId,
+            ctx.userId,
+            JSON.stringify({ serviceId: line.serviceId })
+          ]
+        );
       }
-      if (fulfilled < line.quantity!) await this.client.query(`INSERT INTO internal_sale_shortages (id, sale_id, product_variant_id, requested_quantity, available_quantity, missing_quantity) VALUES ($1, $2, $3, $4, $5, $6)`, [randomUUID(), saleId, line.consumableProductVariantId, line.quantity, available, line.quantity! - fulfilled]);
+      if (fulfilled < line.quantity!)
+        await this.client.query(
+          `INSERT INTO internal_sale_shortages (id, sale_id, product_variant_id, requested_quantity, available_quantity, missing_quantity) VALUES ($1, $2, $3, $4, $5, $6)`,
+          [
+            randomUUID(),
+            saleId,
+            line.consumableProductVariantId,
+            line.quantity,
+            available,
+            line.quantity! - fulfilled
+          ]
+        );
     }
-    const insertPayment = async (method: 'cash' | 'card' | 'cheque', amountMinor: number, cheque?: { count: number; nominalMinor: number }): Promise<void> => {
+    const insertPayment = async (
+      method: 'cash' | 'card' | 'cheque',
+      amountMinor: number,
+      cheque?: { count: number; nominalMinor: number }
+    ): Promise<void> => {
       if (amountMinor <= 0) return;
-      await this.client.query(`INSERT INTO internal_sale_payment_parts (id, sale_id, method, amount_minor, cheque_count, cheque_nominal_minor) VALUES ($1, $2, $3, $4, $5, $6)`, [randomUUID(), saleId, method, amountMinor, cheque?.count ?? null, cheque?.nominalMinor ?? null]);
+      await this.client.query(
+        `INSERT INTO internal_sale_payment_parts (id, sale_id, method, amount_minor, cheque_count, cheque_nominal_minor) VALUES ($1, $2, $3, $4, $5, $6)`,
+        [
+          randomUUID(),
+          saleId,
+          method,
+          amountMinor,
+          cheque?.count ?? null,
+          cheque?.nominalMinor ?? null
+        ]
+      );
     };
-    await insertPayment('cash', cashPaidMinor); await insertPayment('card', cardPaidMinor);
-    for (const cheque of chequeLines) await insertPayment('cheque', cheque.count! * cheque.nominalMinor!, { count: cheque.count!, nominalMinor: cheque.nominalMinor! });
-    return { kind: 'internal.sale', sale: { id: saleId, locationId, sellerName: sellerName ?? null, totalMinor, cashPaidMinor, cardPaidMinor, chequeTotal, serviceLineCount: normalizedServices.length } };
+    await insertPayment('cash', cashPaidMinor);
+    await insertPayment('card', cardPaidMinor);
+    for (const cheque of chequeLines)
+      await insertPayment('cheque', cheque.count! * cheque.nominalMinor!, {
+        count: cheque.count!,
+        nominalMinor: cheque.nominalMinor!
+      });
+    return {
+      kind: 'internal.sale',
+      sale: {
+        id: saleId,
+        locationId,
+        sellerName: sellerName ?? null,
+        totalMinor,
+        cashPaidMinor,
+        cardPaidMinor,
+        chequeTotal,
+        serviceLineCount: normalizedServices.length
+      }
+    };
   }
 
-  private async returnSale(ctx: RequestContext, command: ReturnCommand): Promise<Record<string, unknown>> {
+  private async returnSale(
+    ctx: RequestContext,
+    command: ReturnCommand
+  ): Promise<Record<string, unknown>> {
     const payload = command.payload;
     const returnId = text(payload, 'returnId');
     const saleId = text(payload, 'saleId');
     const locationId = text(payload, 'locationId');
-    const items = records(payload.items).map((item) => ({ productVariantId: text(item, 'productVariantId'), rfidTagId: text(item, 'rfidTagId'), quantity: integer(item, 'quantity'), reason: text(item, 'reason') }));
-    const serviceItems = records(payload.serviceItems).map((item) => ({ serviceId: text(item, 'serviceId'), serviceName: text(item, 'serviceName'), consumableProductVariantId: text(item, 'consumableProductVariantId'), quantity: integer(item, 'quantity'), reason: text(item, 'reason') }));
-    if (!returnId || !saleId || !locationId || (items.length === 0 && serviceItems.length === 0) || items.some((item) => !item.productVariantId || !item.quantity || item.quantity < 1 || !item.reason) || serviceItems.some((item) => !item.serviceId || !item.serviceName || !item.quantity || item.quantity < 1 || !item.reason)) throw new ValidationFailedError('Internal sale return is incomplete');
-    const existing = await this.client.query<{ id: string }>(`SELECT id FROM internal_sale_returns WHERE organization_id = $1 AND id = $2`, [ctx.organizationId, returnId]);
-    if (existing.rows[0]) return { kind: 'internal.sale.return', return: existing.rows[0], duplicate: true };
-    const sale = await this.client.query<{ id: string }>(`SELECT id FROM internal_sales WHERE organization_id = $1 AND id = $2 AND location_id = $3`, [ctx.organizationId, saleId, locationId]);
+    const items = records(payload.items).map((item) => ({
+      productVariantId: text(item, 'productVariantId'),
+      rfidTagId: text(item, 'rfidTagId'),
+      quantity: integer(item, 'quantity'),
+      reason: text(item, 'reason')
+    }));
+    const serviceItems = records(payload.serviceItems).map((item) => ({
+      serviceId: text(item, 'serviceId'),
+      serviceName: text(item, 'serviceName'),
+      consumableProductVariantId: text(item, 'consumableProductVariantId'),
+      quantity: integer(item, 'quantity'),
+      reason: text(item, 'reason')
+    }));
+    if (
+      !returnId ||
+      !saleId ||
+      !locationId ||
+      (items.length === 0 && serviceItems.length === 0) ||
+      items.some(
+        (item) => !item.productVariantId || !item.quantity || item.quantity < 1 || !item.reason
+      ) ||
+      serviceItems.some(
+        (item) =>
+          !item.serviceId ||
+          !item.serviceName ||
+          !item.quantity ||
+          item.quantity < 1 ||
+          !item.reason
+      )
+    )
+      throw new ValidationFailedError('Internal sale return is incomplete');
+    const existing = await this.client.query<{ id: string }>(
+      `SELECT id FROM internal_sale_returns WHERE organization_id = $1 AND id = $2`,
+      [ctx.organizationId, returnId]
+    );
+    if (existing.rows[0])
+      return { kind: 'internal.sale.return', return: existing.rows[0], duplicate: true };
+    const sale = await this.client.query<{ id: string }>(
+      `SELECT id FROM internal_sales WHERE organization_id = $1 AND id = $2 AND location_id = $3`,
+      [ctx.organizationId, saleId, locationId]
+    );
     if (!sale.rows[0]) throw new ValidationFailedError('Original internal sale was not found');
-    await this.client.query(`INSERT INTO internal_sale_returns (id, organization_id, sale_id, location_id, actor_user_id) VALUES ($1, $2, $3, $4, $5)`, [returnId, ctx.organizationId, saleId, locationId, ctx.userId]);
+    await this.client.query(
+      `INSERT INTO internal_sale_returns (id, organization_id, sale_id, location_id, actor_user_id) VALUES ($1, $2, $3, $4, $5)`,
+      [returnId, ctx.organizationId, saleId, locationId, ctx.userId]
+    );
     for (const item of items) {
-      const sold = await this.client.query<{ quantity: number }>(`SELECT COALESCE(SUM(quantity), 0)::int AS quantity FROM internal_sale_lines WHERE sale_id = $1 AND product_variant_id = $2`, [saleId, item.productVariantId]);
-      const returned = await this.client.query<{ quantity: number }>(`SELECT COALESCE(SUM(line.quantity), 0)::int AS quantity FROM internal_sale_return_lines line JOIN internal_sale_returns ret ON ret.id = line.return_id WHERE ret.sale_id = $1 AND line.product_variant_id = $2`, [saleId, item.productVariantId]);
-      if ((returned.rows[0]?.quantity ?? 0) + item.quantity! > (sold.rows[0]?.quantity ?? 0)) throw new ValidationFailedError('Requested return exceeds sold quantity');
-      await this.client.query(`INSERT INTO internal_sale_return_lines (id, return_id, product_variant_id, rfid_tag_id, quantity, reason) VALUES ($1, $2, $3, $4, $5, $6)`, [randomUUID(), returnId, item.productVariantId, item.rfidTagId ?? null, item.quantity, item.reason]);
-      await this.client.query(`INSERT INTO inventory_balances (organization_id, location_id, variant_id, quantity) VALUES ($1, $2, $3, $4) ON CONFLICT (organization_id, location_id, variant_id) DO UPDATE SET quantity = inventory_balances.quantity + EXCLUDED.quantity, version = inventory_balances.version + 1, updated_at = now()`, [ctx.organizationId, locationId, item.productVariantId, item.quantity]);
-      await this.client.query(`INSERT INTO inventory_events (organization_id, variant_id, event_type, quantity_delta, to_location_id, source_type, source_id, actor_user_id, metadata) VALUES ($1, $2, 'returned', $3, $4, 'internal_sale_return', $5, $6, $7::jsonb)`, [ctx.organizationId, item.productVariantId, item.quantity, locationId, returnId, ctx.userId, JSON.stringify({ saleId, reason: item.reason })]);
+      const sold = await this.client.query<{ quantity: number }>(
+        `SELECT COALESCE(SUM(quantity), 0)::int AS quantity FROM internal_sale_lines WHERE sale_id = $1 AND product_variant_id = $2`,
+        [saleId, item.productVariantId]
+      );
+      const returned = await this.client.query<{ quantity: number }>(
+        `SELECT COALESCE(SUM(line.quantity), 0)::int AS quantity FROM internal_sale_return_lines line JOIN internal_sale_returns ret ON ret.id = line.return_id WHERE ret.sale_id = $1 AND line.product_variant_id = $2`,
+        [saleId, item.productVariantId]
+      );
+      if ((returned.rows[0]?.quantity ?? 0) + item.quantity! > (sold.rows[0]?.quantity ?? 0))
+        throw new ValidationFailedError('Requested return exceeds sold quantity');
+      await this.client.query(
+        `INSERT INTO internal_sale_return_lines (id, return_id, product_variant_id, rfid_tag_id, quantity, reason) VALUES ($1, $2, $3, $4, $5, $6)`,
+        [
+          randomUUID(),
+          returnId,
+          item.productVariantId,
+          item.rfidTagId ?? null,
+          item.quantity,
+          item.reason
+        ]
+      );
+      await this.client.query(
+        `INSERT INTO inventory_balances (organization_id, location_id, variant_id, quantity) VALUES ($1, $2, $3, $4) ON CONFLICT (organization_id, location_id, variant_id) DO UPDATE SET quantity = inventory_balances.quantity + EXCLUDED.quantity, version = inventory_balances.version + 1, updated_at = now()`,
+        [ctx.organizationId, locationId, item.productVariantId, item.quantity]
+      );
+      await this.client.query(
+        `INSERT INTO inventory_events (organization_id, variant_id, event_type, quantity_delta, to_location_id, source_type, source_id, actor_user_id, metadata) VALUES ($1, $2, 'returned', $3, $4, 'internal_sale_return', $5, $6, $7::jsonb)`,
+        [
+          ctx.organizationId,
+          item.productVariantId,
+          item.quantity,
+          locationId,
+          returnId,
+          ctx.userId,
+          JSON.stringify({ saleId, reason: item.reason })
+        ]
+      );
       if (item.rfidTagId) {
-        const tag = await this.client.query(`UPDATE rfid_tags SET status = 'returned', version = version + 1, updated_at = now() WHERE organization_id = $1 AND id = $2 AND status = 'sold' RETURNING id`, [ctx.organizationId, item.rfidTagId]);
+        const tag = await this.client.query(
+          `UPDATE rfid_tags SET status = 'returned', version = version + 1, updated_at = now() WHERE organization_id = $1 AND id = $2 AND status = 'sold' RETURNING id`,
+          [ctx.organizationId, item.rfidTagId]
+        );
         if (tag.rowCount !== 1) throw new ValidationFailedError('RFID tag cannot be returned');
-        await this.client.query(`INSERT INTO rfid_tag_events (organization_id, tag_id, location_id, event_type, metadata) VALUES ($1, $2, $3, 'returned', $4::jsonb)`, [ctx.organizationId, item.rfidTagId, locationId, JSON.stringify({ returnId, saleId })]);
+        await this.client.query(
+          `INSERT INTO rfid_tag_events (organization_id, tag_id, location_id, event_type, metadata) VALUES ($1, $2, $3, 'returned', $4::jsonb)`,
+          [ctx.organizationId, item.rfidTagId, locationId, JSON.stringify({ returnId, saleId })]
+        );
       }
     }
     for (const item of serviceItems) {
-      const sold = await this.client.query<{ quantity: number }>(`SELECT COALESCE(SUM(quantity), 0)::int AS quantity FROM internal_sale_service_lines WHERE sale_id = $1 AND service_id = $2`, [saleId, item.serviceId]);
-      const returned = await this.client.query<{ quantity: number }>(`SELECT COALESCE(SUM(line.quantity), 0)::int AS quantity FROM internal_sale_service_returns line JOIN internal_sale_returns ret ON ret.id = line.return_id WHERE ret.sale_id = $1 AND line.service_id = $2`, [saleId, item.serviceId]);
-      if ((returned.rows[0]?.quantity ?? 0) + item.quantity! > (sold.rows[0]?.quantity ?? 0)) throw new ValidationFailedError('Requested service return exceeds sold quantity');
-      await this.client.query(`INSERT INTO internal_sale_service_returns (id, return_id, service_id, service_name, consumable_product_variant_id, quantity, reason) VALUES ($1, $2, $3, $4, $5, $6, $7)`, [randomUUID(), returnId, item.serviceId, item.serviceName, item.consumableProductVariantId ?? null, item.quantity, item.reason]);
+      const sold = await this.client.query<{ quantity: number }>(
+        `SELECT COALESCE(SUM(quantity), 0)::int AS quantity FROM internal_sale_service_lines WHERE sale_id = $1 AND service_id = $2`,
+        [saleId, item.serviceId]
+      );
+      const returned = await this.client.query<{ quantity: number }>(
+        `SELECT COALESCE(SUM(line.quantity), 0)::int AS quantity FROM internal_sale_service_returns line JOIN internal_sale_returns ret ON ret.id = line.return_id WHERE ret.sale_id = $1 AND line.service_id = $2`,
+        [saleId, item.serviceId]
+      );
+      if ((returned.rows[0]?.quantity ?? 0) + item.quantity! > (sold.rows[0]?.quantity ?? 0))
+        throw new ValidationFailedError('Requested service return exceeds sold quantity');
+      await this.client.query(
+        `INSERT INTO internal_sale_service_returns (id, return_id, service_id, service_name, consumable_product_variant_id, quantity, reason) VALUES ($1, $2, $3, $4, $5, $6, $7)`,
+        [
+          randomUUID(),
+          returnId,
+          item.serviceId,
+          item.serviceName,
+          item.consumableProductVariantId ?? null,
+          item.quantity,
+          item.reason
+        ]
+      );
       if (!item.consumableProductVariantId) continue;
-      await this.client.query(`INSERT INTO inventory_balances (organization_id, location_id, variant_id, quantity) VALUES ($1, $2, $3, $4) ON CONFLICT (organization_id, location_id, variant_id) DO UPDATE SET quantity = inventory_balances.quantity + EXCLUDED.quantity, version = inventory_balances.version + 1, updated_at = now()`, [ctx.organizationId, locationId, item.consumableProductVariantId, item.quantity]);
-      await this.client.query(`INSERT INTO inventory_events (organization_id, variant_id, event_type, quantity_delta, to_location_id, source_type, source_id, actor_user_id, metadata) VALUES ($1, $2, 'returned', $3, $4, 'internal_service_return', $5, $6, $7::jsonb)`, [ctx.organizationId, item.consumableProductVariantId, item.quantity, locationId, returnId, ctx.userId, JSON.stringify({ saleId, serviceId: item.serviceId, reason: item.reason })]);
+      await this.client.query(
+        `INSERT INTO inventory_balances (organization_id, location_id, variant_id, quantity) VALUES ($1, $2, $3, $4) ON CONFLICT (organization_id, location_id, variant_id) DO UPDATE SET quantity = inventory_balances.quantity + EXCLUDED.quantity, version = inventory_balances.version + 1, updated_at = now()`,
+        [ctx.organizationId, locationId, item.consumableProductVariantId, item.quantity]
+      );
+      await this.client.query(
+        `INSERT INTO inventory_events (organization_id, variant_id, event_type, quantity_delta, to_location_id, source_type, source_id, actor_user_id, metadata) VALUES ($1, $2, 'returned', $3, $4, 'internal_service_return', $5, $6, $7::jsonb)`,
+        [
+          ctx.organizationId,
+          item.consumableProductVariantId,
+          item.quantity,
+          locationId,
+          returnId,
+          ctx.userId,
+          JSON.stringify({ saleId, serviceId: item.serviceId, reason: item.reason })
+        ]
+      );
     }
-    await this.client.query(`UPDATE internal_sales SET status = 'partially_returned', updated_at = now() WHERE organization_id = $1 AND id = $2`, [ctx.organizationId, saleId]);
-    return { kind: 'internal.sale.return', return: { id: returnId, saleId, locationId, itemCount: items.length, serviceItemCount: serviceItems.length } };
+    await this.client.query(
+      `UPDATE internal_sales SET status = 'partially_returned', updated_at = now() WHERE organization_id = $1 AND id = $2`,
+      [ctx.organizationId, saleId]
+    );
+    return {
+      kind: 'internal.sale.return',
+      return: {
+        id: returnId,
+        saleId,
+        locationId,
+        itemCount: items.length,
+        serviceItemCount: serviceItems.length
+      }
+    };
   }
 
   private async setPriceClockContext(prices?: PricePlan, ctx?: RequestContext): Promise<void> {
@@ -2341,8 +2694,12 @@ export class OperationalSyncProjector {
     // `_variantName` keeps newly deployed renderer code compatible with an
     // already-running desktop main process that still has the prior strict
     // command schema. It is transport-only and never stored as a catalog spec.
-    const variantName = typeof input.variantName === 'string' ? input.variantName.trim()
-      : typeof inputAttributes._variantName === 'string' ? inputAttributes._variantName.trim() : undefined;
+    const variantName =
+      typeof input.variantName === 'string'
+        ? input.variantName.trim()
+        : typeof inputAttributes._variantName === 'string'
+          ? inputAttributes._variantName.trim()
+          : undefined;
     const variantAttributes = Object.fromEntries(
       Object.entries(inputAttributes).filter(
         ([key]) => key !== '_variantName' && key !== '_catalogSpecOptions'
@@ -2351,7 +2708,14 @@ export class OperationalSyncProjector {
     const persistSavedCatalogOptions = async (): Promise<void> => {
       for (const [key, rawValues] of Object.entries(savedCatalogOptions)) {
         if (!/^[a-z0-9]+(?:[-_][a-z0-9]+)*$/.test(key) || !Array.isArray(rawValues)) continue;
-        const values = [...new Set(rawValues.filter((value): value is string => typeof value === 'string').map((value) => value.trim()).filter((value) => value.length > 0 && value.length <= 160))].slice(0, 100);
+        const values = [
+          ...new Set(
+            rawValues
+              .filter((value): value is string => typeof value === 'string')
+              .map((value) => value.trim())
+              .filter((value) => value.length > 0 && value.length <= 160)
+          )
+        ].slice(0, 100);
         if (!values.length) continue;
         const updated = await this.client.query(
           `UPDATE spec_keys SET option_values = (
@@ -2475,17 +2839,39 @@ export class OperationalSyncProjector {
         ]
       );
       if (input.supplierUrl !== undefined) {
-        await saveEkkaLink(this.client, ctx.organizationId, resolvedProductId, nullableText(input, 'supplierUrl') ?? null);
+        await saveEkkaLink(
+          this.client,
+          ctx.organizationId,
+          resolvedProductId,
+          nullableText(input, 'supplierUrl') ?? null
+        );
       }
       if (input.bultimeUrl !== undefined) {
-        await saveBultimeLink(this.client, ctx.organizationId, resolvedProductId, nullableText(input, 'bultimeUrl') ?? null);
+        await saveBultimeLink(
+          this.client,
+          ctx.organizationId,
+          resolvedProductId,
+          nullableText(input, 'bultimeUrl') ?? null
+        );
       }
       if (input.linkelUrl !== undefined) {
-        await saveLinkelLink(this.client, ctx.organizationId, resolvedProductId, nullableText(input, 'linkelUrl') ?? null);
+        await saveLinkelLink(
+          this.client,
+          ctx.organizationId,
+          resolvedProductId,
+          nullableText(input, 'linkelUrl') ?? null
+        );
       }
       for (const provider of ['milano', 'timezone', 'qandq'] as const) {
         const key = `${provider}Url`;
-        if (input[key] !== undefined) await saveAdditionalLink(this.client, ctx.organizationId, resolvedProductId, provider, nullableText(input, key) ?? null);
+        if (input[key] !== undefined)
+          await saveAdditionalLink(
+            this.client,
+            ctx.organizationId,
+            resolvedProductId,
+            provider,
+            nullableText(input, key) ?? null
+          );
       }
       await this.client.query(
         `INSERT INTO variant_prices (organization_id, variant_id, amount_minor, currency, price_type, created_by)
@@ -2638,17 +3024,39 @@ export class OperationalSyncProjector {
       ]
     );
     if (input.supplierUrl !== undefined) {
-      await saveEkkaLink(this.client, ctx.organizationId, row.product_id, nullableText(input, 'supplierUrl') ?? null);
+      await saveEkkaLink(
+        this.client,
+        ctx.organizationId,
+        row.product_id,
+        nullableText(input, 'supplierUrl') ?? null
+      );
     }
     if (input.bultimeUrl !== undefined) {
-      await saveBultimeLink(this.client, ctx.organizationId, row.product_id, nullableText(input, 'bultimeUrl') ?? null);
+      await saveBultimeLink(
+        this.client,
+        ctx.organizationId,
+        row.product_id,
+        nullableText(input, 'bultimeUrl') ?? null
+      );
     }
     if (input.linkelUrl !== undefined) {
-      await saveLinkelLink(this.client, ctx.organizationId, row.product_id, nullableText(input, 'linkelUrl') ?? null);
+      await saveLinkelLink(
+        this.client,
+        ctx.organizationId,
+        row.product_id,
+        nullableText(input, 'linkelUrl') ?? null
+      );
     }
     for (const provider of ['milano', 'timezone', 'qandq'] as const) {
       const key = `${provider}Url`;
-      if (input[key] !== undefined) await saveAdditionalLink(this.client, ctx.organizationId, row.product_id, provider, nullableText(input, key) ?? null);
+      if (input[key] !== undefined)
+        await saveAdditionalLink(
+          this.client,
+          ctx.organizationId,
+          row.product_id,
+          provider,
+          nullableText(input, key) ?? null
+        );
     }
     if (!preserveRegular) {
       await this.client.query(
@@ -2716,12 +3124,13 @@ export class OperationalSyncProjector {
     );
     const productId = variant.rows[0]?.productId;
     if (!productId) throw new ValidationFailedError('Desktop item does not exist on Platform');
-    if (!preserve) await this.client.query(
-      `UPDATE variant_prices SET cancelled_at = now()
+    if (!preserve)
+      await this.client.query(
+        `UPDATE variant_prices SET cancelled_at = now()
        WHERE organization_id = $1 AND variant_id = $2 AND price_type = 'sale'
          AND cancelled_at IS NULL`,
-      [ctx.organizationId, variantId]
-    );
+        [ctx.organizationId, variantId]
+      );
     return this.catalogSnapshot(ctx.organizationId, productId, variantId);
   }
 
@@ -2872,11 +3281,17 @@ export class OperationalSyncProjector {
   ): Promise<void> {
     const preservePromotion = prices?.preserve.has('promotion') === true;
     const inputSaleAmount = integer(input, 'promotionalPriceMinor');
-    const saleAmount = preservePromotion ? undefined : prices?.promotion?.amount ??
-      (inputSaleAmount === undefined ? undefined : inputSaleAmount * 100);
+    const saleAmount = preservePromotion
+      ? undefined
+      : (prices?.promotion?.amount ??
+        (inputSaleAmount === undefined ? undefined : inputSaleAmount * 100));
     const costAmount = integer(input, 'costPriceMinor');
-    if (!preservePromotion && (input.clearPromotion === true || input.promotionalPriceMinor === null ||
-        (prices?.replacePromotion && saleAmount !== undefined))) {
+    if (
+      !preservePromotion &&
+      (input.clearPromotion === true ||
+        input.promotionalPriceMinor === null ||
+        (prices?.replacePromotion && saleAmount !== undefined))
+    ) {
       await this.client.query(
         `UPDATE variant_prices SET cancelled_at = now()
          WHERE organization_id = $1 AND variant_id = $2 AND price_type = 'sale'

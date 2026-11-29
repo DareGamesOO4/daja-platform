@@ -75,8 +75,11 @@ export async function runMediaProcessing<T>(
     if (connection.listenerCount('error') === 0) connection.on('error', () => {});
     if (connection.status === 'wait' || connection.status === 'end') {
       const timer = setTimeout(() => connection?.disconnect(), 1_500);
-      try { await connection.connect(); }
-      finally { clearTimeout(timer); }
+      try {
+        await connection.connect();
+      } finally {
+        clearTimeout(timer);
+      }
     }
     while (Date.now() < deadline) {
       if ((await connection.set(LOCK, token, 'PX', LEASE_MS, 'NX')) === 'OK') {

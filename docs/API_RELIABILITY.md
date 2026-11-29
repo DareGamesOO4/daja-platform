@@ -4,16 +4,16 @@ Zajednički API koriste prodavnica, web admin, Electron, Android i Studio. Prefi
 
 ## Pristup i ugovori
 
-| Površina | Identitet i opseg | Kontrola |
-| --- | --- | --- |
-| Katalog, pretraga i javne slike | Posetilac | Samo objavljena polja i javne verzije slika. Keš, ETag i ograničen period zastarelosti. |
-| Nalog, adrese, korpa, istorija porudžbina | Kupac i njegova organizacija | Serverski utvrđen ID kupca. Privatni odgovori imaju `no-store`. |
-| Checkout | Kupac ili gost | Web koristi `POST /orders/attempt` i `GET /orders/attempt`. Isti ključ i dokaz se čuvaju tokom sesije taba. Pokušaj i porudžbina se upisuju u istoj transakciji. Baza čuva vezu dok postoji porudžbina. Stari `POST /orders` postoji tokom prelaza. |
-| Admin porudžbine | `orders.read` za listu i realtime, `orders.write` za promenu | Organizacija dolazi iz sesije. `expectedVersion` štiti prikaz administratora od zastarelog upisa. Prelazni zahtevi bez verzije beleže poseban događaj. |
-| Katalog, bulk, izvoz i mediji | Staff dozvola po radnji | Bulk status i otkazivanje proveravaju organizaciju i podnosioca ili vlasnika. Metapodaci i potpisani uploadovi medija proveravaju organizaciju. Uvozi sa URL-a imaju limit, rok i proveru odredišta. |
-| RFID sync i offline | Aktivna sesija uređaja | `sync.read` ili `sync.write`, dozvole komandi, opseg lokacije i potpisani offline paket. Potvrda prethodno upisanog popisa može se ponoviti nakon isteka paketa, uz isti nalog, uređaj i važeće pravo. |
-| Socket.IO | Kupac, staff, uređaj ili javni katalog | Sobe odvajaju organizacije i domen. Za porudžbine važi `orders.read`. Stanice i sesije čitanja imaju proveru vlasništva ili uređaja. |
-| Studio, SQS i Meta | Radni token, AWS identitet ili Meta potpis | Studio ima posebne rute. Meta potpis se proverava nad izvornim telom. SQS feedback koristi ID isporuke i postojeća pravila ponavljanja. |
+| Površina                                  | Identitet i opseg                                            | Kontrola                                                                                                                                                                                                                                            |
+| ----------------------------------------- | ------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Katalog, pretraga i javne slike           | Posetilac                                                    | Samo objavljena polja i javne verzije slika. Keš, ETag i ograničen period zastarelosti.                                                                                                                                                             |
+| Nalog, adrese, korpa, istorija porudžbina | Kupac i njegova organizacija                                 | Serverski utvrđen ID kupca. Privatni odgovori imaju `no-store`.                                                                                                                                                                                     |
+| Checkout                                  | Kupac ili gost                                               | Web koristi `POST /orders/attempt` i `GET /orders/attempt`. Isti ključ i dokaz se čuvaju tokom sesije taba. Pokušaj i porudžbina se upisuju u istoj transakciji. Baza čuva vezu dok postoji porudžbina. Stari `POST /orders` postoji tokom prelaza. |
+| Admin porudžbine                          | `orders.read` za listu i realtime, `orders.write` za promenu | Organizacija dolazi iz sesije. `expectedVersion` štiti prikaz administratora od zastarelog upisa. Prelazni zahtevi bez verzije beleže poseban događaj.                                                                                              |
+| Katalog, bulk, izvoz i mediji             | Staff dozvola po radnji                                      | Bulk status i otkazivanje proveravaju organizaciju i podnosioca ili vlasnika. Metapodaci i potpisani uploadovi medija proveravaju organizaciju. Uvozi sa URL-a imaju limit, rok i proveru odredišta.                                                |
+| RFID sync i offline                       | Aktivna sesija uređaja                                       | `sync.read` ili `sync.write`, dozvole komandi, opseg lokacije i potpisani offline paket. Potvrda prethodno upisanog popisa može se ponoviti nakon isteka paketa, uz isti nalog, uređaj i važeće pravo.                                              |
+| Socket.IO                                 | Kupac, staff, uređaj ili javni katalog                       | Sobe odvajaju organizacije i domen. Za porudžbine važi `orders.read`. Stanice i sesije čitanja imaju proveru vlasništva ili uređaja.                                                                                                                |
+| Studio, SQS i Meta                        | Radni token, AWS identitet ili Meta potpis                   | Studio ima posebne rute. Meta potpis se proverava nad izvornim telom. SQS feedback koristi ID isporuke i postojeća pravila ponavljanja.                                                                                                             |
 
 Repozitorijum čuva OpenAPI iz kontrolera i detaljnije šeme za kritične tokove. CI ponovo generiše ugovor u memoriji, proverava podudarnost i poredi dokumentovane operacije, šeme i odgovore sa baznim commitom. Prikladan redosled izmene je kod, generisanje ugovora i beleška o promeni klijentima.
 
@@ -26,13 +26,13 @@ Repozitorijum čuva OpenAPI iz kontrolera i detaljnije šeme za kritične tokove
 
 ## Merenja i postupanje pri kvaru
 
-| Tok | Signal | Odgovornost i prvi korak |
-| --- | --- | --- |
-| Checkout | Status i `durationMs` po ruti, `checkout.attempt` sa `created` ili `replayed`, `checkout.legacy_submission` | Backend i web. Povezati `requestId` sa prijavom kupca, proveriti upis i red obaveštenja pre bilo kakvog ponovnog slanja. |
-| Sync | `sync.push`, broj događaja, konflikti i starost najstarije klijentske promene | RFID i backend. Uporediti lokalni outbox, reviziju i scope. Sačuvati lokalne podatke dok se rešava konflikt. |
-| Email i WhatsApp | Starost reda, neuspeh, nejasan ishod i provider feedback | Operater slanja. Prvo povezati lokalni ID sa SES/SQS ili Meta statusom. Kod nejasnog ishoda utvrditi prihvatanje kod provajdera pre ponavljanja. |
-| Mediji i dobavljači | `oldestPendingAt`, `requiresReview`, status Studio workera, vreme sledećeg posla i greške u statistikama dobavljača | Operater kataloga. Proveriti status izvora i lease, zatim obnoviti obradu kroz postojeće retry kontrole. |
-| Katalog | p50/p95 po ruti, `Server-Timing`, `responseBytes`, SQL vreme i RSS procesa | Web i backend. Beležiti hladan i topao keš sa istim upitom i skupom podataka. Odabrati indeks, keš ili upit prema rezultatu merenja. |
+| Tok                 | Signal                                                                                                              | Odgovornost i prvi korak                                                                                                                         |
+| ------------------- | ------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Checkout            | Status i `durationMs` po ruti, `checkout.attempt` sa `created` ili `replayed`, `checkout.legacy_submission`         | Backend i web. Povezati `requestId` sa prijavom kupca, proveriti upis i red obaveštenja pre bilo kakvog ponovnog slanja.                         |
+| Sync                | `sync.push`, broj događaja, konflikti i starost najstarije klijentske promene                                       | RFID i backend. Uporediti lokalni outbox, reviziju i scope. Sačuvati lokalne podatke dok se rešava konflikt.                                     |
+| Email i WhatsApp    | Starost reda, neuspeh, nejasan ishod i provider feedback                                                            | Operater slanja. Prvo povezati lokalni ID sa SES/SQS ili Meta statusom. Kod nejasnog ishoda utvrditi prihvatanje kod provajdera pre ponavljanja. |
+| Mediji i dobavljači | `oldestPendingAt`, `requiresReview`, status Studio workera, vreme sledećeg posla i greške u statistikama dobavljača | Operater kataloga. Proveriti status izvora i lease, zatim obnoviti obradu kroz postojeće retry kontrole.                                         |
+| Katalog             | p50/p95 po ruti, `Server-Timing`, `responseBytes`, SQL vreme i RSS procesa                                          | Web i backend. Beležiti hladan i topao keš sa istim upitom i skupom podataka. Odabrati indeks, keš ili upit prema rezultatu merenja.             |
 
 Dogovoriti pragove i imenovane operatere posle početnog merenja. Zabeležiti period, volumen, procenat dobrih ishoda i tretman klijentskih validacionih grešaka pre usvajanja SLO-a. Postojeće lokalne mere i uslovi ne predstavljaju produkcijske ciljeve.
 

@@ -14,7 +14,11 @@ export class ApiExceptionFilter implements ExceptionFilter {
     const requestId = request.id ?? response.getHeader('x-request-id')?.toString() ?? 'unknown';
 
     if (exception instanceof AppError) {
-      if (exception.statusCode === 401 && request.path === '/api/v1/customer-auth/refresh' && browserRequest(request)) {
+      if (
+        exception.statusCode === 401 &&
+        request.path === '/api/v1/customer-auth/refresh' &&
+        browserRequest(request)
+      ) {
         // JavaScript cannot clear HttpOnly cookies. A revoked refresh family
         // must be removed by the server, or a later session probe could keep
         // rediscovering its still-signed cookie and retrying indefinitely.
@@ -26,11 +30,13 @@ export class ApiExceptionFilter implements ExceptionFilter {
           response.setHeader('Retry-After', Math.ceil(seconds));
         }
       }
-      if (exception.statusCode === 503 && !response.hasHeader('Retry-After')) response.setHeader('Retry-After', '5');
+      if (exception.statusCode === 503 && !response.hasHeader('Retry-After'))
+        response.setHeader('Retry-After', '5');
       response.status(exception.statusCode).json({
         error: {
           code: exception.code,
-          message: exception.statusCode >= 500 ? 'Service temporarily unavailable' : exception.message,
+          message:
+            exception.statusCode >= 500 ? 'Service temporarily unavailable' : exception.message,
           details: exception.statusCode >= 500 ? {} : exception.details,
           requestId
         }
@@ -42,7 +48,8 @@ export class ApiExceptionFilter implements ExceptionFilter {
       response.status(exception.getStatus()).json({
         error: {
           code: exception.getStatus() === 429 ? 'RATE_LIMITED' : ERROR_CODES.validationFailed,
-          message: exception.getStatus() >= 500 ? 'Service temporarily unavailable' : exception.message,
+          message:
+            exception.getStatus() >= 500 ? 'Service temporarily unavailable' : exception.message,
           details: {},
           requestId
         }

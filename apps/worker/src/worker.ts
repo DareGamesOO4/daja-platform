@@ -152,35 +152,61 @@ export function createPlatformWorkers(
 }
 
 async function processPolicyNotificationJob(
-  job: Job<{ deliveryId: string }>, database: Database, config: AppConfig, logger: Logger
+  job: Job<{ deliveryId: string }>,
+  database: Database,
+  config: AppConfig,
+  logger: Logger
 ): Promise<void> {
   if (job.name !== 'deliver-policy-change') throw new Error('Unsupported privacy notification job');
-  await new TransactionManager(database.pool, logger).run(async client => {
-    const claimed = await client.query<{ id: string; organization_id: string; recipient_email: string; version: string;
-      change_summary: string; effective_at: Date }>(
+  await new TransactionManager(database.pool, logger).run(async (client) => {
+    const claimed = await client.query<{
+      id: string;
+      organization_id: string;
+      recipient_email: string;
+      version: string;
+      change_summary: string;
+      effective_at: Date;
+    }>(
       `UPDATE policy_notification_deliveries delivery SET status = 'sending', attempts = attempts + 1, last_error = NULL
        FROM privacy_policy_publications publication
        WHERE delivery.id = $1 AND delivery.publication_id = publication.id AND delivery.status <> 'sent'
          AND NOT EXISTS (SELECT 1 FROM email_deliveries d
            WHERE d.deduplication_key = 'privacy:' || delivery.id::text || ':' || lower(delivery.recipient_email))
        RETURNING delivery.id, publication.organization_id, delivery.recipient_email, publication.version, publication.change_summary, publication.effective_at`,
-      [job.data.deliveryId]);
+      [job.data.deliveryId]
+    );
     const delivery = claimed.rows[0];
     if (!delivery) return;
     const policyUrl = new URL('/privacy', config.STOREFRONT_PUBLIC_BASE_URL).toString();
     await enqueueEmail(client, {
       organizationId: delivery.organization_id,
-      recipients: [delivery.recipient_email], fromEmail: dajaShopSender(config.SES_FROM_EMAIL),
+      recipients: [delivery.recipient_email],
+      fromEmail: dajaShopSender(config.SES_FROM_EMAIL),
       replyTo: config.SES_REPLY_TO_EMAIL ? [config.SES_REPLY_TO_EMAIL] : [],
       subject: 'Važno obaveštenje o politici privatnosti | DajaShop',
-      text: ['Objavili smo bitnu izmenu politike privatnosti i kolačića.', 'Sažetak: ' + delivery.change_summary,
-        'Verzija: ' + delivery.version, 'Pročitajte dokument: ' + policyUrl].join('\n'),
-      html: brandedEmail({ siteUrl: config.STOREFRONT_PUBLIC_BASE_URL, eyebrow: 'VAŽNO OBAVEŠTENJE',
-        title: 'Izmena politike privatnosti', content: '<p>Objavili smo bitnu izmenu politike privatnosti i kolačića.</p><p><strong>Sažetak:</strong> ' +
-          emailEscape(delivery.change_summary) + '</p><p>Verzija ' + emailEscape(delivery.version) + ' · primena ' +
-          emailEscape(delivery.effective_at.toLocaleDateString('sr-RS')) + '</p>',
-        button: { label: 'Pogledajte politiku', url: policyUrl } }),
-      tag: 'privacy-policy-change', deduplicationKey: 'privacy:' + delivery.id, policyDeliveryId: delivery.id
+      text: [
+        'Objavili smo bitnu izmenu politike privatnosti i kolačića.',
+        'Sažetak: ' + delivery.change_summary,
+        'Verzija: ' + delivery.version,
+        'Pročitajte dokument: ' + policyUrl
+      ].join('\n'),
+      html: brandedEmail({
+        siteUrl: config.STOREFRONT_PUBLIC_BASE_URL,
+        eyebrow: 'VAŽNO OBAVEŠTENJE',
+        title: 'Izmena politike privatnosti',
+        content:
+          '<p>Objavili smo bitnu izmenu politike privatnosti i kolačića.</p><p><strong>Sažetak:</strong> ' +
+          emailEscape(delivery.change_summary) +
+          '</p><p>Verzija ' +
+          emailEscape(delivery.version) +
+          ' · primena ' +
+          emailEscape(delivery.effective_at.toLocaleDateString('sr-RS')) +
+          '</p>',
+        button: { label: 'Pogledajte politiku', url: policyUrl }
+      }),
+      tag: 'privacy-policy-change',
+      deduplicationKey: 'privacy:' + delivery.id,
+      policyDeliveryId: delivery.id
     });
     logger.info({ deliveryId: delivery.id }, 'Privacy policy email queued');
   });
@@ -189,9 +215,7 @@ async function processPolicyNotificationJob(
 function dajaShopSender(configuredSender: string): string {
   const match = configuredSender.match(/<([^>]+)>/);
   const address = (match?.[1] || configuredSender).trim();
-  return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(address)
-    ? `DajaShop <${address}>`
-    : configuredSender;
+  return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(address) ? `DajaShop <${address}>` : configuredSender;
 }
 
 async function processMediaJob(
@@ -232,25 +256,48 @@ async function processMediaJob(
         );
         return;
       }
-      const prepared = await new MediaRepository(database.pool).stageUploadedImage({ organizationId }, mediaId, storage, createdKeys);
-      const result = await tx.run(async pgClient => {
+      const prepared = await new MediaRepository(database.pool).stageUploadedImage(
+        { organizationId },
+        mediaId,
+        storage,
+        createdKeys
+      );
+      const result = await tx.run(async (pgClient) => {
         const result = await new MediaRepository(pgClient).optimizeUploadedImage(
-          { organizationId }, mediaId, storage, createdKeys, undefined, prepared
+          { organizationId },
+          mediaId,
+          storage,
+          createdKeys,
+          undefined,
+          prepared
         );
         await new OutboxRepository(pgClient).append({
-          ctx: { organizationId }, eventType: 'MediaReady', aggregateType: 'media_asset', aggregateId: mediaId,
+          ctx: { organizationId },
+          eventType: 'MediaReady',
+          aggregateType: 'media_asset',
+          aggregateId: mediaId,
           payload: { mediaId, publicUrl: result.publicUrl, thumbnailUrl: result.thumbnailUrl }
         });
         return result;
       });
       createdKeys.clear();
       for (const key of result.obsoleteStorageKeys) {
-        await storage.deleteObject(key).catch(error =>
-          logger.warn({ error, mediaId, key }, 'Could not remove source upload after image optimization'));
+        await storage
+          .deleteObject(key)
+          .catch((error) =>
+            logger.warn(
+              { error, mediaId, key },
+              'Could not remove source upload after image optimization'
+            )
+          );
       }
     } catch (error) {
-      await recordMediaFailure(database.pool,organizationId,mediaId,'upload',error).catch(() => undefined);
-      await new MediaRepository(database.pool).cleanupAttempt({ organizationId }, mediaId, storage, createdKeys).catch(() => undefined);
+      await recordMediaFailure(database.pool, organizationId, mediaId, 'upload', error).catch(
+        () => undefined
+      );
+      await new MediaRepository(database.pool)
+        .cleanupAttempt({ organizationId }, mediaId, storage, createdKeys)
+        .catch(() => undefined);
       await tx.run((pgClient) =>
         new MediaRepository(pgClient).markFailed(
           organizationId,

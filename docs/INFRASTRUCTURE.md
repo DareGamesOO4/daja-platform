@@ -25,7 +25,6 @@
 - SNS odredište `dajashop-feedback` u konfiguraciji `my-first-configuration-set` objavljuje i `SEND`, uz postojeće `DELIVERY`, `DELIVERY_DELAY`, `BOUNCE`, `COMPLAINT`, `REJECT` i `RENDERING_FAILURE`.
 - `daja-platform-api` ima podešenu vezu sa funkcijom `sendDajaEmail` u Firebase projektu `dajashop-sms`. Funkcija koristi iCloud SMTP. Backend preko SES oznake `daja_delivery_id` povezuje događaje sa redom i posle SES timeouta čeka 60 sekundi na potvrdu pre prelaska na iCloud. Produkcijska dostava preko rezerve nije isprobana.
 
-
 ## Dopuna: ravni folderi novih slika, 06.11.2026.
 
 - Novi upload i uvoz slike preko linka sa slug/index metapodacima koriste
@@ -39,6 +38,7 @@
   vec zapoceti upload-i zadrzavaju stare putanje; nema migracije R2 objekata.
 - Izvor: daja-platform/packages/database/src/media.ts i
   apps/api/src/remote-media.service.ts. Bez testova i provere zavrsetka deploy-a.
+
 ## Dopuna: WhatsApp API povezan, Authentication blokiran, 05.11.2026.
 
 - Nova Meta aplikacija DajaShop Poruke, ID 1444767067083457, uspesno je Published.
@@ -69,8 +69,7 @@
 ## Dopuna: novi WhatsApp nalog i kod za obavestenja, 05.11.2026.
 
 - Korisnik je promenio nalog. U Meta konzoli je potvrdjen Daja Shop, WABA
-  1888317035945342, status Approved, broj +381641262425, Phone Profile ID
-  1329253216947689. Tip je WhatsApp Business App; broj prikazuje Offline.
+  1888317035945342, status Approved, broj +381641262425, Phone Profile ID 1329253216947689. Tip je WhatsApp Business App; broj prikazuje Offline.
   Stara blokada 2239869233236176 nije status ovog novog naloga. Cloud API sender
   ID, pristupni token, aplikacija i predlosci jos nisu potvrdjeni.
 - Backend migracija 103 i WhatsAppNotificationsService dodaju odvojene WhatsApp
@@ -351,11 +350,11 @@ Pune strelice prikazuju potvrđene konfiguracione veze ili veze u izvorima. Ispr
 
 ## Repozitorijumi i vlasništvo nad kodom
 
-| Projekat | Lokalni direktorijum | GitHub | Lokalni HEAD tokom pregleda |
-|---|---|---|---|
-| RFID desktop / Android / PWA | `C:\Users\09081\Desktop\RFIDDaja` | `DareGamesOO4/RFIDDaja` | `326a0ba` |
-| Zajednički backend | `C:\Users\09081\Desktop\daja-platform` | `DareGamesOO4/daja-platform` | `e18f9af` |
-| Prodavnica i web admin | `C:\Users\09081\Desktop\dajashopweb` | `dajashop/dajashopweb` | `377b6ab` |
+| Projekat                     | Lokalni direktorijum                   | GitHub                       | Lokalni HEAD tokom pregleda |
+| ---------------------------- | -------------------------------------- | ---------------------------- | --------------------------- |
+| RFID desktop / Android / PWA | `C:\Users\09081\Desktop\RFIDDaja`      | `DareGamesOO4/RFIDDaja`      | `326a0ba`                   |
+| Zajednički backend           | `C:\Users\09081\Desktop\daja-platform` | `DareGamesOO4/daja-platform` | `e18f9af`                   |
+| Prodavnica i web admin       | `C:\Users\09081\Desktop\dajashopweb`   | `dajashop/dajashopweb`       | `377b6ab`                   |
 
 Sva tri lokalna checkouta su na grani `main`. HEAD je lokalni podatak; nije utvrđivano koja se revizija trenutno izvršava u cloudu. Nisu pronađeni lokalni AGENTS.md u pretraženim projektima; važe korisnikova uputstva iz razgovora.
 
@@ -365,11 +364,11 @@ Tokom izvornog pregleda zatečene promene ostale su netaknute: RFID `apps/mobile
 
 Workspace: **Dejan's workspace**, nalog `dajashopnis@gmail.com`, ID `tea-d9vm88ojo6nc73aq8fag`. Resursi ispod dele environment ID `evm-da06q9m7bikc73egt4fg` i region Frankfurt.
 
-| Resurs | ID / adresa | Uloga i konfiguracija |
-|---|---|---|
-| `daja-platform-api` | `srv-da06vne7bikc73eh7h40`; `https://daja-platform-api.onrender.com` | Jedini servis vraćen u dostupnom spisku. Repo `DareGamesOO4/daja-platform`, grana `main`, automatski deploy na commit. Docker: `./apps/api/Dockerfile`. Plan `0.5c-512mb`, jedna instanca. Health putanja `/health/ready`. |
-| `daja-platform-postgres` | `dpg-da06q9gjo6nc73ds1gjg-a` | PostgreSQL 18, baza `daja`, plan `0.1c-256mb`, disk 1 GB. Bez HA i read replica; autoscaling diska isključen. Connection pool: `none`. |
-| `daja-platform-redis` | `red-da073mmgekts7399hu7g` | Valkey/Redis kompatibilan servis 8.1.4, free plan, `noeviction`, persistence `off`; koristi se za redove i povezane backend funkcije prema kodu. |
+| Resurs                   | ID / adresa                                                          | Uloga i konfiguracija                                                                                                                                                                                                      |
+| ------------------------ | -------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `daja-platform-api`      | `srv-da06vne7bikc73eh7h40`; `https://daja-platform-api.onrender.com` | Jedini servis vraćen u dostupnom spisku. Repo `DareGamesOO4/daja-platform`, grana `main`, automatski deploy na commit. Docker: `./apps/api/Dockerfile`. Plan `0.5c-512mb`, jedna instanca. Health putanja `/health/ready`. |
+| `daja-platform-postgres` | `dpg-da06q9gjo6nc73ds1gjg-a`                                         | PostgreSQL 18, baza `daja`, plan `0.1c-256mb`, disk 1 GB. Bez HA i read replica; autoscaling diska isključen. Connection pool: `none`.                                                                                     |
+| `daja-platform-redis`    | `red-da073mmgekts7399hu7g`                                           | Valkey/Redis kompatibilan servis 8.1.4, free plan, `noeviction`, persistence `off`; koristi se za redove i povezane backend funkcije prema kodu.                                                                           |
 
 PostgreSQL metadata SELECT vratio je 124 osnovne tabele. Grupišu se u katalog i medije; korisnike, prava i sesije; kupce, korpu, porudžbine i promocije; RFID, stanje i lokacije; sinhronizaciju, offline pakete i konflikte; saglasnosti, newsletter i email outbox. Nisu čitani podaci kupaca ili sadržaj porudžbina.
 
@@ -381,12 +380,12 @@ Render konektor u ovom trenutku nudi izmenu env promenljivih, ali nema namenski 
 
 Account: **Dajashopnis@gmail.com's Account**, ID `10bd3bdfe4417a769f8efd8d3f54bc74`. Zona `dajashop.rs`: `14941bb3ea06a7d1ff0db8e99533f328`, status `active`.
 
-| Resurs | Veza | Konfiguracija |
-|---|---|---|
-| Pages `dajashopweb` | `dajashop.rs`, `dajashopweb.pages.dev` | GitHub `dajashop/dajashopweb`, produkcijska grana `main`; `npm run build`, izlaz `dist`; Functions uključen. ID `ae3657bc-8ae9-4c69-b273-4cdbccf2c4ec`. |
-| Pages `dajashop` | `dajashop.pages.dev` | Isti GitHub repo, produkcijska grana ovog projekta je `staging/daja-platform-api`; isti build i izlaz. ID `7bee3ced-2871-4d31-98f0-6a60ff101a8f`. Sam naziv polja production ne znači da ovaj projekat služi glavni domen. |
-| Worker `dajashop-r2-image-worker-production` | Custom domain `cdn.dajashop.rs` | Jedini zaseban Worker u vraćenom spisku; handler `fetch`, bez cron rasporeda. Binding `DAJASHOP_IMAGES` → `dajashop-images`. Postoji secret binding `R2_AUTH_TOKEN`; vrednost nije čitana niti sačuvana. |
-| R2 `dajashop-images` | Slike i mediji | Jedini bucket u vraćenom spisku. Nema direktan R2 custom domain: CDN domen pripada Workeru. CORS dozvoljava PUT sa `dajashop.rs`, `www.dajashop.rs`, `dajashop.pages.dev`, uz `Content-Type`; izlaže ETag. |
+| Resurs                                       | Veza                                   | Konfiguracija                                                                                                                                                                                                              |
+| -------------------------------------------- | -------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Pages `dajashopweb`                          | `dajashop.rs`, `dajashopweb.pages.dev` | GitHub `dajashop/dajashopweb`, produkcijska grana `main`; `npm run build`, izlaz `dist`; Functions uključen. ID `ae3657bc-8ae9-4c69-b273-4cdbccf2c4ec`.                                                                    |
+| Pages `dajashop`                             | `dajashop.pages.dev`                   | Isti GitHub repo, produkcijska grana ovog projekta je `staging/daja-platform-api`; isti build i izlaz. ID `7bee3ced-2871-4d31-98f0-6a60ff101a8f`. Sam naziv polja production ne znači da ovaj projekat služi glavni domen. |
+| Worker `dajashop-r2-image-worker-production` | Custom domain `cdn.dajashop.rs`        | Jedini zaseban Worker u vraćenom spisku; handler `fetch`, bez cron rasporeda. Binding `DAJASHOP_IMAGES` → `dajashop-images`. Postoji secret binding `R2_AUTH_TOKEN`; vrednost nije čitana niti sačuvana.                   |
+| R2 `dajashop-images`                         | Slike i mediji                         | Jedini bucket u vraćenom spisku. Nema direktan R2 custom domain: CDN domen pripada Workeru. CORS dozvoljava PUT sa `dajashop.rs`, `www.dajashop.rs`, `dajashop.pages.dev`, uz `Content-Type`; izlaže ETag.                 |
 
 Pages `dajashopweb` ima potvrđene produkcijske vrednosti:
 

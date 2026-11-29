@@ -61,11 +61,24 @@ export class OrderEmailService {
     const admin = this.adminNewOrderEmail(order);
     const eventId = order.docId ?? order.id ?? order.displayId;
     const emails: Promise<void>[] = admin.recipients.length
-      ? [this.delivery.send({ ...admin, deduplicationKey: `order-created:${eventId}:admin` }, client)] : [];
+      ? [
+          this.delivery.send(
+            { ...admin, deduplicationKey: `order-created:${eventId}:admin` },
+            client
+          )
+        ]
+      : [];
     const customerEmail = customerValue(order.customer, 'email');
     if (customerEmail && !order.customerEmailDisabled) {
-      emails.push(this.delivery.send({ ...this.customerConfirmationEmail(order, customerEmail),
-        deduplicationKey: `order-created:${eventId}:customer` }, client));
+      emails.push(
+        this.delivery.send(
+          {
+            ...this.customerConfirmationEmail(order, customerEmail),
+            deduplicationKey: `order-created:${eventId}:customer`
+          },
+          client
+        )
+      );
     }
     await Promise.all(emails);
   }
@@ -74,11 +87,19 @@ export class OrderEmailService {
     if (order.customerEmailDisabled) return;
     const customerEmail = customerValue(order.customer, 'email');
     if (!customerEmail) return;
-    await this.delivery.send({ ...this.customerStatusEmail(order, customerEmail),
-      deduplicationKey: `order-status:${order.docId ?? order.id ?? order.displayId}:${order.version}` }, client);
+    await this.delivery.send(
+      {
+        ...this.customerStatusEmail(order, customerEmail),
+        deduplicationKey: `order-status:${order.docId ?? order.id ?? order.displayId}:${order.version}`
+      },
+      client
+    );
   }
 
-  private customerConfirmationEmail(order: OrderEmailPayload, recipient: string): TransactionalEmail {
+  private customerConfirmationEmail(
+    order: OrderEmailPayload,
+    recipient: string
+  ): TransactionalEmail {
     const name = customerGreetingName(order.customer);
     const items = orderItems(order);
     const shipping = shippingDetails(order);
@@ -92,7 +113,9 @@ export class OrderEmailService {
         order,
         items,
         shipping,
-        footer: 'Ova poruka potvrđuje prijem zahteva. O prihvatanju i slanju porudžbine obavestićemo vas zasebno.\n\n' + legalOrderText(order)
+        footer:
+          'Ova poruka potvrđuje prijem zahteva. O prihvatanju i slanju porudžbine obavestićemo vas zasebno.\n\n' +
+          legalOrderText(order)
       }),
       html: emailPage({
         siteUrl: this.config.STOREFRONT_PUBLIC_BASE_URL,
@@ -103,9 +126,11 @@ export class OrderEmailService {
           escapeHtml(name) +
           ', hvala na poverenju. Proverićemo dostupnost i obavestiti vas o prihvatanju porudžbine.',
         content:
-          (order.note ? '<p>Napomena: ' + escapeHtml(order.note) + '</p>' : '') + orderSummaryHtml(order, items) +
+          (order.note ? '<p>Napomena: ' + escapeHtml(order.note) + '</p>' : '') +
+          orderSummaryHtml(order, items) +
           orderStatusHtml(order) +
-          orderDetailsHtml(order, shipping) + legalOrderHtml(order),
+          orderDetailsHtml(order, shipping) +
+          legalOrderHtml(order),
         footer:
           'Sačuvajte ovaj email kao potvrdu porudžbine. Za sva pitanja odgovorite direktno na ovu poruku.'
       }),
@@ -128,7 +153,9 @@ export class OrderEmailService {
         order.displayId +
         ' — ' +
         formatMoney(order.finalTotal, order.currency),
-      text: adminOrderText(order, items, shipping, { name, email, phone }) + (order.note ? '\nNapomena: ' + order.note : ''),
+      text:
+        adminOrderText(order, items, shipping, { name, email, phone }) +
+        (order.note ? '\nNapomena: ' + order.note : ''),
       html: emailPage({
         siteUrl: this.config.STOREFRONT_PUBLIC_BASE_URL,
         eyebrow: 'NOVA PORUDŽBINA — ZA OBRADU',
@@ -138,7 +165,8 @@ export class OrderEmailService {
           escapeHtml(name) +
           '</strong> je upravo poslao porudžbinu. Ispod su svi podaci potrebni za obradu.',
         content:
-          (order.note ? '<p>Napomena: ' + escapeHtml(order.note) + '</p>' : '') + orderSummaryHtml(order, items) +
+          (order.note ? '<p>Napomena: ' + escapeHtml(order.note) + '</p>' : '') +
+          orderSummaryHtml(order, items) +
           orderStatusHtml(order) +
           adminCustomerHtml(order, shipping, { name, email, phone }),
         footer: 'Porudžbinu možeš pregledati i ažurirati u Admin → Porudžbine.'
@@ -156,8 +184,7 @@ export class OrderEmailService {
       fromEmail: this.orderFromEmail(),
       subject: 'Porudžbina #' + order.displayId + ': ' + order.status + ' | DajaShop',
       text: customerOrderText({
-        heading:
-          'Status porudžbine #' + order.displayId + ' je ažuriran: ' + order.status + '.',
+        heading: 'Status porudžbine #' + order.displayId + ' je ažuriran: ' + order.status + '.',
         name,
         order,
         items,
@@ -174,7 +201,8 @@ export class OrderEmailService {
           ', status vaše porudžbine je promenjen. Ispod možete videti trenutno stanje i kompletan pregled porudžbine.',
         content:
           orderStatusHtml(order) +
-          (order.note ? '<p>Napomena: ' + escapeHtml(order.note) + '</p>' : '') + orderSummaryHtml(order, items) +
+          (order.note ? '<p>Napomena: ' + escapeHtml(order.note) + '</p>' : '') +
+          orderSummaryHtml(order, items) +
           orderDetailsHtml(order, shipping),
         footer: 'Ako imate pitanje u vezi porudžbine, odgovorite direktno na ovaj email.'
       }),
@@ -220,7 +248,11 @@ function orderSummaryHtml(order: OrderEmailPayload, items: OrderItem[]): string 
         escapeHtml(String(item.quantity)) +
         '</p>' +
         unitPrice +
-        (item.engravingText ? '<p style="margin:8px 0;font-size:12px">Gravura: ' + escapeHtml(item.engravingText) + ' — konačan dizajn je uz stavku porudžbine.</p>' : '') +
+        (item.engravingText
+          ? '<p style="margin:8px 0;font-size:12px">Gravura: ' +
+            escapeHtml(item.engravingText) +
+            ' — konačan dizajn je uz stavku porudžbine.</p>'
+          : '') +
         '</td>' +
         '<td class="item-total" valign="top" align="right" style="white-space:nowrap;color:#18181b;font-size:14px;font-weight:700">' +
         escapeHtml(formatMoney(item.total, order.currency)) +
@@ -250,7 +282,9 @@ function orderSummaryHtml(order: OrderEmailPayload, items: OrderItem[]): string 
       '</tr>'
     : '';
   const shippingValue =
-    order.shippingCost === 0 ? 'Besplatna' : escapeHtml(formatMoney(order.shippingCost, order.currency));
+    order.shippingCost === 0
+      ? 'Besplatna'
+      : escapeHtml(formatMoney(order.shippingCost, order.currency));
   return (
     '<section style="margin:28px 0">' +
     '<p class="summary-heading" style="margin:0 0 10px;color:#18181b;font-size:15px;font-weight:700">Artikli u porudžbini</p>' +
@@ -353,9 +387,7 @@ function detailsCardHtml(
   return (
     '<table class="details-card" role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" bgcolor="#f4f4f5" style="width:100%;border-collapse:collapse;background-color:#f4f4f5;border:1px solid #e4e4e7">' +
     '<tbody>' +
-    rows
-      .map((row, index) => detailRowHtml(row, index === rows.length - 1))
-      .join('') +
+    rows.map((row, index) => detailRowHtml(row, index === rows.length - 1)).join('') +
     '</tbody></table>'
   );
 }
@@ -390,11 +422,17 @@ function emailPage(input: {
   return (
     '<!doctype html><html lang="sr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1.0"><meta name="color-scheme" content="light dark"><meta name="supported-color-schemes" content="light dark">' +
     '<style>:root{color-scheme:light dark;supported-color-schemes:light dark}.email-logo-dark{display:none!important;max-height:0;overflow:hidden}@media only screen and (max-width:640px){.email-shell{width:100% !important}.email-outer{padding:0 !important}.email-header{padding:24px 20px !important}.email-padding{padding:28px 20px !important}.mobile-block{display:block !important;width:auto !important;margin-bottom:8px !important}.product-image{width:56px !important;height:56px !important}}@media (prefers-color-scheme:dark){.email-logo-light{display:none!important}.email-logo-dark{display:block!important;max-height:none!important;overflow:visible!important}.email-body,.email-page,.email-outer,.email-shell,.email-header,.email-footer{background:#2c2c2e !important}.email-header,.email-footer,.details-block{border-color:#48484a !important}.email-padding h1,.email-padding p,.email-padding td,.email-padding a,.email-padding strong,.email-brand,.email-title,.summary-heading,.item-name,.item-total,.summary-value,.summary-total,.status-title,.details-heading,.detail-value{color:#fafafa !important}.email-eyebrow,.email-copy,.email-footer,.item-copy,.item-muted,.summary-label,.status-copy,.email-padding .detail-label{color:#c7c7cc !important}.item-row td,.details-card td,.summary-total{border-color:#48484a !important}.promotion-label,.promotion-value{color:#86efac !important}.product-frame,.product-frame td,.details-card,.details-card td{background-color:#3a3a3c !important;background-image:linear-gradient(#3a3a3c,#3a3a3c) !important}}</style>' +
-    '</head><body class="email-body" style="margin:0;padding:0;background:#f4f4f5;color:#18181b;font-family:Arial,Helvetica,sans-serif">' + emailPreheader('DajaShop — detalji i pregled vaše porudžbine.') + '' +
+    '</head><body class="email-body" style="margin:0;padding:0;background:#f4f4f5;color:#18181b;font-family:Arial,Helvetica,sans-serif">' +
+    emailPreheader('DajaShop — detalji i pregled vaše porudžbine.') +
+    '' +
     '<table class="email-page" role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="width:100%;background:#f4f4f5"><tr><td class="email-outer" align="center" style="padding:32px 16px">' +
     '<table class="email-shell" role="presentation" width="640" cellspacing="0" cellpadding="0" border="0" style="width:640px;max-width:640px;background:#ffffff">' +
     '<tr><td class="email-header" style="padding:28px 44px;border-bottom:1px solid #e4e4e7">' +
-    '<img class="email-logo-light" src="' + escapeHtml(new URL('/images/dajashop-email-logo.png', input.siteUrl).toString()) + '" alt="DajaShop" width="106" style="display:block;width:106px;height:auto;border:0"><img class="email-logo-dark" src="' + escapeHtml(new URL('/images/dajashop-email-logo-dark.png', input.siteUrl).toString()) + '" alt="DajaShop" width="106" style="display:none;width:106px;height:auto;border:0;max-height:0;overflow:hidden">' +
+    '<img class="email-logo-light" src="' +
+    escapeHtml(new URL('/images/dajashop-email-logo.png', input.siteUrl).toString()) +
+    '" alt="DajaShop" width="106" style="display:block;width:106px;height:auto;border:0"><img class="email-logo-dark" src="' +
+    escapeHtml(new URL('/images/dajashop-email-logo-dark.png', input.siteUrl).toString()) +
+    '" alt="DajaShop" width="106" style="display:none;width:106px;height:auto;border:0;max-height:0;overflow:hidden">' +
     '<p class="email-eyebrow" style="margin:8px 0 0;color:#71717a;font-size:12px;font-weight:700;letter-spacing:0.08em">' +
     input.eyebrow +
     '</p></td></tr>' +
@@ -460,7 +498,11 @@ function adminOrderText(
   ].join('\n');
 }
 
-function orderTextSummary(order: OrderEmailPayload, items: OrderItem[], shipping: ShippingDetails): string {
+function orderTextSummary(
+  order: OrderEmailPayload,
+  items: OrderItem[],
+  shipping: ShippingDetails
+): string {
   const promotion =
     order.promoCode || order.discountAmount > 0
       ? 'Promo kod: ' +
@@ -478,7 +520,10 @@ function orderTextSummary(order: OrderEmailPayload, items: OrderItem[], shipping
         ' × ' +
         item.quantity +
         ' — ' +
-        formatMoney(item.total, order.currency) + (item.engravingText ? '\n  Gravura: ' + item.engravingText + ' (konačan dizajn u detaljima porudžbine)' : '')
+        formatMoney(item.total, order.currency) +
+        (item.engravingText
+          ? '\n  Gravura: ' + item.engravingText + ' (konačan dizajn u detaljima porudžbine)'
+          : '')
     ),
     '',
     'Međuzbir: ' + formatMoney(order.subtotal, order.currency),
@@ -525,7 +570,13 @@ function orderItems(order: OrderEmailPayload): OrderItem[] {
     const design = engraving && isRecord(engraving.design) ? engraving.design : null;
     const layers = design && Array.isArray(design.layers) ? design.layers : [];
     return {
-      engravingText: engraving ? layers.map((layer) => isRecord(layer) && layer.type === 'text' ? stringValue(layer.text) : 'Slika / logo').join(' · ') : '',
+      engravingText: engraving
+        ? layers
+            .map((layer) =>
+              isRecord(layer) && layer.type === 'text' ? stringValue(layer.text) : 'Slika / logo'
+            )
+            .join(' · ')
+        : '',
       name: stringValue(record.name) || 'Proizvod',
       brand: stringValue(record.brand),
       quantity,
@@ -565,13 +616,15 @@ function statusPresentation(status: string): StatusPresentation {
     case 'Otkazano':
       return {
         title: 'Porudžbina je otkazana',
-        description: 'Porudžbina je otkazana. Za dodatne informacije odgovorite direktno na ovaj email.',
+        description:
+          'Porudžbina je otkazana. Za dodatne informacije odgovorite direktno na ovaj email.',
         color: '#b91c1c'
       };
     default:
       return {
         title: 'Status porudžbine je ažuriran',
-        description: 'Status porudžbine je ažuriran. Za dodatne informacije odgovorite direktno na ovaj email.',
+        description:
+          'Status porudžbine je ažuriran. Za dodatne informacije odgovorite direktno na ovaj email.',
         color: '#52525b'
       };
   }
@@ -594,7 +647,13 @@ function formatOrderDate(value: Date | string): string {
 function emailLink(value: string): string {
   const email = rawEmailAddress(value);
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return escapeHtml(value);
-  return '<a href="mailto:' + escapeHtml(email) + '" style="color:#18181b;text-decoration:underline">' + escapeHtml(email) + '</a>';
+  return (
+    '<a href="mailto:' +
+    escapeHtml(email) +
+    '" style="color:#18181b;text-decoration:underline">' +
+    escapeHtml(email) +
+    '</a>'
+  );
 }
 
 function customerGreetingName(customer: Record<string, unknown>): string {
@@ -688,18 +747,44 @@ function escapeHtml(value: string): string {
 function orderLegalDocuments(order: OrderEmailPayload): LegalDocument[] {
   const snapshot = order.legalSnapshot;
   if (isRecord(snapshot) && Array.isArray(snapshot.documents)) {
-    return snapshot.documents.filter((doc): doc is LegalDocument =>
-      isRecord(doc) && typeof doc.title === 'string' && Array.isArray(doc.sections));
+    return snapshot.documents.filter(
+      (doc): doc is LegalDocument =>
+        isRecord(doc) && typeof doc.title === 'string' && Array.isArray(doc.sections)
+    );
   }
   return [legalDocument('terms'), legalDocument('withdrawal')];
 }
 function legalOrderText(order: OrderEmailPayload): string {
-  return orderLegalDocuments(order).map(doc => [doc.title + ' (' + doc.updatedAt + ')',
-    ...doc.sections.flatMap(section => [section.title, ...section.body])].join('\n\n')).join('\n\n');
+  return orderLegalDocuments(order)
+    .map((doc) =>
+      [
+        doc.title + ' (' + doc.updatedAt + ')',
+        ...doc.sections.flatMap((section) => [section.title, ...section.body])
+      ].join('\n\n')
+    )
+    .join('\n\n');
 }
 function legalOrderHtml(order: OrderEmailPayload): string {
-  return '<hr><p>Ova poruka potvrđuje prijem zahteva. O prihvatanju i slanju obavestićemo vas zasebno.</p>' +
-    orderLegalDocuments(order).map(doc => '<h2>' + escapeHtml(doc.title) + ' (' + escapeHtml(doc.updatedAt) + ')</h2>' +
-      doc.sections.map(section => '<h3>' + escapeHtml(section.title) + '</h3>' +
-        section.body.map(text => '<p>' + escapeHtml(text) + '</p>').join('')).join('')).join('');
+  return (
+    '<hr><p>Ova poruka potvrđuje prijem zahteva. O prihvatanju i slanju obavestićemo vas zasebno.</p>' +
+    orderLegalDocuments(order)
+      .map(
+        (doc) =>
+          '<h2>' +
+          escapeHtml(doc.title) +
+          ' (' +
+          escapeHtml(doc.updatedAt) +
+          ')</h2>' +
+          doc.sections
+            .map(
+              (section) =>
+                '<h3>' +
+                escapeHtml(section.title) +
+                '</h3>' +
+                section.body.map((text) => '<p>' + escapeHtml(text) + '</p>').join('')
+            )
+            .join('')
+      )
+      .join('')
+  );
 }

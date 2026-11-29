@@ -53,23 +53,27 @@ export class CustomerAuthService {
         expiresAt
       });
       if (verification.alreadyVerified) return { status: 'already_verified' as const };
-      const suppressed = await client.query(
-        'SELECT 1 FROM email_suppressions WHERE email = $1',
-        [verification.email.trim().toLowerCase()]
-      );
+      const suppressed = await client.query('SELECT 1 FROM email_suppressions WHERE email = $1', [
+        verification.email.trim().toLowerCase()
+      ]);
       if (suppressed.rowCount) {
-        throw new ValidationFailedError('Dostava na ovu email adresu je blokirana. Proverite adresu ili se obratite podršci.');
+        throw new ValidationFailedError(
+          'Dostava na ovu email adresu je blokirana. Proverite adresu ili se obratite podršci.'
+        );
       }
       if (verification.queued === false) return { status: 'queued' as const };
 
       const verificationUrl = new URL('/verify-email', this.config.STOREFRONT_PUBLIC_BASE_URL);
       verificationUrl.searchParams.set('token', token);
-      await this.email.posaljiPotvrduEmailAdrese({
-        recipient: verification.email,
-        verificationUrl: verificationUrl.toString(),
-        tokenHash,
-        expiresAt
-      }, client);
+      await this.email.posaljiPotvrduEmailAdrese(
+        {
+          recipient: verification.email,
+          verificationUrl: verificationUrl.toString(),
+          tokenHash,
+          expiresAt
+        },
+        client
+      );
       return { status: 'queued' as const };
     });
   }
@@ -85,11 +89,15 @@ export class CustomerAuthService {
            AND NOT c.email_verified AND EXISTS (
              SELECT 1 FROM customer_identities ci WHERE ci.organization_id=c.organization_id
                AND ci.customer_id=c.id AND ci.provider='google' AND ci.active
-           ) FOR UPDATE OF c`, [tokenHash]
+           ) FOR UPDATE OF c`,
+        [tokenHash]
       );
       const customer = pending.rows[0];
       if (customer) {
-        await repo.invalidateUnverifiedCustomerCredentials(customer.organization_id, customer.customer_id);
+        await repo.invalidateUnverifiedCustomerCredentials(
+          customer.organization_id,
+          customer.customer_id
+        );
       }
       return repo.confirmCustomerEmailVerification(tokenHash);
     });
@@ -111,12 +119,15 @@ export class CustomerAuthService {
 
       const resetUrl = new URL('/reset-password', this.config.STOREFRONT_PUBLIC_BASE_URL);
       resetUrl.searchParams.set('token', token);
-      await this.email.posaljiLinkZaPromenuLozinke({
-        recipient: reset.email,
-        resetUrl: resetUrl.toString(),
-        tokenHash,
-        expiresAt
-      }, client);
+      await this.email.posaljiLinkZaPromenuLozinke(
+        {
+          recipient: reset.email,
+          resetUrl: resetUrl.toString(),
+          tokenHash,
+          expiresAt
+        },
+        client
+      );
       return { status: 'queued' as const };
     });
   }
@@ -127,11 +138,15 @@ export class CustomerAuthService {
       const repo = new StorefrontRepository(client);
       const reset = await repo.consumeCustomerPasswordReset(sha256Hex(input.token));
       await repo.lockCustomerForAuthentication(reset.organizationId, reset.customerId);
-      await client.query('DELETE FROM webauthn_credentials WHERE organization_id=$1 AND customer_id=$2',
-        [reset.organizationId, reset.customerId]);
-      await client.query(`UPDATE customer_identities SET active=false, updated_at=now()
+      await client.query(
+        'DELETE FROM webauthn_credentials WHERE organization_id=$1 AND customer_id=$2',
+        [reset.organizationId, reset.customerId]
+      );
+      await client.query(
+        `UPDATE customer_identities SET active=false, updated_at=now()
         WHERE organization_id=$1 AND customer_id=$2 AND provider='password'`,
-      [reset.organizationId, reset.customerId]);
+        [reset.organizationId, reset.customerId]
+      );
       await repo.savePasswordIdentity({
         organizationId: reset.organizationId,
         customerId: reset.customerId,
@@ -152,11 +167,7 @@ export class CustomerAuthService {
          WHERE organization_id = $1 AND id = $2`,
         [reset.organizationId, reset.customerId]
       );
-      await repo.revokeCustomerSessions(
-        reset.organizationId,
-        reset.customerId,
-        'password_reset'
-      );
+      await repo.revokeCustomerSessions(reset.organizationId, reset.customerId, 'password_reset');
     });
   }
 
@@ -168,23 +179,35 @@ export class CustomerAuthService {
   }) {
     return new TransactionManager(this.database.pool, this.logger).run(async (client) => {
       const repo = new StorefrontRepository(client);
-      const principal = await repo.createPasswordCustomer({
-        organizationId: input.organizationId,
-        email: input.identity.includes('@') ? input.identity : null,
-        phone: input.identity.includes('@') ? null : input.identity,
-        displayName: input.name,
-        passwordHash: await hash(input.password, { type: argon2id })
-      }).catch((error: unknown) => {
-        if (error && typeof error === 'object' && 'code' in error && error.code === '23505' && 'constraint' in error) {
-          if (error.constraint === 'customers_org_email_uq') {
-            throw new ResourceConflictError('Ovaj email je već registrovan. Prijavite se ili obnovite lozinku.');
+      const principal = await repo
+        .createPasswordCustomer({
+          organizationId: input.organizationId,
+          email: input.identity.includes('@') ? input.identity : null,
+          phone: input.identity.includes('@') ? null : input.identity,
+          displayName: input.name,
+          passwordHash: await hash(input.password, { type: argon2id })
+        })
+        .catch((error: unknown) => {
+          if (
+            error &&
+            typeof error === 'object' &&
+            'code' in error &&
+            error.code === '23505' &&
+            'constraint' in error
+          ) {
+            if (error.constraint === 'customers_org_email_uq') {
+              throw new ResourceConflictError(
+                'Ovaj email je već registrovan. Prijavite se ili obnovite lozinku.'
+              );
+            }
+            if (error.constraint === 'customers_org_phone_uq') {
+              throw new ResourceConflictError(
+                'Ovaj broj telefona je već povezan sa drugim nalogom.'
+              );
+            }
           }
-          if (error.constraint === 'customers_org_phone_uq') {
-            throw new ResourceConflictError('Ovaj broj telefona je već povezan sa drugim nalogom.');
-          }
-        }
-        throw error;
-      });
+          throw error;
+        });
       const session = await this.createSession(
         repo,
         principal.organizationId,
@@ -195,15 +218,23 @@ export class CustomerAuthService {
         const tokenHash = sha256Hex(verificationToken);
         const expiresAt = new Date(Date.now() + 15 * 60 * 1000);
         const verification = await repo.createCustomerEmailVerification({
-          organizationId: principal.organizationId, customerId: principal.customerId,
-          tokenHash, expiresAt
+          organizationId: principal.organizationId,
+          customerId: principal.customerId,
+          tokenHash,
+          expiresAt
         });
         if (!verification.alreadyVerified && verification.queued !== false) {
           const url = new URL('/verify-email', this.config.STOREFRONT_PUBLIC_BASE_URL);
           url.searchParams.set('token', verificationToken);
-          await this.email.posaljiPotvrduEmailAdrese({
-            recipient: verification.email, verificationUrl: url.toString(), tokenHash, expiresAt
-          }, client);
+          await this.email.posaljiPotvrduEmailAdrese(
+            {
+              recipient: verification.email,
+              verificationUrl: url.toString(),
+              tokenHash,
+              expiresAt
+            },
+            client
+          );
         }
       }
       const hydrated = await repo.buildCustomerPrincipal({
@@ -287,11 +318,18 @@ export class CustomerAuthService {
 
   assertPasswordSetupAllowed(customer: CustomerPrincipal): void {
     const age = Math.floor(Date.now() / 1000) - Number(customer.authenticatedAt ?? 0);
-    if (customer.googleLinked && (customer.authMethod !== 'google' || !customer.sessionId || age < 0 || age > 600)) {
-      throw new ValidationFailedError('Prijavite se ponovo preko Google-a i pokrenite dodavanje lozinke u roku od 10 minuta.');
+    if (
+      customer.googleLinked &&
+      (customer.authMethod !== 'google' || !customer.sessionId || age < 0 || age > 600)
+    ) {
+      throw new ValidationFailedError(
+        'Prijavite se ponovo preko Google-a i pokrenite dodavanje lozinke u roku od 10 minuta.'
+      );
     }
     if (!customer.sessionId || age < 0 || age > 600) {
-      throw new ValidationFailedError('Prijavite se ponovo i pokrenite dodavanje lozinke u roku od 10 minuta.');
+      throw new ValidationFailedError(
+        'Prijavite se ponovo i pokrenite dodavanje lozinke u roku od 10 minuta.'
+      );
     }
     if (!customer.email || !customer.emailVerified) {
       throw new ValidationFailedError('Potvrdite email adresu pre dodavanja lozinke.');
@@ -301,7 +339,11 @@ export class CustomerAuthService {
     }
   }
 
-  async addPasswordWithVerifiedPhone(input: { customer: CustomerPrincipal; phone: string; newPassword: string }) {
+  async addPasswordWithVerifiedPhone(input: {
+    customer: CustomerPrincipal;
+    phone: string;
+    newPassword: string;
+  }) {
     this.assertPasswordSetupAllowed(input.customer);
     const passwordHash = await hash(input.newPassword, { type: argon2id });
     return new TransactionManager(this.database.pool, this.logger).run(async (client) => {
@@ -313,7 +355,11 @@ export class CustomerAuthService {
       this.assertPasswordSetupAllowed({ ...input.customer, ...current });
       await repo.verifyCustomerPhone({ organizationId, customerId, phone: input.phone });
       await repo.savePasswordIdentity({
-        organizationId, customerId, email: current.email, phone: input.phone, passwordHash
+        organizationId,
+        customerId,
+        email: current.email,
+        phone: input.phone,
+        passwordHash
       });
       return repo.buildCustomerPrincipal(scope);
     });
@@ -335,7 +381,10 @@ export class CustomerAuthService {
       if (!passwordIdentity) {
         throw new ValidationFailedError('Potvrdite SMS kod pre dodavanja lozinke.');
       }
-      if (!input.currentPassword || !(await verify(passwordIdentity.passwordHash, input.currentPassword))) {
+      if (
+        !input.currentPassword ||
+        !(await verify(passwordIdentity.passwordHash, input.currentPassword))
+      ) {
         throw new InvalidCredentialsError();
       }
 
@@ -356,7 +405,12 @@ export class CustomerAuthService {
     });
   }
 
-  startGoogleOAuth(organizationId: string, browserState: string, returnTo?: string, webCookieNonce?: string): string {
+  startGoogleOAuth(
+    organizationId: string,
+    browserState: string,
+    returnTo?: string,
+    webCookieNonce?: string
+  ): string {
     this.assertGoogleOAuthConfigured();
     if (!/^[a-f0-9]{64}$/.test(browserState)) throw new InvalidTokenError();
     const state = signJwt(
@@ -376,7 +430,12 @@ export class CustomerAuthService {
     return this.googleAuthorizationUrl(state);
   }
 
-  startGoogleLinkOAuth(customer: CustomerPrincipal, browserState: string, returnTo?: string, webCookieNonce?: string): string {
+  startGoogleLinkOAuth(
+    customer: CustomerPrincipal,
+    browserState: string,
+    returnTo?: string,
+    webCookieNonce?: string
+  ): string {
     this.assertGoogleOAuthConfigured();
     if (!customer.email || !customer.sessionId || !/^[a-f0-9]{64}$/.test(browserState)) {
       throw new InvalidTokenError();
@@ -424,7 +483,8 @@ export class CustomerAuthService {
       state.sub !== 'google-oauth-state' ||
       state.org !== input.organizationId ||
       state.provider !== 'google' ||
-      typeof state.browserState !== 'string' || !/^[a-f0-9]{64}$/.test(state.browserState)
+      typeof state.browserState !== 'string' ||
+      !/^[a-f0-9]{64}$/.test(state.browserState)
     ) {
       throw new InvalidTokenError();
     }
@@ -440,7 +500,8 @@ export class CustomerAuthService {
           typeof state.linkCustomerId !== 'string' ||
           typeof state.linkSessionId !== 'string' ||
           typeof state.linkFamilyId !== 'string'
-        ) throw new InvalidTokenError();
+        )
+          throw new InvalidTokenError();
         const target = await client.query<{ id: string; email: string | null; active: boolean }>(
           `SELECT id, email, active FROM customers
            WHERE organization_id=$1 AND id=$2 AND deleted_at IS NULL FOR UPDATE`,
@@ -474,7 +535,11 @@ export class CustomerAuthService {
            WHERE organization_id=$1 AND customer_id=$2 AND provider='password'`,
           [input.organizationId, customer.id]
         );
-        await repo.revokeCustomerSessions(input.organizationId, customer.id, 'google_identity_linked');
+        await repo.revokeCustomerSessions(
+          input.organizationId,
+          customer.id,
+          'google_identity_linked'
+        );
         await repo.linkOAuthIdentity({
           organizationId: input.organizationId,
           customerId: customer.id,
@@ -523,7 +588,12 @@ export class CustomerAuthService {
           });
         }
       }
-      const session = await this.createSession(repo, customer.organizationId, customer.id, 'google');
+      const session = await this.createSession(
+        repo,
+        customer.organizationId,
+        customer.id,
+        'google'
+      );
       const principal = await repo.buildCustomerPrincipal({
         organizationId: customer.organizationId,
         customerId: customer.id,
@@ -623,12 +693,17 @@ export class CustomerAuthService {
 
   oauthSuccessRedirect(tokens: CustomerTokenPair, state?: string, cookieSession = false): string {
     const url = new URL(this.oauthReturnUrlFromState(state));
-    const browserState = state ? verifyJwt(state, this.config.JWT_ACCESS_SECRET, 'access').browserState : undefined;
-    if (typeof browserState !== 'string' || !/^[a-f0-9]{64}$/.test(browserState)) throw new InvalidTokenError();
+    const browserState = state
+      ? verifyJwt(state, this.config.JWT_ACCESS_SECRET, 'access').browserState
+      : undefined;
+    if (typeof browserState !== 'string' || !/^[a-f0-9]{64}$/.test(browserState))
+      throw new InvalidTokenError();
     url.hash = new URLSearchParams({
       oauth: 'success',
       browserState,
-      ...(cookieSession ? { session: 'cookie' } : { accessToken: tokens.accessToken, refreshToken: tokens.refreshToken })
+      ...(cookieSession
+        ? { session: 'cookie' }
+        : { accessToken: tokens.accessToken, refreshToken: tokens.refreshToken })
     }).toString();
     return url.toString();
   }
@@ -644,55 +719,62 @@ export class CustomerAuthService {
     if (payload.kind !== 'customer' || !payload.fam) {
       throw new InvalidTokenError();
     }
-    return new TransactionManager(this.database.pool, this.logger).run(async (client) => {
-      const repo = new StorefrontRepository(client);
-      await repo.lockCustomerForAuthentication(payload.org, payload.sub);
-      const current = await repo.findActiveRefreshSession({
-        organizationId: payload.org,
-        customerId: payload.sub,
-        familyId: String(payload.fam),
-        refreshJti: payload.jti,
-        refreshTokenHash: sha256Hex(input.refreshToken)
+    return new TransactionManager(this.database.pool, this.logger)
+      .run(async (client) => {
+        const repo = new StorefrontRepository(client);
+        await repo.lockCustomerForAuthentication(payload.org, payload.sub);
+        const current = await repo.findActiveRefreshSession({
+          organizationId: payload.org,
+          customerId: payload.sub,
+          familyId: String(payload.fam),
+          refreshJti: payload.jti,
+          refreshTokenHash: sha256Hex(input.refreshToken)
+        });
+        const replacementJti = randomUUID();
+        const refreshToken = signJwt(
+          {
+            typ: 'refresh',
+            sub: payload.sub,
+            org: payload.org,
+            fam: current.familyId,
+            jti: replacementJti,
+            kind: 'customer',
+            authMethod: payload.authMethod,
+            authTime: payload.authTime
+          },
+          this.config.JWT_REFRESH_SECRET,
+          this.config.REFRESH_TOKEN_TTL_SECONDS
+        );
+        const replacement = await repo.rotateRefreshSession({
+          sessionId: current.id,
+          replacementRefreshTokenHash: sha256Hex(refreshToken),
+          replacementRefreshJti: replacementJti,
+          expiresAt: expiresAt(this.config.REFRESH_TOKEN_TTL_SECONDS)
+        });
+        const principal = await repo.buildCustomerPrincipal({
+          organizationId: payload.org,
+          customerId: payload.sub,
+          sessionFamilyId: current.familyId,
+          sessionId: replacement.id
+        });
+        return {
+          user: serializeCustomerPrincipal(principal),
+          ...this.issueTokenPair(principal, refreshToken)
+        };
+      })
+      .catch(async (error: unknown) => {
+        // The failed refresh transaction rolls back. Persist family revocation
+        // separately, otherwise replay detection silently rolls back with it.
+        if (error instanceof InvalidTokenError) {
+          await new StorefrontRepository(this.database.pool).revokeSessionFamily(
+            payload.org,
+            payload.sub,
+            String(payload.fam),
+            'refresh_reuse_detected'
+          );
+        }
+        throw error;
       });
-      const replacementJti = randomUUID();
-      const refreshToken = signJwt(
-        {
-          typ: 'refresh',
-          sub: payload.sub,
-          org: payload.org,
-          fam: current.familyId,
-          jti: replacementJti,
-          kind: 'customer',
-          authMethod: payload.authMethod,
-          authTime: payload.authTime
-        },
-        this.config.JWT_REFRESH_SECRET,
-        this.config.REFRESH_TOKEN_TTL_SECONDS
-      );
-      const replacement = await repo.rotateRefreshSession({
-        sessionId: current.id,
-        replacementRefreshTokenHash: sha256Hex(refreshToken),
-        replacementRefreshJti: replacementJti,
-        expiresAt: expiresAt(this.config.REFRESH_TOKEN_TTL_SECONDS)
-      });
-      const principal = await repo.buildCustomerPrincipal({
-        organizationId: payload.org,
-        customerId: payload.sub,
-        sessionFamilyId: current.familyId,
-        sessionId: replacement.id
-      });
-      return {
-        user: serializeCustomerPrincipal(principal),
-        ...this.issueTokenPair(principal, refreshToken)
-      };
-    }).catch(async (error: unknown) => {
-      // The failed refresh transaction rolls back. Persist family revocation
-      // separately, otherwise replay detection silently rolls back with it.
-      if (error instanceof InvalidTokenError) {
-        await new StorefrontRepository(this.database.pool).revokeSessionFamily(payload.org, payload.sub, String(payload.fam), 'refresh_reuse_detected');
-      }
-      throw error;
-    });
   }
 
   async authenticateAccessToken(token: string): Promise<CustomerPrincipal> {
@@ -715,8 +797,11 @@ export class CustomerAuthService {
     });
     const authMethod = customerAuthMethod(payload.authMethod);
     this.assertSafeLinkedAccount(principal, authMethod);
-    return { ...principal, ...(authMethod ? { authMethod } : {}),
-      ...(typeof payload.authTime === 'number' ? { authenticatedAt: payload.authTime } : {}) };
+    return {
+      ...principal,
+      ...(authMethod ? { authMethod } : {}),
+      ...(typeof payload.authTime === 'number' ? { authenticatedAt: payload.authTime } : {})
+    };
   }
 
   async logout(token: string | undefined): Promise<void> {
@@ -728,7 +813,12 @@ export class CustomerAuthService {
       await new TransactionManager(this.database.pool, this.logger).run(async (client) => {
         const repo = new StorefrontRepository(client);
         await repo.lockCustomerForAuthentication(principal.organizationId, principal.customerId);
-        await repo.revokeSessionFamily(principal.organizationId, principal.customerId, principal.sessionFamilyId, 'logout');
+        await repo.revokeSessionFamily(
+          principal.organizationId,
+          principal.customerId,
+          principal.sessionFamilyId,
+          'logout'
+        );
       });
     }
   }
@@ -743,9 +833,16 @@ export class CustomerAuthService {
   async completePasskeyLogin(client: pg.PoolClient, organizationId: string, customerId: string) {
     const repo = new StorefrontRepository(client);
     const session = await this.createSession(repo, organizationId, customerId, 'passkey');
-    const principal = await repo.buildCustomerPrincipal({ organizationId, customerId,
-      sessionFamilyId: session.familyId, sessionId: session.id });
-    return { user: serializeCustomerPrincipal(principal), ...this.issueTokenPair(principal, session.refreshToken) };
+    const principal = await repo.buildCustomerPrincipal({
+      organizationId,
+      customerId,
+      sessionFamilyId: session.familyId,
+      sessionId: session.id
+    });
+    return {
+      user: serializeCustomerPrincipal(principal),
+      ...this.issueTokenPair(principal, session.refreshToken)
+    };
   }
 
   private async createSession(
@@ -817,12 +914,17 @@ export class CustomerAuthService {
     }
   }
 
-  private async lockAuthenticatedCustomer(repo: StorefrontRepository, principal: CustomerPrincipal): Promise<void> {
+  private async lockAuthenticatedCustomer(
+    repo: StorefrontRepository,
+    principal: CustomerPrincipal
+  ): Promise<void> {
     await repo.lockCustomerForAuthentication(principal.organizationId, principal.customerId);
     if (!principal.sessionId) throw new InvalidTokenError();
     await repo.assertAccessSession({
-      organizationId: principal.organizationId, customerId: principal.customerId,
-      familyId: principal.sessionFamilyId, sessionId: principal.sessionId
+      organizationId: principal.organizationId,
+      customerId: principal.customerId,
+      familyId: principal.sessionFamilyId,
+      sessionId: principal.sessionId
     });
   }
 
@@ -869,10 +971,7 @@ export class CustomerAuthService {
     if (!stateToken) return this.oauthFrontendRedirectUrl();
     try {
       const state = verifyJwt(stateToken, this.config.JWT_ACCESS_SECRET, 'access');
-      if (
-        state.sub !== 'google-oauth-state' ||
-        state.provider !== 'google'
-      ) {
+      if (state.sub !== 'google-oauth-state' || state.provider !== 'google') {
         return this.oauthFrontendRedirectUrl();
       }
       return this.resolveOAuthReturnUrl(state.returnTo);
@@ -900,7 +999,9 @@ function googleDisplayName(profile: GoogleProfile): string {
 }
 
 function customerAuthMethod(value: unknown): CustomerPrincipal['authMethod'] {
-  return value === 'google' || value === 'password' || value === 'phone' || value === 'passkey' ? value : undefined;
+  return value === 'google' || value === 'password' || value === 'phone' || value === 'passkey'
+    ? value
+    : undefined;
 }
 
 export function serializeCustomerPrincipal(principal: CustomerPrincipal) {

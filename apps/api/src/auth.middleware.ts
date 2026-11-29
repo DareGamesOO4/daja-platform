@@ -14,7 +14,11 @@ export class AuthMiddleware implements NestMiddleware {
         next();
         return;
       }
-      if (isCustomerRoute(request.path) || isCustomerRoute(request.originalUrl) || isCustomerRoute(request.url)) {
+      if (
+        isCustomerRoute(request.path) ||
+        isCustomerRoute(request.originalUrl) ||
+        isCustomerRoute(request.url)
+      ) {
         next();
         return;
       }
@@ -44,7 +48,9 @@ function isCustomerRoute(path: string): boolean {
   const normalized = path.replace(/^\/api\/v1/, '');
   return (
     normalized.startsWith('/customer-auth') ||
-    /^\/media\/local-worker\/(?:claim|complete|queue|status|linkel\/(?:claim|complete|rapid-start))\/?$/.test(normalized) ||
+    /^\/media\/local-worker\/(?:claim|complete|queue|status|linkel\/(?:claim|complete|rapid-start))\/?$/.test(
+      normalized
+    ) ||
     /^\/media\/local-worker\/stilius\/(?:claim|complete)\/?$/.test(normalized) ||
     normalized.startsWith('/whatsapp/') ||
     normalized === '/contact' ||

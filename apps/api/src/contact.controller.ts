@@ -53,7 +53,7 @@ export class ContactController {
       tag: 'contact-message',
       deduplicationKey: `contact:${input.requestId}`
     };
-    await new TransactionManager(this.db.pool, this.logger).run(async client => {
+    await new TransactionManager(this.db.pool, this.logger).run(async (client) => {
       await this.email.send(email, client);
       await this.whatsapp.enqueueContact(client, input.requestId);
     });

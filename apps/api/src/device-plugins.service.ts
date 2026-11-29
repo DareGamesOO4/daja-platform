@@ -340,9 +340,15 @@ export class DevicePluginsService {
     requirePermission(ctx, 'admin.users');
     // Native plugin code is shared by all tenants. Tenant administration
     // alone must never grant the ability to publish code to other tenants.
-    if (ctx.organizationId !== this.config.PUBLIC_ORGANIZATION_ID) throw new PermissionDeniedError('plugins.publish');
-    const publishers = this.config.STOREFRONT_ADMIN_EMAILS.split(',').map(email => email.trim().toLowerCase()).filter(Boolean);
-    const user = await this.database.pool.query(`SELECT 1 FROM users WHERE organization_id=$1 AND id=$2 AND active AND normalized_email=ANY($3::text[])`, [ctx.organizationId, ctx.userId, publishers]);
+    if (ctx.organizationId !== this.config.PUBLIC_ORGANIZATION_ID)
+      throw new PermissionDeniedError('plugins.publish');
+    const publishers = this.config.STOREFRONT_ADMIN_EMAILS.split(',')
+      .map((email) => email.trim().toLowerCase())
+      .filter(Boolean);
+    const user = await this.database.pool.query(
+      `SELECT 1 FROM users WHERE organization_id=$1 AND id=$2 AND active AND normalized_email=ANY($3::text[])`,
+      [ctx.organizationId, ctx.userId, publishers]
+    );
     if (!user.rowCount) throw new PermissionDeniedError('plugins.publish');
   }
 

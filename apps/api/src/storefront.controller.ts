@@ -17,15 +17,42 @@ import { Throttle } from '@nestjs/throttler';
 import type { Request, Response } from 'express';
 import { z } from 'zod';
 import type { AppConfig } from '@daja/config';
-import { StorefrontRepository, TransactionManager, type CustomerPrincipal, type Database, type DbClient } from '@daja/database';
+import {
+  StorefrontRepository,
+  TransactionManager,
+  type CustomerPrincipal,
+  type Database,
+  type DbClient
+} from '@daja/database';
 import type { Logger } from '@daja/observability';
-import { AppError, requirePermission, ValidationFailedError, signJwt, verifyJwt } from '@daja/security';
+import {
+  AppError,
+  requirePermission,
+  ValidationFailedError,
+  signJwt,
+  verifyJwt
+} from '@daja/security';
 import { browserRequest } from './runtime/edge-ingress.js';
-import { beginBrowserOAuth, beginBrowserPhone, readBrowserPhone, clearBrowserPhone, browserSessionStatus, storeBrowserTokens, validateBrowserOAuth, cookieValue, storeWelcomeVerification, WELCOME_COOKIE } from './runtime/browser-session.js';
+import {
+  beginBrowserOAuth,
+  beginBrowserPhone,
+  readBrowserPhone,
+  clearBrowserPhone,
+  browserSessionStatus,
+  storeBrowserTokens,
+  validateBrowserOAuth,
+  cookieValue,
+  storeWelcomeVerification,
+  WELCOME_COOKIE
+} from './runtime/browser-session.js';
 import { parseWithSchema, uuidSchema } from '@daja/validation';
 import { CustomerAuthService, serializeCustomerPrincipal } from './customer-auth.service.js';
 import { CustomerPasskeysService } from './customer-passkeys.service.js';
-import { beginBrowserPasskey, consumeBrowserPasskey, clearBrowserSession } from './runtime/browser-session.js';
+import {
+  beginBrowserPasskey,
+  consumeBrowserPasskey,
+  clearBrowserSession
+} from './runtime/browser-session.js';
 import type { RegistrationResponseJSON, AuthenticationResponseJSON } from '@simplewebauthn/server';
 import { EngravingService } from './engraving.service.js';
 import { AuthService } from './auth.service.js';
@@ -33,7 +60,11 @@ import { DesktopGoogleOAuthService } from './desktop-google-oauth.service.js';
 import { NovostiEmailService } from './novosti-email.service.js';
 import { OrderEmailService } from './order-email.service.js';
 import { LEGAL_POLICY_VERSION, legalDocument } from './legal-policy-content.js';
-import { checkoutCredentials, checkoutRequestHash, StorefrontCheckoutAttempt } from './storefront-checkout-attempt.js';
+import {
+  checkoutCredentials,
+  checkoutRequestHash,
+  StorefrontCheckoutAttempt
+} from './storefront-checkout-attempt.js';
 import { WishlistAlertService } from './wishlist-alert.service.js';
 import { ProductAlertService } from './product-alert.service.js';
 import { PrivacyService } from './privacy.service.js';
@@ -51,7 +82,11 @@ import { PhoneOtpService } from './phone-otp.service.js';
 
 const registerSchema = z.object({
   identity: z.string().trim().min(3).max(240),
-  password: z.string().min(8).max(240).regex(/^(?=.*[A-Z])(?=.*\d).+$/, 'Lozinka mora imati veliko slovo i broj.'),
+  password: z
+    .string()
+    .min(8)
+    .max(240)
+    .regex(/^(?=.*[A-Z])(?=.*\d).+$/, 'Lozinka mora imati veliko slovo i broj.'),
   name: z.string().trim().min(1).max(240)
 });
 
@@ -60,19 +95,31 @@ const loginSchema = z.object({
   password: z.string().min(1).max(240)
 });
 const phoneOtpStartSchema = z.object({
-  phone: z.string().trim().regex(/^\+[1-9]\d{6,14}$/, 'Unesite broj u međunarodnom formatu.'),
+  phone: z
+    .string()
+    .trim()
+    .regex(/^\+[1-9]\d{6,14}$/, 'Unesite broj u međunarodnom formatu.'),
   purpose: z.enum(['login', 'link', 'password']).optional(),
   channel: z.enum(['sms', 'whatsapp']).default('sms'),
   language: z.enum(['sr', 'en']).default('sr')
 });
-const phoneOtpVerifySchema = phoneOtpStartSchema.extend({
-  firebaseIdToken: z.string().min(100).max(16384).optional(),
-  code: z.string().regex(/^\d{6}$/).optional(),
-  newPassword: z.string().min(8).max(240).optional(),
-  challengeToken: z.string().regex(/^[a-f0-9]{64}$/)
-}).refine(value => value.channel === 'whatsapp' ? Boolean(value.code) : Boolean(value.firebaseIdToken), {
-  message: 'Kod je istekao ili nije ispravan. Zatražite novi kod.'
-});
+const phoneOtpVerifySchema = phoneOtpStartSchema
+  .extend({
+    firebaseIdToken: z.string().min(100).max(16384).optional(),
+    code: z
+      .string()
+      .regex(/^\d{6}$/)
+      .optional(),
+    newPassword: z.string().min(8).max(240).optional(),
+    challengeToken: z.string().regex(/^[a-f0-9]{64}$/)
+  })
+  .refine(
+    (value) =>
+      value.channel === 'whatsapp' ? Boolean(value.code) : Boolean(value.firebaseIdToken),
+    {
+      message: 'Kod je istekao ili nije ispravan. Zatražite novi kod.'
+    }
+  );
 
 const refreshSchema = z.object({ refreshToken: z.string().min(1) });
 const passwordUpdateSchema = z.object({
@@ -120,7 +167,9 @@ const storefrontOrderThrottle = {
     limit: 5,
     ttl: 60_000,
     generateKey: (_context: unknown, tracker: string) =>
-      createHash('sha256').update('storefront-order:' + tracker).digest('hex')
+      createHash('sha256')
+        .update('storefront-order:' + tracker)
+        .digest('hex')
   }
 };
 
@@ -145,24 +194,30 @@ const reviewSchema = z.object({
   comment: z.string().trim().min(1).max(5000)
 });
 
-const newsletterSchema = z.object({
-  deliveryChannel: z.enum(['email', 'sms', 'whatsapp']).default('email'),
-  email: z.string().trim().max(254).email().optional(),
-  managementToken: z.string().trim().min(24).max(160).optional(),
-  source: z.string().trim().min(1).max(80).optional(),
-  acceptedMarketing: z.literal(true),
-  policyVersion: z.string().trim().min(1).max(120).optional()
-}).refine((value) => Boolean(value.email || value.managementToken), {
-  message: 'Unesite email adresu ili koristite sačuvani kontakt.',
-  path: ['email']
-});
+const newsletterSchema = z
+  .object({
+    deliveryChannel: z.enum(['email', 'sms', 'whatsapp']).default('email'),
+    email: z.string().trim().max(254).email().optional(),
+    managementToken: z.string().trim().min(24).max(160).optional(),
+    source: z.string().trim().min(1).max(80).optional(),
+    acceptedMarketing: z.literal(true),
+    policyVersion: z.string().trim().min(1).max(120).optional()
+  })
+  .refine((value) => Boolean(value.email || value.managementToken), {
+    message: 'Unesite email adresu ili koristite sačuvani kontakt.',
+    path: ['email']
+  });
 
 const productAlertSchema = z.object({
   type: z.enum(['back_in_stock', 'price_change']),
   variantId: uuidSchema,
   deliveryChannel: z.enum(['email', 'sms', 'whatsapp']).default('email'),
   email: z.string().trim().email().max(240).optional(),
-  phone: z.string().trim().regex(/^\+[1-9]\d{7,14}$/).optional(),
+  phone: z
+    .string()
+    .trim()
+    .regex(/^\+[1-9]\d{7,14}$/)
+    .optional(),
   managementToken: z.string().trim().min(24).max(160).optional(),
   acceptedSmsMarketing: z.boolean().optional().default(false),
   policyVersion: z.string().trim().min(1).max(120).optional()
@@ -179,32 +234,47 @@ const productAlertUnsubscribeSchema = z.object({
 
 const statusSchema = z.object({
   status: z.string().trim().min(1).max(80),
-  expectedVersion: z.union([z.number().int().min(1).max(Number.MAX_SAFE_INTEGER),
-    z.string().regex(/^[1-9]\d{0,18}$/)]).transform(String).optional()
+  expectedVersion: z
+    .union([
+      z.number().int().min(1).max(Number.MAX_SAFE_INTEGER),
+      z.string().regex(/^[1-9]\d{0,18}$/)
+    ])
+    .transform(String)
+    .optional()
 });
 
 const orderPageSchema = z.object({
   limit: z.coerce.number().int().min(1).max(100).default(50),
-  cursor: z.string().regex(/^[A-Za-z0-9_-]{1,512}$/).optional()
+  cursor: z
+    .string()
+    .regex(/^[A-Za-z0-9_-]{1,512}$/)
+    .optional()
 });
 const adminOrderPageSchema = orderPageSchema.extend({
-  orderNumber: z.string().trim().min(1).max(80).transform(value => value.toUpperCase()).optional(),
+  orderNumber: z
+    .string()
+    .trim()
+    .min(1)
+    .max(80)
+    .transform((value) => value.toUpperCase())
+    .optional(),
   status: z.string().trim().min(1).max(80).optional()
 });
 const orderCursorSchema = z.object({
-  createdAt: z.string().regex(/^(?!0000)\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{6}Z$/)
-    .refine(value => {
+  createdAt: z
+    .string()
+    .regex(/^(?!0000)\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{6}Z$/)
+    .refine((value) => {
       const date = new Date(value);
-      return Number.isFinite(date.getTime()) && date.toISOString().slice(0, 19) === value.slice(0, 19);
+      return (
+        Number.isFinite(date.getTime()) && date.toISOString().slice(0, 19) === value.slice(0, 19)
+      );
     }),
   id: uuidSchema,
   scope: z.string().length(64)
 });
 
-function orderPageInput(
-  query: z.infer<typeof adminOrderPageSchema>,
-  scopeParts: string[]
-) {
+function orderPageInput(query: z.infer<typeof adminOrderPageSchema>, scopeParts: string[]) {
   const { cursor, ...filters } = query;
   const scope = createHash('sha256')
     .update(JSON.stringify([...scopeParts, filters.orderNumber ?? null, filters.status ?? null]))
@@ -212,9 +282,13 @@ function orderPageInput(
   let boundary: z.infer<typeof orderCursorSchema> | undefined;
   if (cursor) {
     try {
-      const decoded = orderCursorSchema.parse(JSON.parse(Buffer.from(cursor, 'base64url').toString('utf8')));
+      const decoded = orderCursorSchema.parse(
+        JSON.parse(Buffer.from(cursor, 'base64url').toString('utf8'))
+      );
       if (decoded.scope === scope) boundary = decoded;
-    } catch { /* A malformed cursor follows the same error path as a mismatched one. */ }
+    } catch {
+      /* A malformed cursor follows the same error path as a mismatched one. */
+    }
     if (!boundary) throw new ValidationFailedError('Invalid order cursor');
   }
   return {
@@ -253,7 +327,14 @@ export class CustomerAuthController {
 
   @Get('security-capabilities')
   securityCapabilities() {
-    return { whatsappPhone: { available: this.whatsappOtp.available() }, firebasePhone: this.phoneOtp.publicConfig(), googleOAuthBrowserState: true, browserSessions: this.config.BROWSER_SESSIONS_ENABLED, edgeGateway: true, passkeys: true };
+    return {
+      whatsappPhone: { available: this.whatsappOtp.available() },
+      firebasePhone: this.phoneOtp.publicConfig(),
+      googleOAuthBrowserState: true,
+      browserSessions: this.config.BROWSER_SESSIONS_ENABLED,
+      edgeGateway: true,
+      passkeys: true
+    };
   }
 
   @Get('browser-session')
@@ -309,9 +390,12 @@ export class CustomerAuthController {
     const user = serializeCustomerPrincipal(customer);
     if (include !== 'profile') return { user };
     const [profile, staffCandidate] = await Promise.all([
-      new StorefrontRepository(this.database.pool).getCustomer({
-        organizationId: customer.organizationId, customerId: customer.customerId
-      }).catch(() => null),
+      new StorefrontRepository(this.database.pool)
+        .getCustomer({
+          organizationId: customer.organizationId,
+          customerId: customer.customerId
+        })
+        .catch(() => null),
       this.staffAuth.canCreateStorefrontStaffSession(customer).catch(() => undefined)
     ]);
     return { user, profile, staffCandidate };
@@ -322,9 +406,7 @@ export class CustomerAuthController {
     const customer = await this.auth.requireCustomer(bearerToken(request));
     const input = parseWithSchema(passwordUpdateSchema, body);
     return {
-      user: serializeCustomerPrincipal(
-        await this.auth.setPassword({ customer, ...input })
-      )
+      user: serializeCustomerPrincipal(await this.auth.setPassword({ customer, ...input }))
     };
   }
 
@@ -386,14 +468,19 @@ export class CustomerAuthController {
 
   @Post('phone/start')
   @Throttle({ default: { limit: 3, ttl: 60_000 } })
-  async phoneStart(@Req() request: Request, @Body() body: unknown, @Res({ passthrough: true }) response: Response) {
+  async phoneStart(
+    @Req() request: Request,
+    @Body() body: unknown,
+    @Res({ passthrough: true }) response: Response
+  ) {
     const input = parseWithSchema(phoneOtpStartSchema, body);
     const purpose = input.purpose ?? 'login';
     const customer =
       purpose !== 'login' ? await this.auth.requireCustomer(bearerToken(request)) : undefined;
     if (purpose === 'password' && customer) {
       this.auth.assertPasswordSetupAllowed(customer);
-      if (input.channel !== 'sms') throw new ValidationFailedError('Za dodavanje lozinke koristite SMS.');
+      if (input.channel !== 'sms')
+        throw new ValidationFailedError('Za dodavanje lozinke koristite SMS.');
     }
     const browserNonce = beginBrowserPhone(request, response);
     const otpInput = {
@@ -403,7 +490,8 @@ export class CustomerAuthController {
       purpose,
       ...(customer ? { customerId: customer.customerId } : {})
     };
-    if (purpose === 'password') return this.phoneOtp.start({ ...otpInput, sessionId: customer!.sessionId! });
+    if (purpose === 'password')
+      return this.phoneOtp.start({ ...otpInput, sessionId: customer!.sessionId! });
     return input.channel === 'whatsapp'
       ? this.whatsappOtp.start({ ...otpInput, purpose })
       : this.phoneOtp.start(otpInput);
@@ -411,7 +499,11 @@ export class CustomerAuthController {
 
   @Post('phone/verify')
   @Throttle({ default: { limit: 8, ttl: 60_000 } })
-  async phoneVerify(@Req() request: Request, @Body() body: unknown, @Res({ passthrough: true }) response: Response) {
+  async phoneVerify(
+    @Req() request: Request,
+    @Body() body: unknown,
+    @Res({ passthrough: true }) response: Response
+  ) {
     const input = parseWithSchema(phoneOtpVerifySchema, body);
     const purpose = input.purpose ?? 'login';
     const customer =
@@ -429,18 +521,29 @@ export class CustomerAuthController {
     if (purpose === 'password') {
       this.auth.assertPasswordSetupAllowed(customer!);
       if (input.channel !== 'sms' || !input.newPassword) {
-        throw new ValidationFailedError('Za dodavanje lozinke unesite novu lozinku i potvrdite SMS kod.');
+        throw new ValidationFailedError(
+          'Za dodavanje lozinke unesite novu lozinku i potvrdite SMS kod.'
+        );
       }
-      await this.phoneOtp.verify({ ...otpInput, sessionId: customer!.sessionId!, firebaseIdToken: input.firebaseIdToken! });
+      await this.phoneOtp.verify({
+        ...otpInput,
+        sessionId: customer!.sessionId!,
+        firebaseIdToken: input.firebaseIdToken!
+      });
       if (browserNonce) clearBrowserPhone(response);
       return {
         status: 'verified' as const,
-        user: serializeCustomerPrincipal(await this.auth.addPasswordWithVerifiedPhone({
-          customer: customer!, phone: input.phone, newPassword: input.newPassword
-        }))
+        user: serializeCustomerPrincipal(
+          await this.auth.addPasswordWithVerifiedPhone({
+            customer: customer!,
+            phone: input.phone,
+            newPassword: input.newPassword
+          })
+        )
       };
     }
-    if (input.channel === 'whatsapp') await this.whatsappOtp.verify({ ...otpInput, purpose, code: input.code! });
+    if (input.channel === 'whatsapp')
+      await this.whatsappOtp.verify({ ...otpInput, purpose, code: input.code! });
     else await this.phoneOtp.verify({ ...otpInput, firebaseIdToken: input.firebaseIdToken! });
     if (browserNonce) clearBrowserPhone(response);
 
@@ -457,13 +560,27 @@ export class CustomerAuthController {
 
   @Post('oauth/google/link/start')
   @Throttle({ default: { limit: 5, ttl: 60_000 } })
-  async googleOauthLinkStart(@Req() request: Request, @Body() body: unknown, @Res({ passthrough: true }) response: Response) {
+  async googleOauthLinkStart(
+    @Req() request: Request,
+    @Body() body: unknown,
+    @Res({ passthrough: true }) response: Response
+  ) {
     const customer = await this.auth.requireCustomer(bearerToken(request));
-    const input = parseWithSchema(z.object({
-      browserState: z.string().regex(/^[a-f0-9]{64}$/),
-      returnTo: z.string().url().max(4096).optional()
-    }), body);
-    return { url: this.auth.startGoogleLinkOAuth(customer, input.browserState, input.returnTo, beginBrowserOAuth(request, response)) };
+    const input = parseWithSchema(
+      z.object({
+        browserState: z.string().regex(/^[a-f0-9]{64}$/),
+        returnTo: z.string().url().max(4096).optional()
+      }),
+      body
+    );
+    return {
+      url: this.auth.startGoogleLinkOAuth(
+        customer,
+        input.browserState,
+        input.returnTo,
+        beginBrowserOAuth(request, response)
+      )
+    };
   }
 
   @Get('oauth/google/start')
@@ -474,8 +591,12 @@ export class CustomerAuthController {
     @Res() response: Response
   ) {
     const organizationId = publicOrganizationId(this.config);
-    const url = this.auth.startGoogleOAuth(organizationId,
-      parseWithSchema(z.string().regex(/^[a-f0-9]{64}$/), browserState), returnTo, beginBrowserOAuth(request, response));
+    const url = this.auth.startGoogleOAuth(
+      organizationId,
+      parseWithSchema(z.string().regex(/^[a-f0-9]{64}$/), browserState),
+      returnTo,
+      beginBrowserOAuth(request, response)
+    );
     response.redirect(url);
   }
 
@@ -507,7 +628,10 @@ export class CustomerAuthController {
       if (cookieSession && !browserRequest(request)) {
         // Preserve Google's registered redirect URI while moving the browser
         // back onto the host that owns the HttpOnly nonce/session cookies.
-        const callback = new URL('/api/v1/customer-auth/oauth/google/callback', this.config.STOREFRONT_PUBLIC_BASE_URL);
+        const callback = new URL(
+          '/api/v1/customer-auth/oauth/google/callback',
+          this.config.STOREFRONT_PUBLIC_BASE_URL
+        );
         callback.search = new URLSearchParams({ code, state }).toString();
         response.setHeader('Cache-Control', 'no-store');
         response.setHeader('Referrer-Policy', 'no-referrer');
@@ -529,33 +653,66 @@ export class CustomerAuthController {
 
   @Post('passkeys/register-challenge')
   @Throttle({ default: { limit: 5, ttl: 60_000 } })
-  async passkeyRegisterChallenge(@Req() request: Request, @Body() body: unknown, @Res({ passthrough: true }) response: Response) {
+  async passkeyRegisterChallenge(
+    @Req() request: Request,
+    @Body() body: unknown,
+    @Res({ passthrough: true }) response: Response
+  ) {
     const customer = await this.auth.requireCustomer(bearerToken(request));
-    const input = parseWithSchema(z.object({ name: z.string().trim().min(1).max(80).default('Moj passkey') }), body);
+    const input = parseWithSchema(
+      z.object({ name: z.string().trim().min(1).max(80).default('Moj passkey') }),
+      body
+    );
     this.passkeys.context(request.headers.origin);
-    return this.passkeys.registerStart(customer, input.name, beginBrowserPasskey(request, response), request.headers.origin);
+    return this.passkeys.registerStart(
+      customer,
+      input.name,
+      beginBrowserPasskey(request, response),
+      request.headers.origin
+    );
   }
 
   @Post('passkeys/register-verify')
   @Throttle({ default: { limit: 5, ttl: 60_000 } })
-  async passkeyRegisterVerify(@Req() request: Request, @Body() body: unknown, @Res({ passthrough: true }) response: Response) {
+  async passkeyRegisterVerify(
+    @Req() request: Request,
+    @Body() body: unknown,
+    @Res({ passthrough: true }) response: Response
+  ) {
     const customer = await this.auth.requireCustomer(bearerToken(request));
     const input = passkeyResponse(body);
-    return this.passkeys.registerFinish(customer, input as RegistrationResponseJSON, consumeBrowserPasskey(request, response), request.headers.origin);
+    return this.passkeys.registerFinish(
+      customer,
+      input as RegistrationResponseJSON,
+      consumeBrowserPasskey(request, response),
+      request.headers.origin
+    );
   }
 
   @Post('passkeys/login-challenge')
   @Throttle({ default: { limit: 10, ttl: 60_000 } })
   passkeyLoginChallenge(@Req() request: Request, @Res({ passthrough: true }) response: Response) {
     this.passkeys.context(request.headers.origin);
-    return this.passkeys.loginStart(publicOrganizationId(this.config), beginBrowserPasskey(request, response), request.headers.origin);
+    return this.passkeys.loginStart(
+      publicOrganizationId(this.config),
+      beginBrowserPasskey(request, response),
+      request.headers.origin
+    );
   }
 
   @Post('passkeys/login-verify')
   @Throttle({ default: { limit: 10, ttl: 60_000 } })
-  passkeyLoginVerify(@Req() request: Request, @Body() body: unknown, @Res({ passthrough: true }) response: Response) {
-    return this.passkeys.loginFinish(publicOrganizationId(this.config), passkeyResponse(body) as AuthenticationResponseJSON,
-      consumeBrowserPasskey(request, response), request.headers.origin);
+  passkeyLoginVerify(
+    @Req() request: Request,
+    @Body() body: unknown,
+    @Res({ passthrough: true }) response: Response
+  ) {
+    return this.passkeys.loginFinish(
+      publicOrganizationId(this.config),
+      passkeyResponse(body) as AuthenticationResponseJSON,
+      consumeBrowserPasskey(request, response),
+      request.headers.origin
+    );
   }
 
   @Get('passkeys')
@@ -565,8 +722,15 @@ export class CustomerAuthController {
 
   @Delete('passkeys/:id')
   @Throttle({ default: { limit: 5, ttl: 60_000 } })
-  async passkeyRemove(@Req() request: Request, @Param('id') id: string, @Res({ passthrough: true }) response: Response) {
-    const result = await this.passkeys.remove(await this.auth.requireCustomer(bearerToken(request)), parseWithSchema(uuidSchema, id));
+  async passkeyRemove(
+    @Req() request: Request,
+    @Param('id') id: string,
+    @Res({ passthrough: true }) response: Response
+  ) {
+    const result = await this.passkeys.remove(
+      await this.auth.requireCustomer(bearerToken(request)),
+      parseWithSchema(uuidSchema, id)
+    );
     if (browserRequest(request)) clearBrowserSession(response);
     return result;
   }
@@ -710,16 +874,24 @@ export class StorefrontOrdersController {
   @Post('orders')
   @Throttle(storefrontOrderThrottle)
   async createOrder(@Req() request: Request, @Body() body: unknown) {
-    this.logger.info({ event: 'checkout.legacy_submission', requestId: request.headers['x-request-id'] },
-      'Checkout used the legacy order endpoint');
+    this.logger.info(
+      { event: 'checkout.legacy_submission', requestId: request.headers['x-request-id'] },
+      'Checkout used the legacy order endpoint'
+    );
     const token = bearerToken(request);
     const customer = token
       ? await this.auth.authenticateAccessToken(token).catch(() => null)
       : null;
     const input = parseWithSchema(orderSchema, body);
     const organizationId = publicOrganizationId(this.config);
-    const order = await new TransactionManager(this.database.pool, this.logger).run(
-      client => this.placeOrder(client, organizationId, customer, input, cookieValue(request.headers.cookie, WELCOME_COOKIE))
+    const order = await new TransactionManager(this.database.pool, this.logger).run((client) =>
+      this.placeOrder(
+        client,
+        organizationId,
+        customer,
+        input,
+        cookieValue(request.headers.cookie, WELCOME_COOKIE)
+      )
     );
     this.publishOrderCreated(organizationId, order);
     return this.orderReceipt(order, organizationId, !customer);
@@ -739,27 +911,47 @@ export class StorefrontOrdersController {
       promoCode: input.promoCode?.toUpperCase() ?? null,
       shippingMethod: input.shippingMethod,
       paymentMethod: input.paymentMethod,
-      items: input.items.map(item => ({
+      items: input.items.map((item) => ({
         productId: item.productId ?? item.id ?? null,
         variantId: item.variantId ?? null,
         quantity: Number(item.qty ?? item.quantity ?? 1),
         engraving: item.engraving ?? null
       }))
     });
-    const result = await new TransactionManager(this.database.pool, this.logger).run(async client => {
-      const attempt = new StorefrontCheckoutAttempt(client, organizationId, credentials, customer?.customerId ?? null);
-      if (!await attempt.claim(requestHash)) {
-        const receipt = await attempt.receipt(requestHash);
-        if (!receipt) throw new AppError('CHECKOUT_ATTEMPT_UNAVAILABLE', 'Checkout attempt not ready', 409);
-        return { ...receipt, created: false };
+    const result = await new TransactionManager(this.database.pool, this.logger).run(
+      async (client) => {
+        const attempt = new StorefrontCheckoutAttempt(
+          client,
+          organizationId,
+          credentials,
+          customer?.customerId ?? null
+        );
+        if (!(await attempt.claim(requestHash))) {
+          const receipt = await attempt.receipt(requestHash);
+          if (!receipt)
+            throw new AppError('CHECKOUT_ATTEMPT_UNAVAILABLE', 'Checkout attempt not ready', 409);
+          return { ...receipt, created: false };
+        }
+        const order = await this.placeOrder(
+          client,
+          organizationId,
+          customer,
+          input,
+          cookieValue(request.headers.cookie, WELCOME_COOKIE)
+        );
+        await attempt.finish(order.docId);
+        return { order, guest: !customer, created: true };
       }
-      const order = await this.placeOrder(client, organizationId, customer, input, cookieValue(request.headers.cookie, WELCOME_COOKIE));
-      await attempt.finish(order.docId);
-      return { order, guest: !customer, created: true };
-    });
+    );
     if (result.created) this.publishOrderCreated(organizationId, result.order);
-    this.logger.info({ event: 'checkout.attempt', outcome: result.created ? 'created' : 'replayed',
-      requestId: request.headers['x-request-id'] }, 'Checkout attempt completed');
+    this.logger.info(
+      {
+        event: 'checkout.attempt',
+        outcome: result.created ? 'created' : 'replayed',
+        requestId: request.headers['x-request-id']
+      },
+      'Checkout attempt completed'
+    );
     return this.orderReceipt(result.order, organizationId, result.guest);
   }
 
@@ -769,9 +961,16 @@ export class StorefrontOrdersController {
     const credentials = checkoutCredentials(request);
     const organizationId = publicOrganizationId(this.config);
     const customer = await this.checkoutCustomer(request, organizationId);
-    const attempt = new StorefrontCheckoutAttempt(this.database.pool, organizationId, credentials, customer?.customerId ?? null);
+    const attempt = new StorefrontCheckoutAttempt(
+      this.database.pool,
+      organizationId,
+      credentials,
+      customer?.customerId ?? null
+    );
     const receipt = await attempt.receipt();
-    return { order: receipt ? this.orderReceipt(receipt.order, organizationId, receipt.guest) : null };
+    return {
+      order: receipt ? this.orderReceipt(receipt.order, organizationId, receipt.guest) : null
+    };
   }
 
   private async checkoutCustomer(request: Request, organizationId: string) {
@@ -783,16 +982,31 @@ export class StorefrontOrdersController {
     return customer;
   }
 
-  private async confirmSelectableBatteryStock(client: DbClient, organizationId: string,
-    lines: Awaited<ReturnType<PromotionsService['priceCart']>>['lines']) {
+  private async confirmSelectableBatteryStock(
+    client: DbClient,
+    organizationId: string,
+    lines: Awaited<ReturnType<PromotionsService['priceCart']>>['lines']
+  ) {
     const expected = new Map<string, number>();
     for (const line of lines) {
-      const packaging = (line.attributes._catalog_import as { packaging?: {
-        schemaVersion?: number; quantity?: number; selectableQuantities?: number[];
-      } } | undefined)?.packaging;
-      if (packaging?.schemaVersion === 1 && packaging.quantity === 1 &&
-          packaging.selectableQuantities?.length === 2 && packaging.selectableQuantities[0] === 1 &&
-          packaging.selectableQuantities[1] === 5) {
+      const packaging = (
+        line.attributes._catalog_import as
+          | {
+              packaging?: {
+                schemaVersion?: number;
+                quantity?: number;
+                selectableQuantities?: number[];
+              };
+            }
+          | undefined
+      )?.packaging;
+      if (
+        packaging?.schemaVersion === 1 &&
+        packaging.quantity === 1 &&
+        packaging.selectableQuantities?.length === 2 &&
+        packaging.selectableQuantities[0] === 1 &&
+        packaging.selectableQuantities[1] === 5
+      ) {
         expected.set(line.variantId, (expected.get(line.variantId) ?? 0) + line.quantity);
       }
     }
@@ -801,29 +1015,58 @@ export class StorefrontOrdersController {
       'SELECT variant_id, SUM(quantity)::int AS quantity FROM inventory_balances WHERE organization_id=$1 AND variant_id=ANY($2::uuid[]) GROUP BY variant_id',
       [organizationId, [...expected.keys()]]
     );
-    const stock = new Map(rows.map(row => [row.variant_id, row.quantity]));
+    const stock = new Map(rows.map((row) => [row.variant_id, row.quantity]));
     if ([...expected].some(([variant, quantity]) => (stock.get(variant) ?? 0) < quantity)) {
-      throw new AppError('CHECKOUT_STOCK_CHANGED', 'Nema dovoljno baterija na stanju za izabranu količinu.', 409);
+      throw new AppError(
+        'CHECKOUT_STOCK_CHANGED',
+        'Nema dovoljno baterija na stanju za izabranu količinu.',
+        409
+      );
     }
   }
 
-  private async placeOrder(client: DbClient, organizationId: string, customer: CustomerPrincipal | null, input: z.infer<typeof orderSchema>, welcomeToken: string | undefined) {
+  private async placeOrder(
+    client: DbClient,
+    organizationId: string,
+    customer: CustomerPrincipal | null,
+    input: z.infer<typeof orderSchema>,
+    welcomeToken: string | undefined
+  ) {
     if (input.termsVersion && input.termsVersion !== LEGAL_POLICY_VERSION) {
-      throw new AppError('CHECKOUT_TERMS_CHANGED', 'Uslovi kupovine su ažurirani. Osvežite stranicu i pročitajte važeće uslove pre slanja porudžbine.', 409);
+      throw new AppError(
+        'CHECKOUT_TERMS_CHANGED',
+        'Uslovi kupovine su ažurirani. Osvežite stranicu i pročitajte važeće uslove pre slanja porudžbine.',
+        409
+      );
     }
     const cart = await this.promotions.priceCart(organizationId, input.items, client);
     if (input.confirmCatalogPrice) {
-      if (cart.items.some((item, index) => {
-        const expected = input.items[index]?.price;
-        return typeof expected !== 'number' || !Number.isFinite(expected) || expected < 0 || amountMinor(expected) !== amountMinor(item.price);
-      })) {
-        throw new AppError('CHECKOUT_PRICE_CHANGED',
-          'Cena u korpi je promenjena. Proverite novi iznos i ponovo potvrdite porudžbinu.', 409,
-          { prices: cart.items.map(item => item.price) });
+      if (
+        cart.items.some((item, index) => {
+          const expected = input.items[index]?.price;
+          return (
+            typeof expected !== 'number' ||
+            !Number.isFinite(expected) ||
+            expected < 0 ||
+            amountMinor(expected) !== amountMinor(item.price)
+          );
+        })
+      ) {
+        throw new AppError(
+          'CHECKOUT_PRICE_CHANGED',
+          'Cena u korpi je promenjena. Proverite novi iznos i ponovo potvrdite porudžbinu.',
+          409,
+          { prices: cart.items.map((item) => item.price) }
+        );
       }
       await this.confirmSelectableBatteryStock(client, organizationId, cart.lines);
     }
-    const frozenItems = await this.engraving.freezeItems(organizationId, customer?.customerId ?? null, cart.items, client);
+    const frozenItems = await this.engraving.freezeItems(
+      organizationId,
+      customer?.customerId ?? null,
+      cart.items,
+      client
+    );
     const promotion = await this.promotions.resolve(
       {
         organizationId,
@@ -841,24 +1084,41 @@ export class StorefrontOrdersController {
     );
     const subtotalMinor = cart.subtotalMinor;
     const discountedSubtotalMinor = Math.max(0, subtotalMinor - promotion.discountAmountMinor);
-    const shippingMinor = input.shippingMethod === 'pickup' || promotion.freeShipping ||
+    const shippingMinor =
+      input.shippingMethod === 'pickup' ||
+      promotion.freeShipping ||
       discountedSubtotalMinor >= amountMinor(this.config.STOREFRONT_FREE_SHIPPING_THRESHOLD_RSD)
-      ? 0
-      : amountMinor(this.config.STOREFRONT_SHIPPING_COST_RSD);
+        ? 0
+        : amountMinor(this.config.STOREFRONT_SHIPPING_COST_RSD);
     const totalMinor = discountedSubtotalMinor + shippingMinor;
     if (!Number.isSafeInteger(totalMinor) || totalMinor > 2_147_483_647) {
       throw new ValidationFailedError('Iznos porudžbine je van dozvoljenog opsega.');
     }
-    if (input.confirmCatalogPrice && (amountMinor(input.finalTotal) !== totalMinor ||
-        amountMinor(input.shippingCost) !== shippingMinor || amountMinor(input.discountAmount) !== promotion.discountAmountMinor)) {
-      throw new AppError('CHECKOUT_TOTAL_CHANGED',
-        'Obračun porudžbine je promenjen. Proverite dostavu, popust i ukupan iznos, pa ponovo potvrdite porudžbinu.', 409,
-        { subtotal: subtotalMinor / 100, discountAmount: promotion.discountAmountMinor / 100,
-          shippingCost: shippingMinor / 100, finalTotal: totalMinor / 100 });
+    if (
+      input.confirmCatalogPrice &&
+      (amountMinor(input.finalTotal) !== totalMinor ||
+        amountMinor(input.shippingCost) !== shippingMinor ||
+        amountMinor(input.discountAmount) !== promotion.discountAmountMinor)
+    ) {
+      throw new AppError(
+        'CHECKOUT_TOTAL_CHANGED',
+        'Obračun porudžbine je promenjen. Proverite dostavu, popust i ukupan iznos, pa ponovo potvrdite porudžbinu.',
+        409,
+        {
+          subtotal: subtotalMinor / 100,
+          discountAmount: promotion.discountAmountMinor / 100,
+          shippingCost: shippingMinor / 100,
+          finalTotal: totalMinor / 100
+        }
+      );
     }
     const created = await new StorefrontRepository(client).createOrder(organizationId, {
-      legalSnapshot: { version: LEGAL_POLICY_VERSION, presentedVersion: input.termsVersion ?? null,
-        recordedAt: new Date().toISOString(), documents: [legalDocument('terms'), legalDocument('withdrawal')] },
+      legalSnapshot: {
+        version: LEGAL_POLICY_VERSION,
+        presentedVersion: input.termsVersion ?? null,
+        recordedAt: new Date().toISOString(),
+        documents: [legalDocument('terms'), legalDocument('withdrawal')]
+      },
       customerId: customer?.customerId ?? null,
       customer: input.customer,
       ...(input.note !== undefined ? { note: input.note } : {}),
@@ -887,17 +1147,38 @@ export class StorefrontOrdersController {
   }
 
   private publishOrderCreated(organizationId: string, order: { id: string; displayId: string }) {
-    this.realtime.publish({ organizationId, event: 'orders.created', payload: { orderId: order.id, displayId: order.displayId } });
+    this.realtime.publish({
+      organizationId,
+      event: 'orders.created',
+      payload: { orderId: order.id, displayId: order.displayId }
+    });
   }
 
-  private orderReceipt<T extends { docId: string }>(order: T, organizationId: string, guest: boolean) {
+  private orderReceipt<T extends { docId: string }>(
+    order: T,
+    organizationId: string,
+    guest: boolean
+  ) {
     return {
       ...order,
       emailStatus: 'queued',
-      ...(guest ? { claimToken: signJwt(
-        { sub: order.docId, org: organizationId, typ: 'access', jti: randomUUID(), purpose: 'order-claim' },
-        createHmac('sha256', this.config.JWT_ACCESS_SECRET).update('order-claim').digest('hex'), 3600
-      ) } : {})
+      ...(guest
+        ? {
+            claimToken: signJwt(
+              {
+                sub: order.docId,
+                org: organizationId,
+                typ: 'access',
+                jti: randomUUID(),
+                purpose: 'order-claim'
+              },
+              createHmac('sha256', this.config.JWT_ACCESS_SECRET)
+                .update('order-claim')
+                .digest('hex'),
+              3600
+            )
+          }
+        : {})
     };
   }
 
@@ -905,9 +1186,22 @@ export class StorefrontOrdersController {
   async claimOrder(@Req() request: Request, @Param('id') id: string, @Body() body: unknown) {
     const customer = await this.auth.requireCustomer(bearerToken(request));
     const input = parseWithSchema(z.object({ claimToken: z.string().min(1).max(8192) }), body);
-    const proof = verifyJwt(input.claimToken, createHmac('sha256', this.config.JWT_ACCESS_SECRET).update('order-claim').digest('hex'), 'access');
-    if (proof.purpose !== 'order-claim' || proof.org !== customer.organizationId || proof.sub !== id || !customer.email) throw new ValidationFailedError('Povezivanje porudžbine nije dostupno.');
-    const result = await this.database.pool.query(`UPDATE orders SET customer_id=$3, updated_at=now() WHERE organization_id=$1 AND id=$2 AND deleted_at IS NULL AND (customer_id IS NULL OR customer_id=$3) AND lower(customer_email)=lower($4) RETURNING id`, [customer.organizationId, id, customer.customerId, customer.email]);
+    const proof = verifyJwt(
+      input.claimToken,
+      createHmac('sha256', this.config.JWT_ACCESS_SECRET).update('order-claim').digest('hex'),
+      'access'
+    );
+    if (
+      proof.purpose !== 'order-claim' ||
+      proof.org !== customer.organizationId ||
+      proof.sub !== id ||
+      !customer.email
+    )
+      throw new ValidationFailedError('Povezivanje porudžbine nije dostupno.');
+    const result = await this.database.pool.query(
+      `UPDATE orders SET customer_id=$3, updated_at=now() WHERE organization_id=$1 AND id=$2 AND deleted_at IS NULL AND (customer_id IS NULL OR customer_id=$3) AND lower(customer_email)=lower($4) RETURNING id`,
+      [customer.organizationId, id, customer.customerId, customer.email]
+    );
     if (!result.rowCount) throw new ValidationFailedError('Povezivanje porudžbine nije dostupno.');
     return { linked: true };
   }
@@ -915,7 +1209,9 @@ export class StorefrontOrdersController {
   @Post('promotions/validate')
   async validatePromotion(@Req() request: Request, @Body() body: unknown) {
     const token = bearerToken(request);
-    const customer = token ? await this.auth.authenticateAccessToken(token).catch(() => null) : null;
+    const customer = token
+      ? await this.auth.authenticateAccessToken(token).catch(() => null)
+      : null;
     const input = parseWithSchema(promotionSchema, body);
     try {
       const promotion = await this.promotions.resolve({
@@ -951,10 +1247,16 @@ export class StorefrontOrdersController {
   @Get('orders/me/page')
   async myOrderPage(@Req() request: Request, @Query() query: unknown) {
     const customer = await this.auth.requireCustomer(bearerToken(request));
-    const page = orderPageInput(parseWithSchema(orderPageSchema, query),
-      ['customer', customer.organizationId, customer.customerId]);
-    const result = await new StorefrontRepository(this.database.pool)
-      .listCustomerOrderPage(customer.organizationId, customer.customerId, page.options);
+    const page = orderPageInput(parseWithSchema(orderPageSchema, query), [
+      'customer',
+      customer.organizationId,
+      customer.customerId
+    ]);
+    const result = await new StorefrontRepository(this.database.pool).listCustomerOrderPage(
+      customer.organizationId,
+      customer.customerId,
+      page.options
+    );
     return { items: result.items, nextCursor: page.encode(result.next) };
   }
 
@@ -983,8 +1285,14 @@ export class StorefrontOrdersController {
   async adminOrderPage(@Req() request: Request, @Query() query: unknown) {
     const ctx = resolveRequestContext(request);
     requirePermission(ctx, 'orders.read');
-    const page = orderPageInput(parseWithSchema(adminOrderPageSchema, query), ['admin', ctx.organizationId]);
-    const result = await new StorefrontRepository(this.database.pool).listAdminOrderPage(ctx.organizationId, page.options);
+    const page = orderPageInput(parseWithSchema(adminOrderPageSchema, query), [
+      'admin',
+      ctx.organizationId
+    ]);
+    const result = await new StorefrontRepository(this.database.pool).listAdminOrderPage(
+      ctx.organizationId,
+      page.options
+    );
     return { items: result.items, nextCursor: page.encode(result.next) };
   }
 
@@ -993,19 +1301,36 @@ export class StorefrontOrdersController {
     const ctx = resolveRequestContext(request);
     requirePermission(ctx, 'privacy.manage');
     const [counts, deliveries, worker, outcomes] = await Promise.all([
-      this.database.pool.query(`SELECT status, count(*)::int AS count,
+      this.database.pool.query(
+        `SELECT status, count(*)::int AS count,
         min(created_at) AS oldest_at, min(created_at) FILTER (WHERE priority = 0) AS oldest_security_at
-        FROM email_deliveries WHERE organization_id = $1 GROUP BY status`, [ctx.organizationId]),
-      this.database.pool.query(`SELECT id, recipient, tag, status, attempts, created_at, available_at, expires_at,
+        FROM email_deliveries WHERE organization_id = $1 GROUP BY status`,
+        [ctx.organizationId]
+      ),
+      this.database.pool.query(
+        `SELECT id, recipient, tag, status, attempts, created_at, available_at, expires_at,
         last_error, can_retry, feedback_type, feedback_at FROM email_delivery_status
         WHERE organization_id = $1 AND (status <> 'sent' OR feedback_type IN
           ('Complaint','Bounce','Reject','Rendering Failure','RenderingFailure','DeliveryDelay'))
-        ORDER BY created_at DESC LIMIT 50`, [ctx.organizationId]),
-      this.database.pool.query<Record<string, unknown>>('SELECT * FROM email_worker_health WHERE region = $1', [this.config.SES_REGION]),
-      this.database.pool.query(`SELECT feedback_type, count(*)::int AS count FROM email_delivery_status
-        WHERE organization_id = $1 AND status = 'sent' GROUP BY feedback_type`, [ctx.organizationId])
+        ORDER BY created_at DESC LIMIT 50`,
+        [ctx.organizationId]
+      ),
+      this.database.pool.query<Record<string, unknown>>(
+        'SELECT * FROM email_worker_health WHERE region = $1',
+        [this.config.SES_REGION]
+      ),
+      this.database.pool.query(
+        `SELECT feedback_type, count(*)::int AS count FROM email_delivery_status
+        WHERE organization_id = $1 AND status = 'sent' GROUP BY feedback_type`,
+        [ctx.organizationId]
+      )
     ]);
-    return { counts: counts.rows, deliveries: deliveries.rows, worker: worker.rows[0] ?? null, outcomes: outcomes.rows };
+    return {
+      counts: counts.rows,
+      deliveries: deliveries.rows,
+      worker: worker.rows[0] ?? null,
+      outcomes: outcomes.rows
+    };
   }
 
   @Post('admin/emails/:id/retry')
@@ -1018,14 +1343,23 @@ export class StorefrontOrdersController {
 
   @Post('admin/orders/:orderId/emails/:id/retry')
   @Throttle({ default: { limit: 10, ttl: 60_000 } })
-  async retryOrderEmail(@Req() request: Request, @Param('orderId') orderId: string, @Param('id') id: string) {
+  async retryOrderEmail(
+    @Req() request: Request,
+    @Param('orderId') orderId: string,
+    @Param('id') id: string
+  ) {
     const ctx = resolveRequestContext(request);
     requirePermission(ctx, 'orders.write');
     return this.queueEmailRetry(ctx, id, parseWithSchema(uuidSchema, orderId));
   }
 
-  private async queueEmailRetry(ctx: ReturnType<typeof resolveRequestContext>, id: string, orderId?: string) {
-    const result = await this.database.pool.query(`UPDATE email_deliveries d SET status = 'pending', available_at = now(),
+  private async queueEmailRetry(
+    ctx: ReturnType<typeof resolveRequestContext>,
+    id: string,
+    orderId?: string
+  ) {
+    const result = await this.database.pool.query(
+      `UPDATE email_deliveries d SET status = 'pending', available_at = now(),
       last_error = NULL, locked_until = NULL WHERE d.id = $1 AND d.organization_id = $2
       AND (d.status = 'pending' OR (d.status = 'failed' AND d.retryable))
       AND (d.ses_timeout_at IS NULL OR d.available_at <= now())
@@ -1036,8 +1370,12 @@ export class StorefrontOrdersController {
         AND EXISTS (SELECT 1 FROM orders o WHERE o.id = $3 AND o.organization_id = $2 AND o.deleted_at IS NULL)
       ))
       AND EXISTS (SELECT 1 FROM email_delivery_status v WHERE v.id = d.id AND v.can_retry) RETURNING d.id`,
-      [parseWithSchema(uuidSchema, id), ctx.organizationId, orderId ?? null]);
-    if (!result.rowCount) throw new ValidationFailedError('Poruka se ne može ponoviti. Za istekao link zatražite novi email.');
+      [parseWithSchema(uuidSchema, id), ctx.organizationId, orderId ?? null]
+    );
+    if (!result.rowCount)
+      throw new ValidationFailedError(
+        'Poruka se ne može ponoviti. Za istekao link zatražite novi email.'
+      );
     this.logger.info({ deliveryId: id, userId: ctx.userId }, 'Administrator requested email retry');
     return { queued: true };
   }
@@ -1048,26 +1386,30 @@ export class StorefrontOrdersController {
     const ctx = resolveRequestContext(request);
     requirePermission(ctx, 'orders.write');
     const input = parseWithSchema(statusSchema, body);
-    if (input.expectedVersion === undefined) this.logger.info(
-      { event: 'orders.status_legacy_submission', requestId: ctx.requestId },
-      'Order status request omitted its version'
+    if (input.expectedVersion === undefined)
+      this.logger.info(
+        { event: 'orders.status_legacy_submission', requestId: ctx.requestId },
+        'Order status request omitted its version'
+      );
+    const order = await new TransactionManager(this.database.pool, this.logger).run(
+      async (client) => {
+        const updated = await new StorefrontRepository(client).updateOrderStatus({
+          organizationId: ctx.organizationId,
+          orderIdOrDisplayId: id,
+          status: input.status,
+          expectedVersion: input.expectedVersion,
+          userId: ctx.userId
+        });
+        if (updated.statusChanged) await this.orderEmail.sendStatusUpdate(updated, client);
+        return updated;
+      }
     );
-    const order = await new TransactionManager(this.database.pool, this.logger).run(async client => {
-      const updated = await new StorefrontRepository(client).updateOrderStatus({
+    if (order.statusChanged)
+      this.realtime.publish({
         organizationId: ctx.organizationId,
-        orderIdOrDisplayId: id,
-        status: input.status,
-        expectedVersion: input.expectedVersion,
-        userId: ctx.userId
+        event: 'orders.updated',
+        payload: { orderId: order.id, status: order.status }
       });
-      if (updated.statusChanged) await this.orderEmail.sendStatusUpdate(updated, client);
-      return updated;
-    });
-    if (order.statusChanged) this.realtime.publish({
-      organizationId: ctx.organizationId,
-      event: 'orders.updated',
-      payload: { orderId: order.id, status: order.status }
-    });
     return { ...order, emailStatus: order.statusChanged ? 'queued' : 'unchanged' };
   }
 
@@ -1086,7 +1428,6 @@ export class StorefrontOrdersController {
     });
     return order;
   }
-
 }
 
 @Controller()
@@ -1100,7 +1441,8 @@ export class StorefrontContentController {
     @Inject(PromotionsService) private readonly promotions: PromotionsService,
     private readonly productAlerts: ProductAlertService,
     @Inject(WishlistAlertService) private readonly wishlistAlerts: WishlistAlertService,
-    @Inject(WhatsAppNotificationsService) private readonly whatsappAlerts: WhatsAppNotificationsService,
+    @Inject(WhatsAppNotificationsService)
+    private readonly whatsappAlerts: WhatsAppNotificationsService,
     private readonly privacy: PrivacyService,
     @Inject(LOGGER) private readonly logger: Logger
   ) {}
@@ -1147,13 +1489,19 @@ export class StorefrontContentController {
   @Throttle({ default: { limit: 6, ttl: 60_000 } })
   async subscribeWishlistAlerts(@Req() request: Request, @Body() body: unknown) {
     const customer = await this.auth.requireCustomer(bearerToken(request));
-    const input = parseWithSchema(z.object({
-      channel: z.enum(['email', 'whatsapp']),
-      language: z.enum(['sr', 'en']).default('sr'),
-      policyVersion: z.string().trim().min(1).max(120).optional(),
-      phone: z.string().regex(/^\+381[1-9]\d{6,11}$/).optional(),
-      accepted: z.literal(true)
-    }), body);
+    const input = parseWithSchema(
+      z.object({
+        channel: z.enum(['email', 'whatsapp']),
+        language: z.enum(['sr', 'en']).default('sr'),
+        policyVersion: z.string().trim().min(1).max(120).optional(),
+        phone: z
+          .string()
+          .regex(/^\+381[1-9]\d{6,11}$/)
+          .optional(),
+        accepted: z.literal(true)
+      }),
+      body
+    );
     return this.wishlistAlerts.enable(customer, input);
   }
 
@@ -1169,19 +1517,28 @@ export class StorefrontContentController {
   @Throttle({ default: { limit: 10, ttl: 60_000 } })
   async subscribeProductAlert(
     @Req() request: Request,
-  @Param('productId') productId: string,
+    @Param('productId') productId: string,
     @Body() body: unknown
   ) {
     const token = bearerToken(request);
-    const customer = token ? await this.auth.authenticateAccessToken(token).catch(() => null) : null;
+    const customer = token
+      ? await this.auth.authenticateAccessToken(token).catch(() => null)
+      : null;
     const input = parseWithSchema(productAlertSchema, body);
     if (input.deliveryChannel === 'whatsapp') {
-      throw new ValidationFailedError('WhatsApp obaveštenja još nisu dostupna. Za sada izaberite Email.');
+      throw new ValidationFailedError(
+        'WhatsApp obaveštenja još nisu dostupna. Za sada izaberite Email.'
+      );
     }
     const organizationId = publicOrganizationId(this.config);
-    const owner = customer?.organizationId === organizationId && !input.managementToken &&
-      (!input.email || input.email.toLowerCase() === customer.email?.toLowerCase()) ? customer : null;
-    const email = input.deliveryChannel === 'email' ? input.email ?? owner?.email ?? undefined : undefined;
+    const owner =
+      customer?.organizationId === organizationId &&
+      !input.managementToken &&
+      (!input.email || input.email.toLowerCase() === customer.email?.toLowerCase())
+        ? customer
+        : null;
+    const email =
+      input.deliveryChannel === 'email' ? (input.email ?? owner?.email ?? undefined) : undefined;
     return this.productAlerts.subscribe({
       organizationId,
       productId: parseWithSchema(uuidSchema, productId),
@@ -1205,16 +1562,25 @@ export class StorefrontContentController {
     @Body() body: unknown
   ) {
     const token = bearerToken(request);
-    const customer = token ? await this.auth.authenticateAccessToken(token).catch(() => null) : null;
+    const customer = token
+      ? await this.auth.authenticateAccessToken(token).catch(() => null)
+      : null;
     const input = parseWithSchema(productAlertUnsubscribeSchema, body);
     if (!input.type) {
       const organizationId = publicOrganizationId(this.config);
-      const contact = input.managementToken ? await this.privacy.alertContactByToken(organizationId, input.managementToken) : null;
+      const contact = input.managementToken
+        ? await this.privacy.alertContactByToken(organizationId, input.managementToken)
+        : null;
       const unsubscribed = await this.privacy.unsubscribeEmailAlerts({
         organizationId,
         ...(customer?.organizationId === organizationId ? { customerId: customer.customerId } : {}),
-        email: customer?.organizationId === organizationId && customer.emailVerified ? customer.email : contact?.email ?? null,
-        productId: parseWithSchema(uuidSchema, productId), variantId: input.variantId, source: 'storefront'
+        email:
+          customer?.organizationId === organizationId && customer.emailVerified
+            ? customer.email
+            : (contact?.email ?? null),
+        productId: parseWithSchema(uuidSchema, productId),
+        variantId: input.variantId,
+        source: 'storefront'
       });
       return { ok: true, unsubscribed: unsubscribed > 0 };
     }
@@ -1240,7 +1606,9 @@ export class StorefrontContentController {
   ) {
     const input = parseWithSchema(productAlertStatusQuerySchema, body);
     const token = bearerToken(request);
-    const customer = token ? await this.auth.authenticateAccessToken(token).catch(() => null) : null;
+    const customer = token
+      ? await this.auth.authenticateAccessToken(token).catch(() => null)
+      : null;
     const watch = { productId: parseWithSchema(uuidSchema, productId), variantId: input.variantId };
     const [status, whatsapp] = await Promise.all([
       this.productAlerts.activeTypes({
@@ -1253,8 +1621,11 @@ export class StorefrontContentController {
       }),
       customer ? this.whatsappAlerts.accountAlerts(customer, watch) : []
     ]);
-    return { ...status, whatsappTypes: [...new Set(whatsapp.map(alert => alert.type))],
-      whatsappWatchCode: whatsapp.find(alert => alert.type === 'price_change')?.watchCode ?? null };
+    return {
+      ...status,
+      whatsappTypes: [...new Set(whatsapp.map((alert) => alert.type))],
+      whatsappWatchCode: whatsapp.find((alert) => alert.type === 'price_change')?.watchCode ?? null
+    };
   }
 
   @Post('newsletter/subscribe')
@@ -1262,13 +1633,17 @@ export class StorefrontContentController {
   async subscribe(@Req() request: Request, @Body() body: unknown) {
     const input = parseWithSchema(newsletterSchema, body);
     if (input.deliveryChannel !== 'email') {
-      throw new ValidationFailedError(input.deliveryChannel === 'whatsapp'
-        ? 'WhatsApp obaveštenja još nisu dostupna. Za sada izaberite Email.'
-        : 'SMS obaveštenja još nisu dostupna. Za sada izaberite Email.');
+      throw new ValidationFailedError(
+        input.deliveryChannel === 'whatsapp'
+          ? 'WhatsApp obaveštenja još nisu dostupna. Za sada izaberite Email.'
+          : 'SMS obaveštenja još nisu dostupna. Za sada izaberite Email.'
+      );
     }
     const organizationId = publicOrganizationId(this.config);
     const token = bearerToken(request);
-    const customer = token ? await this.auth.authenticateAccessToken(token).catch(() => null) : null;
+    const customer = token
+      ? await this.auth.authenticateAccessToken(token).catch(() => null)
+      : null;
     const alertContact = input.managementToken
       ? await this.privacy.alertContactByToken(organizationId, input.managementToken)
       : null;
@@ -1282,12 +1657,23 @@ export class StorefrontContentController {
         ? { customerId: customer.customerId }
         : {})
     });
-    const verifiedAccount = customer?.emailVerified && customer.email?.toLowerCase() === email.toLowerCase() ? customer : null;
-    const welcomeCode = verifiedAccount &&
-      await this.privacy.nemaPrethodnihPorudzbina({ organizationId, email, customerId: verifiedAccount.customerId }) &&
-      await this.promotions.welcomeCodeAvailable(organizationId, KOD_DOBRODOSLICE) ? KOD_DOBRODOSLICE : null;
+    const verifiedAccount =
+      customer?.emailVerified && customer.email?.toLowerCase() === email.toLowerCase()
+        ? customer
+        : null;
+    const welcomeCode =
+      verifiedAccount &&
+      (await this.privacy.nemaPrethodnihPorudzbina({
+        organizationId,
+        email,
+        customerId: verifiedAccount.customerId
+      })) &&
+      (await this.promotions.welcomeCodeAvailable(organizationId, KOD_DOBRODOSLICE))
+        ? KOD_DOBRODOSLICE
+        : null;
     return {
-      ...subscriber, emailVerified: Boolean(verifiedAccount),
+      ...subscriber,
+      emailVerified: Boolean(verifiedAccount),
       ...(welcomeCode ? { kodDobrodoslice: welcomeCode } : {})
     };
   }
@@ -1295,7 +1681,10 @@ export class StorefrontContentController {
   @Post('newsletter/email-verification')
   @Throttle({ default: { limit: 3, ttl: 60_000 } })
   sendNewsletterVerification(@Body() body: unknown) {
-    const { email } = parseWithSchema(z.object({ email: z.string().trim().max(254).email() }), body);
+    const { email } = parseWithSchema(
+      z.object({ email: z.string().trim().max(254).email() }),
+      body
+    );
     return this.privacy.sendNewsletterVerification(publicOrganizationId(this.config), email);
   }
 
@@ -1308,25 +1697,48 @@ export class StorefrontContentController {
 
   @Post('newsletter/confirm')
   @Throttle({ default: { limit: 10, ttl: 60_000 } })
-  async confirmNewsletter(@Req() request: Request, @Res({ passthrough: true }) response: Response, @Body() body: unknown) {
+  async confirmNewsletter(
+    @Req() request: Request,
+    @Res({ passthrough: true }) response: Response,
+    @Body() body: unknown
+  ) {
     const { token } = parseWithSchema(z.object({ token: z.string().min(24).max(160) }), body);
     const organizationId = publicOrganizationId(this.config);
-    const result = await new TransactionManager(this.database.pool, this.logger).run(async client => {
-      const subscriber = await this.privacy.confirmNewsletter(organizationId, token, client);
-      const eligible = await this.privacy.nemaPrethodnihPorudzbina({ organizationId, email: subscriber.email }, client) &&
-        await this.promotions.welcomeCodeAvailable(organizationId, KOD_DOBRODOSLICE, client);
-      if (!subscriber.active && !subscriber.welcome_queued_at) {
-        await this.novostiEmail.posaljiPorukuDobrodoslice({ recipient: subscriber.email,
-          odjavaUrl: subscriber.odjavaUrl, newsletterSubscriberId: subscriber.id,
-          ...(eligible ? { kodDobrodoslice: KOD_DOBRODOSLICE } : {}) }, client);
-        await client.query('UPDATE newsletter_subscribers SET welcome_queued_at = now() WHERE id = $1', [subscriber.id]);
+    const result = await new TransactionManager(this.database.pool, this.logger).run(
+      async (client) => {
+        const subscriber = await this.privacy.confirmNewsletter(organizationId, token, client);
+        const eligible =
+          (await this.privacy.nemaPrethodnihPorudzbina(
+            { organizationId, email: subscriber.email },
+            client
+          )) &&
+          (await this.promotions.welcomeCodeAvailable(organizationId, KOD_DOBRODOSLICE, client));
+        if (!subscriber.active && !subscriber.welcome_queued_at) {
+          await this.novostiEmail.posaljiPorukuDobrodoslice(
+            {
+              recipient: subscriber.email,
+              odjavaUrl: subscriber.odjavaUrl,
+              newsletterSubscriberId: subscriber.id,
+              ...(eligible ? { kodDobrodoslice: KOD_DOBRODOSLICE } : {})
+            },
+            client
+          );
+          await client.query(
+            'UPDATE newsletter_subscribers SET welcome_queued_at = now() WHERE id = $1',
+            [subscriber.id]
+          );
+        }
+        return {
+          status: 'confirmed',
+          active: true,
+          ...(eligible ? { kodDobrodoslice: KOD_DOBRODOSLICE } : {})
+        };
       }
-      return { status: 'confirmed', active: true, ...(eligible ? { kodDobrodoslice: KOD_DOBRODOSLICE } : {}) };
-    });
-    if (result.kodDobrodoslice && browserRequest(request)) storeWelcomeVerification(response, token);
+    );
+    if (result.kodDobrodoslice && browserRequest(request))
+      storeWelcomeVerification(response, token);
     return result;
   }
-
 }
 
 @Controller('media')
@@ -1365,26 +1777,56 @@ export class StorefrontMediaController {
   }
 }
 
-const webauthnBase64 = (maximum: number) => z.string().min(1).max(maximum).regex(/^[A-Za-z0-9_-]+$/);
+const webauthnBase64 = (maximum: number) =>
+  z
+    .string()
+    .min(1)
+    .max(maximum)
+    .regex(/^[A-Za-z0-9_-]+$/);
 
 function passkeyResponse(body: unknown) {
-  const input = parseWithSchema(z.object({ credential: z.object({
-    id: webauthnBase64(1400), rawId: webauthnBase64(1400), type: z.literal('public-key'),
-    authenticatorAttachment: z.enum(['platform', 'cross-platform']).nullable().optional(),
-    clientExtensionResults: z.object({ credProps: z.object({ rk: z.boolean().optional() }).optional() }).default({}),
-    response: z.object({
-      clientDataJSON: webauthnBase64(16_384), attestationObject: webauthnBase64(32_768).optional(),
-      authenticatorData: webauthnBase64(8192).optional(), signature: webauthnBase64(8192).optional(),
-      userHandle: webauthnBase64(128).nullable().optional(),
-      transports: z.array(z.enum(['ble','cable','hybrid','internal','nfc','smart-card','usb'])).max(10).optional(),
-      publicKey: webauthnBase64(8192).optional(), publicKeyAlgorithm: z.number().int().optional()
-    })
-  }) }), body).credential;
+  const input = parseWithSchema(
+    z.object({
+      credential: z.object({
+        id: webauthnBase64(1400),
+        rawId: webauthnBase64(1400),
+        type: z.literal('public-key'),
+        authenticatorAttachment: z.enum(['platform', 'cross-platform']).nullable().optional(),
+        clientExtensionResults: z
+          .object({ credProps: z.object({ rk: z.boolean().optional() }).optional() })
+          .default({}),
+        response: z.object({
+          clientDataJSON: webauthnBase64(16_384),
+          attestationObject: webauthnBase64(32_768).optional(),
+          authenticatorData: webauthnBase64(8192).optional(),
+          signature: webauthnBase64(8192).optional(),
+          userHandle: webauthnBase64(128).nullable().optional(),
+          transports: z
+            .array(z.enum(['ble', 'cable', 'hybrid', 'internal', 'nfc', 'smart-card', 'usb']))
+            .max(10)
+            .optional(),
+          publicKey: webauthnBase64(8192).optional(),
+          publicKeyAlgorithm: z.number().int().optional()
+        })
+      })
+    }),
+    body
+  ).credential;
   if (input.id !== input.rawId) throw new ValidationFailedError('Neispravan passkey odgovor.');
   try {
-    const client = JSON.parse(Buffer.from(input.response.clientDataJSON, 'base64url').toString('utf8')) as Record<string, unknown>;
-    if (!client || typeof client !== 'object' || client.crossOrigin === true || client.topOrigin !== undefined) throw new Error();
-  } catch { throw new ValidationFailedError('Neispravan passkey odgovor.'); }
+    const client = JSON.parse(
+      Buffer.from(input.response.clientDataJSON, 'base64url').toString('utf8')
+    ) as Record<string, unknown>;
+    if (
+      !client ||
+      typeof client !== 'object' ||
+      client.crossOrigin === true ||
+      client.topOrigin !== undefined
+    )
+      throw new Error();
+  } catch {
+    throw new ValidationFailedError('Neispravan passkey odgovor.');
+  }
   return input;
 }
 

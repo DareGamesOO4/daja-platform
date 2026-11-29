@@ -25,18 +25,25 @@ export function configureApiApp(app: INestApplication, config: AppConfig, logger
   // Trust only the configured number of proxies, not an arbitrary forwarded
   // chain. Render terminates public requests before they reach Express.
   const adapter = app.getHttpAdapter() as AbstractHttpAdapter;
-  adapter.getInstance<{ set(name: string, value: number): void }>().set('trust proxy', config.TRUST_PROXY_HOPS);
+  adapter
+    .getInstance<{ set(name: string, value: number): void }>()
+    .set('trust proxy', config.TRUST_PROXY_HOPS);
   app.use((req: Request & { id?: string }, res: Response, next: NextFunction) => {
     // APIs may return customer data, staff records or signed download URLs.
     // Public handlers can explicitly opt into caching when appropriate.
     res.setHeader('Cache-Control', 'no-store');
-    if (/^\/api\/v1\/(?:customer-auth(?:\/|$)|privacy\/(?:me|unsubscribe)(?:\/|$)|newsletter(?:\/|$)|products\/[^/]+\/alerts(?:\/|$)|product-alerts\/(?:confirm|wishlist)(?:\/|$)|admin\/emails(?:\/|$)|contact(?:\/|$))/.test(req.path)) {
+    if (
+      /^\/api\/v1\/(?:customer-auth(?:\/|$)|privacy\/(?:me|unsubscribe)(?:\/|$)|newsletter(?:\/|$)|products\/[^/]+\/alerts(?:\/|$)|product-alerts\/(?:confirm|wishlist)(?:\/|$)|admin\/emails(?:\/|$)|contact(?:\/|$))/.test(
+        req.path
+      )
+    ) {
       res.setHeader('Cache-Control', 'no-store');
       res.setHeader('X-Robots-Tag', 'noindex, nofollow, noarchive');
     }
     const startedAt = performance.now();
     const requestId =
-      typeof req.headers['x-request-id'] === 'string' && /^[A-Za-z0-9_-]{1,100}$/.test(req.headers['x-request-id'])
+      typeof req.headers['x-request-id'] === 'string' &&
+      /^[A-Za-z0-9_-]{1,100}$/.test(req.headers['x-request-id'])
         ? req.headers['x-request-id']
         : createRequestId();
     req.id = requestId;
@@ -67,8 +74,15 @@ export function configureApiApp(app: INestApplication, config: AppConfig, logger
   app.enableCors({
     origin: corsOrigins,
     credentials: true,
-    exposedHeaders: ['X-Request-Id', 'Location', 'Retry-After', 'X-RateLimit-Limit', 'X-RateLimit-Burst',
-      'X-RateLimit-Remaining', 'X-RateLimit-Reset']
+    exposedHeaders: [
+      'X-Request-Id',
+      'Location',
+      'Retry-After',
+      'X-RateLimit-Limit',
+      'X-RateLimit-Burst',
+      'X-RateLimit-Remaining',
+      'X-RateLimit-Reset'
+    ]
   });
   // Admission control precedes body parsing and AuthMiddleware.
   app.use(admissionMiddleware(app.get(SharedRateStorage)));

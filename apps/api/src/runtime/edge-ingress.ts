@@ -6,11 +6,15 @@ import type { AppConfig } from '@daja/config';
 
 export function equalSecret(first: unknown, second: string): boolean {
   if (typeof first !== 'string' || !second || first.length > 4096) return false;
-  const a = Buffer.from(first); const b = Buffer.from(second);
+  const a = Buffer.from(first);
+  const b = Buffer.from(second);
   return a.length === b.length && timingSafeEqual(a, b);
 }
 
-export function trustedEdge(request: Pick<IncomingMessage, 'headers'>, secret = process.env.EDGE_SHARED_SECRET ?? ''): boolean {
+export function trustedEdge(
+  request: Pick<IncomingMessage, 'headers'>,
+  secret = process.env.EDGE_SHARED_SECRET ?? ''
+): boolean {
   return secret.length >= 32 && equalSecret(request.headers['x-daja-edge-key'], secret);
 }
 
@@ -25,19 +29,25 @@ export function edgeIngress(config: AppConfig): RequestHandler {
     // Health probes and the independently authenticated Meta callback bypass the gateway.
     // Meta cannot supply our edge key. The exact callback verifies Meta's HMAC
     // over raw bytes (GET uses a separate secret); no other WhatsApp route bypasses the edge.
-    const exempt = /^\/health\/(live|ready)\/?$/.test(request.path) ||
-      (['GET','POST'].includes(request.method) && /^\/api\/v1\/whatsapp\/webhook\/?$/.test(request.path));
+    const exempt =
+      /^\/health\/(live|ready)\/?$/.test(request.path) ||
+      (['GET', 'POST'].includes(request.method) &&
+        /^\/api\/v1\/whatsapp\/webhook\/?$/.test(request.path));
     if (config.EDGE_ENFORCEMENT === 'enforce' && !trusted && !exempt) {
       response.setHeader('Cache-Control', 'no-store');
-      response.status(403).json({ error: { code: 'EDGE_REQUIRED', message: 'Use the protected API endpoint', details: {} } });
+      response.status(403).json({
+        error: { code: 'EDGE_REQUIRED', message: 'Use the protected API endpoint', details: {} }
+      });
       return;
     }
     if (trusted) {
       const ip = request.headers['x-daja-client-ip'];
-      if (typeof ip === 'string' && isIP(ip)) Object.defineProperty(request, 'ip', { value: ip, configurable: true });
+      if (typeof ip === 'string' && isIP(ip))
+        Object.defineProperty(request, 'ip', { value: ip, configurable: true });
     } else {
       // Caller-provided identity hints must have no effect outside the gateway.
-      for (const name of ['x-daja-client', 'x-daja-client-ip', 'x-daja-session-kind']) delete request.headers[name];
+      for (const name of ['x-daja-client', 'x-daja-client-ip', 'x-daja-session-kind'])
+        delete request.headers[name];
     }
     next();
   };

@@ -29,8 +29,12 @@ export class AuditRepository {
         input.aggregateType,
         input.aggregateId,
         input.operation,
-        input.beforePayload === undefined ? null : JSON.stringify(redactCredentials(input.beforePayload)),
-        input.afterPayload === undefined ? null : JSON.stringify(redactCredentials(input.afterPayload)),
+        input.beforePayload === undefined
+          ? null
+          : JSON.stringify(redactCredentials(input.beforePayload)),
+        input.afterPayload === undefined
+          ? null
+          : JSON.stringify(redactCredentials(input.afterPayload)),
         input.reason ?? null,
         input.ctx.correlationId,
         input.ctx.requestId

@@ -20,7 +20,11 @@ export class EmailDeliveryService {
         `UPDATE email_deliveries SET status = 'expired', payload = '{}'::jsonb,
           last_error = 'Superseded by a newer link' WHERE recipient = ANY($1::text[])
           AND payload->>'tag' = $2 AND status = 'pending' AND organization_id IS NOT DISTINCT FROM $3::uuid`,
-        [input.recipients.map((value) => value.trim().toLowerCase()), input.tag, organizationId || null]
+        [
+          input.recipients.map((value) => value.trim().toLowerCase()),
+          input.tag,
+          organizationId || null
+        ]
       );
     }
     await enqueueEmail(client, {

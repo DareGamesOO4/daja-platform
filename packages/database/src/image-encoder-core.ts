@@ -18,7 +18,10 @@ export interface ImageOutputOptions {
 }
 
 type VariantOptions = Omit<ImageOutputOptions, 'format'> & { size: number };
-export type ProductImageProfile = Record<'avif' | 'webp' | 'avifThumb' | 'webpThumb', VariantOptions>;
+export type ProductImageProfile = Record<
+  'avif' | 'webp' | 'avifThumb' | 'webpThumb',
+  VariantOptions
+>;
 
 type Raster = { data: Buffer; width: number; height: number; channels: Channels };
 
@@ -28,7 +31,8 @@ export async function inspectImageSource(source: Buffer) {
     !metadata.width ||
     !metadata.height ||
     metadata.width > MAX_IMAGE_DIMENSION ||
-    metadata.height > MAX_IMAGE_DIMENSION || metadata.width * metadata.height > MAX_INPUT_PIXELS ||
+    metadata.height > MAX_IMAGE_DIMENSION ||
+    metadata.width * metadata.height > MAX_INPUT_PIXELS ||
     (metadata.pages ?? 1) > 1
   )
     throw new ValidationFailedError('Image dimensions or animation are unsupported');
@@ -75,11 +79,15 @@ async function encodeRaster(raster: Raster, width: number, options: ImageOutputO
   const { data, info } = await (
     format === 'avif'
       ? pipeline.avif({
-          quality, effort: options.effort ?? 4, lossless: options.lossless ?? false,
-          chromaSubsampling: options.lossless ? '4:4:4' : options.chromaSubsampling ?? '4:4:4'
+          quality,
+          effort: options.effort ?? 4,
+          lossless: options.lossless ?? false,
+          chromaSubsampling: options.lossless ? '4:4:4' : (options.chromaSubsampling ?? '4:4:4')
         })
       : pipeline.webp({
-          quality, effort: options.effort ?? 4, lossless: options.lossless ?? false,
+          quality,
+          effort: options.effort ?? 4,
+          lossless: options.lossless ?? false,
           smartSubsample: options.smartSubsample ?? true
         })
   ).toBuffer({ resolveWithObject: true });
@@ -123,16 +131,30 @@ export async function prepareImageVariants(source: Buffer, options: ImageOutputO
   return encodeVariants(await decodeImage(source), options);
 }
 
-export async function prepareProductVariants(source: Buffer, mainAvifQuality = 65, profile?: ProductImageProfile) {
+export async function prepareProductVariants(
+  source: Buffer,
+  mainAvifQuality = 65,
+  profile?: ProductImageProfile
+) {
   const raster = await decodeImage(source);
   if (profile) {
-    const encode = async (format: 'webp' | 'avif', main: VariantOptions, thumb: VariantOptions) => ({
+    const encode = async (
+      format: 'webp' | 'avif',
+      main: VariantOptions,
+      thumb: VariantOptions
+    ) => ({
       original: await encodeRaster(raster, main.size, { ...main, format }),
       thumbnail: await encodeRaster(raster, thumb.size, { ...thumb, format })
     });
     return {
-      webp: { ...await encode('webp', profile.webp, profile.webpThumb), mimeType: 'image/webp' as const },
-      avif: { ...await encode('avif', profile.avif, profile.avifThumb), mimeType: 'image/avif' as const }
+      webp: {
+        ...(await encode('webp', profile.webp, profile.webpThumb)),
+        mimeType: 'image/webp' as const
+      },
+      avif: {
+        ...(await encode('avif', profile.avif, profile.avifThumb)),
+        mimeType: 'image/avif' as const
+      }
     };
   }
   return {

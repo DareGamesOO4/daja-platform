@@ -40,8 +40,9 @@ async function main() {
   try {
     await sourceClient.connect();
     await targetClient.connect();
-    const existing =
-      await targetClient.query<{ count: number }>(`SELECT count(*)::int AS count FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
+    const existing = await targetClient.query<{
+      count: number;
+    }>(`SELECT count(*)::int AS count FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
       WHERE c.relkind IN ('r','p','v','m','S') AND n.nspname NOT IN ('pg_catalog','information_schema') AND n.nspname NOT LIKE 'pg_toast%'`);
     if (Number(existing.rows[0]?.count) !== 0) throw new Error('Restore target must be empty');
     await sourceClient.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');

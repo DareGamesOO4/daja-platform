@@ -22,12 +22,12 @@ process.once(
           message.product === 'inspect'
             ? await inspectImageSource(message.source)
             : message.product === 'avif-main'
-            ? await prepareAvifMain(message.source)
-            : message.product === 'remaining'
-              ? await prepareRemainingVariants(message.source)
-              : message.product
-                ? await prepareProductVariants(message.source)
-                : await prepareImageVariants(message.source, message.options);
+              ? await prepareAvifMain(message.source)
+              : message.product === 'remaining'
+                ? await prepareRemainingVariants(message.source)
+                : message.product
+                  ? await prepareProductVariants(message.source)
+                  : await prepareImageVariants(message.source, message.options);
         // A successful send callback does not acknowledge receipt by the
         // parent. Keep IPC open until the parent receives the result and
         // terminates this child in isolatedEncode.finish(). Otherwise a clean

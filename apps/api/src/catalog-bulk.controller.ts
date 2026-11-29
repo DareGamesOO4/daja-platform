@@ -13,7 +13,11 @@ export class CatalogBulkController {
   @Post()
   @contractBody(bulkRequestSchema)
   @Throttle({ default: { limit: 2, ttl: 60_000 } })
-  async create(@Req() request: Request, @Body() body: unknown, @Res({ passthrough: true }) response: Response) {
+  async create(
+    @Req() request: Request,
+    @Body() body: unknown,
+    @Res({ passthrough: true }) response: Response
+  ) {
     const job = await this.jobs.create(
       resolveRequestContext(request),
       parseWithSchema(bulkRequestSchema, body)

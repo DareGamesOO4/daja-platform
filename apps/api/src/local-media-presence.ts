@@ -9,7 +9,10 @@ import { OrderWhatsAppService } from './order-whatsapp.service.js';
 
 const studioOffline = "coalesce(studio_seen_at < now()-interval '3 minutes',false)";
 const studioIssues = [
-  { bit: 1, message: 'Donji DAJA Studio se ne javlja. Proveri računar, internet i Windows zadatak.' },
+  {
+    bit: 1,
+    message: 'Donji DAJA Studio se ne javlja. Proveri računar, internet i Windows zadatak.'
+  },
   { bit: 2, message: 'Donji DAJA Studio prijavljuje problem sa obradom slika.' },
   { bit: 4, message: 'Linkel provere su privremeno pauzirane zbog problema sa pristupom.' }
 ];
@@ -28,7 +31,12 @@ export class LocalMediaPresence implements OnModuleInit, OnModuleDestroy {
   ) {}
 
   onModuleInit() {
-    if (this.config.NODE_ENV !== 'production' || !this.config.PUBLIC_ORGANIZATION_ID || !this.config.MEDIA_LOCAL_WORKER_TOKEN_HASH) return;
+    if (
+      this.config.NODE_ENV !== 'production' ||
+      !this.config.PUBLIC_ORGANIZATION_ID ||
+      !this.config.MEDIA_LOCAL_WORKER_TOKEN_HASH
+    )
+      return;
     this.timer = setInterval(() => void this.checkStudio(), 30_000);
     this.timer.unref();
   }
@@ -42,30 +50,45 @@ export class LocalMediaPresence implements OnModuleInit, OnModuleDestroy {
     this.checking = true;
     try {
       const organizationId = this.config.PUBLIC_ORGANIZATION_ID;
-      await new TransactionManager(this.db.pool, this.logger).run(async client => {
-        const studio = (await client.query<{ mask: number; notified: number }>(
-          `SELECT (CASE WHEN ${studioOffline} THEN 1 | (studio_notified_mask & 6) ELSE
+      await new TransactionManager(this.db.pool, this.logger).run(async (client) => {
+        const studio = (
+          await client.query<{ mask: number; notified: number }>(
+            `SELECT (CASE WHEN ${studioOffline} THEN 1 | (studio_notified_mask & 6) ELSE
             CASE WHEN studio_image_error_since <= now()-interval '2 minutes' THEN 2 ELSE 0 END
             + CASE WHEN studio_linkel_error_since <= now()-interval '2 minutes' THEN 4 ELSE 0 END
             END) AS mask, studio_notified_mask AS notified
            FROM media_worker_settings WHERE organization_id=$1 AND studio_seen_at IS NOT NULL FOR UPDATE`,
-          [organizationId]
-        )).rows[0];
+            [organizationId]
+          )
+        ).rows[0];
         if (!studio) return;
-        if ((studio.mask & 1) !== 0) await this.whatsapp.enqueueStudioOffline(client, organizationId);
+        if ((studio.mask & 1) !== 0)
+          await this.whatsapp.enqueueStudioOffline(client, organizationId);
         if (studio.mask === studio.notified) return;
-        const newIssues = studioIssues.filter(issue => (studio.mask & ~studio.notified & issue.bit) !== 0);
+        const newIssues = studioIssues.filter(
+          (issue) => (studio.mask & ~studio.notified & issue.bit) !== 0
+        );
         const recipients = orderNotificationRecipients(this.config);
         if (newIssues.length && recipients.length) {
-          const messages = newIssues.map(issue => issue.message);
-          await this.email.send({
-            organizationId, recipients, tag: 'studio-health-alert', subject: 'DAJA Studio · upozorenje',
-            text: messages.join('\n') + '\nDetalji: Admin → Slike.',
-            html: messages.map(message => '<p>' + message + '</p>').join('') + '<p>Detalji: Admin → Slike.</p>'
-          }, client);
+          const messages = newIssues.map((issue) => issue.message);
+          await this.email.send(
+            {
+              organizationId,
+              recipients,
+              tag: 'studio-health-alert',
+              subject: 'DAJA Studio · upozorenje',
+              text: messages.join('\n') + '\nDetalji: Admin → Slike.',
+              html:
+                messages.map((message) => '<p>' + message + '</p>').join('') +
+                '<p>Detalji: Admin → Slike.</p>'
+            },
+            client
+          );
         }
-        await client.query('UPDATE media_worker_settings SET studio_notified_mask=$2 WHERE organization_id=$1',
-          [organizationId, studio.mask]);
+        await client.query(
+          'UPDATE media_worker_settings SET studio_notified_mask=$2 WHERE organization_id=$1',
+          [organizationId, studio.mask]
+        );
       });
     } catch (error) {
       this.logger.error({ err: error }, 'Studio health check failed');
@@ -100,12 +123,21 @@ export class LocalMediaPresence implements OnModuleInit, OnModuleDestroy {
   }
 
   async status(organizationId: string) {
-    const row = (await this.db.pool.query<{
-      profile: unknown; pcSeenAt: Date | null; pcOnline: boolean;
-      renderSeenAt: Date | null; renderOnline: boolean; renderCompletedAt: Date | null; renderErrorAt: Date | null;
-      studioSeenAt: Date | null; studioOffline: boolean; studioImageError: string | null; studioLinkelError: string | null;
-    }>(
-      `SELECT s.profile, s.pc_seen_at AS "pcSeenAt",
+    const row = (
+      await this.db.pool.query<{
+        profile: unknown;
+        pcSeenAt: Date | null;
+        pcOnline: boolean;
+        renderSeenAt: Date | null;
+        renderOnline: boolean;
+        renderCompletedAt: Date | null;
+        renderErrorAt: Date | null;
+        studioSeenAt: Date | null;
+        studioOffline: boolean;
+        studioImageError: string | null;
+        studioLinkelError: string | null;
+      }>(
+        `SELECT s.profile, s.pc_seen_at AS "pcSeenAt",
         coalesce(s.pc_seen_at>now()-interval '45 seconds',false) OR EXISTS (
           SELECT 1 FROM media_derivative_jobs j WHERE j.organization_id=$1 AND j.lease_worker='pc' AND j.lease_until>now()
         ) AS "pcOnline",
@@ -114,11 +146,15 @@ export class LocalMediaPresence implements OnModuleInit, OnModuleDestroy {
         s.studio_seen_at AS "studioSeenAt", ${studioOffline} AS "studioOffline",
         s.studio_image_error AS "studioImageError", s.studio_linkel_error AS "studioLinkelError"
        FROM (SELECT $1::uuid AS id) org LEFT JOIN media_worker_settings s ON s.organization_id=org.id`,
-      [organizationId]
-    )).rows[0]!;
+        [organizationId]
+      )
+    ).rows[0]!;
     return {
-      ...row, profile: mediaWorkerProfileSchema.safeParse(row.profile).data ?? defaultMediaWorkerProfile,
-      pcEnabled: organizationId === this.config.PUBLIC_ORGANIZATION_ID && Boolean(this.config.MEDIA_LOCAL_WORKER_TOKEN_HASH)
+      ...row,
+      profile: mediaWorkerProfileSchema.safeParse(row.profile).data ?? defaultMediaWorkerProfile,
+      pcEnabled:
+        organizationId === this.config.PUBLIC_ORGANIZATION_ID &&
+        Boolean(this.config.MEDIA_LOCAL_WORKER_TOKEN_HASH)
     };
   }
 

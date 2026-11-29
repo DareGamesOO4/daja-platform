@@ -5,7 +5,12 @@ import { PermissionDeniedError, ValidationFailedError } from '@daja/security';
 import { requireScopedPermission } from './access-policy.js';
 
 const companyProfileKeys = new Set(['company.name', 'company.legalName', 'company.taxNumber']);
-const salesSettingsKeys = new Set(['sales.services', 'sales.staff', 'sales.shifts', 'sales.shiftOverrides']);
+const salesSettingsKeys = new Set([
+  'sales.services',
+  'sales.staff',
+  'sales.shifts',
+  'sales.shiftOverrides'
+]);
 
 const commandPermissions: Record<string, string[]> = {
   'item.create': ['items.create', 'catalog.write'],
@@ -76,14 +81,17 @@ export async function authorizeSyncEvent(
   if (!permissions) throw new ValidationFailedError('Unsupported sync command.');
   if (kind === 'settings.update' && payload.scope === 'organization') {
     const keys = Object.keys(record(payload.values));
-    if (!keys.length || keys.some(key => !companyProfileKeys.has(key) && !salesSettingsKeys.has(key))) {
+    if (
+      !keys.length ||
+      keys.some((key) => !companyProfileKeys.has(key) && !salesSettingsKeys.has(key))
+    ) {
       requireScopedPermission(ctx, permissions);
       return;
     }
-    if (keys.some(key => companyProfileKeys.has(key))) {
+    if (keys.some((key) => companyProfileKeys.has(key))) {
       requireScopedPermission(ctx, [...permissions, 'organization.profile.configure']);
     }
-    if (keys.some(key => salesSettingsKeys.has(key))) {
+    if (keys.some((key) => salesSettingsKeys.has(key))) {
       requireScopedPermission(ctx, [...permissions, 'organization.sales.configure']);
     }
     return;
@@ -105,13 +113,16 @@ export async function authorizeSyncEvent(
   }
   if (event.locationId) locations.add(event.locationId);
   if (kind === 'transfer.action') {
-    const transfer = (await client.query<{ source_location_id: string; destination_location_id: string }>(
-      'SELECT source_location_id, destination_location_id FROM stock_transfers WHERE organization_id = $1 AND id::text = $2',
-      [ctx.organizationId, event.aggregateId]
-    )).rows[0];
+    const transfer = (
+      await client.query<{ source_location_id: string; destination_location_id: string }>(
+        'SELECT source_location_id, destination_location_id FROM stock_transfers WHERE organization_id = $1 AND id::text = $2',
+        [ctx.organizationId, event.aggregateId]
+      )
+    ).rows[0];
     if (!transfer) throw new ValidationFailedError('Transfer nije pronađen u zajedničkoj bazi.');
     locations.clear();
-    const receiving = payload.toStatus === 'awaiting_confirmation' || payload.toStatus === 'completed';
+    const receiving =
+      payload.toStatus === 'awaiting_confirmation' || payload.toStatus === 'completed';
     locations.add(receiving ? transfer.destination_location_id : transfer.source_location_id);
   }
   // Derive warehouse scope from authoritative rows, never only caller headers.

@@ -54,12 +54,16 @@ describe('storefront email subscriptions and verification', () => {
       tokenHash: 'valid-token-hash',
       expiresAt: new Date(Date.now() + 15 * 60 * 1000)
     });
-    await expect(repository.confirmCustomerEmailVerification('valid-token-hash')).resolves.toMatchObject({
+    await expect(
+      repository.confirmCustomerEmailVerification('valid-token-hash')
+    ).resolves.toMatchObject({
       email: 'customer@example.com',
       customerId: customer.customerId,
       organizationId
     });
-    await expect(repository.confirmCustomerEmailVerification('valid-token-hash')).resolves.toMatchObject({
+    await expect(
+      repository.confirmCustomerEmailVerification('valid-token-hash')
+    ).resolves.toMatchObject({
       email: 'customer@example.com',
       customerId: customer.customerId,
       organizationId
@@ -81,7 +85,9 @@ describe('storefront email subscriptions and verification', () => {
       expiresAt: new Date(Date.now() - 1000)
     });
 
-    await expect(repository.confirmCustomerEmailVerification('expired-token-hash')).rejects.toMatchObject({
+    await expect(
+      repository.confirmCustomerEmailVerification('expired-token-hash')
+    ).rejects.toMatchObject({
       code: ERROR_CODES.validationFailed
     });
   });

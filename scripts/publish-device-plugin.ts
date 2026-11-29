@@ -60,9 +60,7 @@ function parseOptions(arguments_: readonly string[]): Options {
   }
   if (!PLUGIN_ID.test(pluginId)) throw new Error('Plugin ID is not valid.');
   if (!VERSION.test(version)) throw new Error('Plugin version is not valid.');
-  const releaseNotes =
-    values.get('--release-notes') ??
-    'Updated device plugin runtime.';
+  const releaseNotes = values.get('--release-notes') ?? 'Updated device plugin runtime.';
   if (releaseNotes.length > 2_000) throw new Error('Plugin release notes are too long.');
   return { archivePath: resolve(archivePath), pluginId, version, releaseNotes };
 }

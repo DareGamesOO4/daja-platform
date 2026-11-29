@@ -69,10 +69,14 @@ export class PolicyPublicationService {
     effectiveAt?: Date;
   }) {
     if (input.version !== LEGAL_POLICY_VERSION) {
-      throw new ValidationFailedError('Izabrana verzija pravnog teksta nije deo trenutno deployovanog paketa.');
+      throw new ValidationFailedError(
+        'Izabrana verzija pravnog teksta nije deo trenutno deployovanog paketa.'
+      );
     }
     if (!LEGAL_DOCUMENTS.every((document) => document.ready)) {
-      throw new ValidationFailedError('Pravni tekst je i dalje nacrt i ne može se objaviti na produkciji.');
+      throw new ValidationFailedError(
+        'Pravni tekst je i dalje nacrt i ne može se objaviti na produkciji.'
+      );
     }
     if (!input.changeSummary.trim()) {
       throw new ValidationFailedError('Upišite sažetak izmene politike.');

@@ -51,7 +51,8 @@ export interface PromotionInput {
   minCustomerLifetimeSpend?: number | null | undefined;
   allowedShippingMethods?: Array<'courier' | 'pickup'> | undefined;
   allowedPaymentMethods?: Array<'cod' | 'pickup'> | undefined;
-  productRules?: { include?: Partial<PromotionScope>; exclude?: Partial<PromotionScope> } | undefined;
+  productRules?:
+    { include?: Partial<PromotionScope>; exclude?: Partial<PromotionScope> } | undefined;
   customerTargets?: { include?: string[]; exclude?: string[] } | undefined;
 }
 
@@ -126,7 +127,11 @@ export interface PromotionResolution {
 export class PromotionsService {
   constructor(@Inject(DATABASE) private readonly database: Database) {}
 
-  async welcomeCodeAvailable(organizationId: string, code: string, client: Queryable = this.database.pool): Promise<boolean> {
+  async welcomeCodeAvailable(
+    organizationId: string,
+    code: string,
+    client: Queryable = this.database.pool
+  ): Promise<boolean> {
     const result = await client.query(
       `SELECT id FROM promotions WHERE organization_id=$1 AND code=$2
          AND deleted_at IS NULL AND active
@@ -224,7 +229,10 @@ export class PromotionsService {
       if (!promotion) throw new ValidationFailedError('Promo kod nije sačuvan.');
       await this.replaceCustomerTargets(client, promotion.id, prepared.customerTargets);
       await client.query('COMMIT');
-      return serializePromotion({ ...promotion, customer_targets: targetsToDisplay(prepared.customerTargets) });
+      return serializePromotion({
+        ...promotion,
+        customer_targets: targetsToDisplay(prepared.customerTargets)
+      });
     } catch (error) {
       await client.query('ROLLBACK').catch(() => undefined);
       throw error;
@@ -249,7 +257,9 @@ export class PromotionsService {
       );
       if (!existing.rows[0]) throw new ValidationFailedError('Promo kod nije pronađen.');
       if (existing.rows[0].protected_unit_price !== null) {
-        throw new ValidationFailedError('Lični kupon je vezan za već poslatu ponudu i ne može da se menja.');
+        throw new ValidationFailedError(
+          'Lični kupon je vezan za već poslatu ponudu i ne može da se menja.'
+        );
       }
       await this.assertCustomerTargets(client, organizationId, prepared.customerTargets);
       const result = await client.query<PromotionRow>(
@@ -271,7 +281,10 @@ export class PromotionsService {
       if (!promotion) throw new ValidationFailedError('Promo kod nije pronađen.');
       await this.replaceCustomerTargets(client, promotion.id, prepared.customerTargets);
       await client.query('COMMIT');
-      return serializePromotion({ ...promotion, customer_targets: targetsToDisplay(prepared.customerTargets) });
+      return serializePromotion({
+        ...promotion,
+        customer_targets: targetsToDisplay(prepared.customerTargets)
+      });
     } catch (error) {
       await client.query('ROLLBACK').catch(() => undefined);
       throw error;
@@ -331,8 +344,12 @@ export class PromotionsService {
       minCustomerOrderCount: source.min_customer_order_count,
       maxCustomerOrderCount: source.max_customer_order_count,
       minCustomerLifetimeSpend:
-        source.min_customer_lifetime_spend === null ? null : source.min_customer_lifetime_spend / 100,
-      allowedShippingMethods: stringArray(source.allowed_shipping_methods) as Array<'courier' | 'pickup'>,
+        source.min_customer_lifetime_spend === null
+          ? null
+          : source.min_customer_lifetime_spend / 100,
+      allowedShippingMethods: stringArray(source.allowed_shipping_methods) as Array<
+        'courier' | 'pickup'
+      >,
       allowedPaymentMethods: stringArray(source.allowed_payment_methods) as Array<'cod' | 'pickup'>,
       productRules: parseProductRules(source.product_rules),
       customerTargets: sourceTargets
@@ -345,8 +362,12 @@ export class PromotionsService {
     client: Queryable = this.database.pool
   ) {
     const lines = await canonicalCartLines(client, organizationId, items);
-    const variants = new Map(lines.filter((line) => !line.legacyProductId).map((line) => [line.variantId, line]));
-    const products = new Map(lines.filter((line) => line.legacyProductId).map((line) => [line.legacyProductId, line]));
+    const variants = new Map(
+      lines.filter((line) => !line.legacyProductId).map((line) => [line.variantId, line])
+    );
+    const products = new Map(
+      lines.filter((line) => line.legacyProductId).map((line) => [line.legacyProductId, line])
+    );
     const pricedItems = items.map((item) => {
       const variantId = typeof item.variantId === 'string' ? item.variantId.toLowerCase() : null;
       const rawProductId = item.productId ?? item.id;
@@ -373,7 +394,11 @@ export class PromotionsService {
       };
     });
     const subtotalMinor = lines.reduce((sum, line) => sum + line.priceMinor * line.quantity, 0);
-    if (!Number.isSafeInteger(subtotalMinor) || subtotalMinor < 0 || subtotalMinor > 2_147_483_647) {
+    if (
+      !Number.isSafeInteger(subtotalMinor) ||
+      subtotalMinor < 0 ||
+      subtotalMinor > 2_147_483_647
+    ) {
       throw new ValidationFailedError('Iznos porudžbine je van dozvoljenog opsega.');
     }
     return { items: pricedItems, lines, subtotalMinor };
@@ -413,7 +438,10 @@ export class PromotionsService {
     if (promotion.ends_at && new Date(promotion.ends_at).getTime() <= now) {
       throw new ValidationFailedError('Promo kod je istekao.');
     }
-    if (promotion.total_usage_limit !== null && promotion.uses_count >= promotion.total_usage_limit) {
+    if (
+      promotion.total_usage_limit !== null &&
+      promotion.uses_count >= promotion.total_usage_limit
+    ) {
       throw new ValidationFailedError('Promo kod je dostigao ukupan broj dozvoljenih korišćenja.');
     }
 
@@ -433,25 +461,35 @@ export class PromotionsService {
       if (checkoutEmail !== undefined && checkoutEmail !== welcomeEmail) {
         const accountEmail = input.customer?.email?.trim().toLowerCase();
         if (checkoutEmail !== accountEmail) {
-          throw new ValidationFailedError('Za kupon dobrodošlice unesite potvrđenu email adresu u porudžbinu.');
+          throw new ValidationFailedError(
+            'Za kupon dobrodošlice unesite potvrđenu email adresu u porudžbinu.'
+          );
         }
         welcomeEmail = undefined;
       }
       if (!input.customer && !welcomeEmail) {
-        throw new ValidationFailedError('Potvrdite email preko linka za kupon dobrodošlice i otvorite korpu u istom pregledaču.');
+        throw new ValidationFailedError(
+          'Potvrdite email preko linka za kupon dobrodošlice i otvorite korpu u istom pregledaču.'
+        );
       }
     }
     await this.assertAudience(promotion, input.customer, client, welcomeEmail);
     this.assertCheckoutRules(promotion, input.shippingMethod, input.paymentMethod);
 
-    const lines = pricedLines ?? await canonicalCartLines(client, input.organizationId, input.items);
+    const lines =
+      pricedLines ?? (await canonicalCartLines(client, input.organizationId, input.items));
     const subtotalMinor = lines.reduce((sum, item) => sum + item.priceMinor * item.quantity, 0);
     const protectedPrice = promotion.protected_unit_price;
-    const coupon = protectedPrice === null ? undefined : (await client.query<{ variant_id: string }>(
-      `SELECT variant_id FROM wishlist_price_coupons
+    const coupon =
+      protectedPrice === null
+        ? undefined
+        : (
+            await client.query<{ variant_id: string }>(
+              `SELECT variant_id FROM wishlist_price_coupons
        WHERE promotion_id=$1 AND customer_id=$2 AND activated_at IS NOT NULL`,
-      [promotion.id, input.customer?.customerId ?? null]
-    )).rows[0];
+              [promotion.id, input.customer?.customerId ?? null]
+            )
+          ).rows[0];
     if (protectedPrice !== null && (!coupon || promotion.uses_count >= 1)) {
       throw new ValidationFailedError('Lični promo kod nije dostupan na ovom nalogu.');
     }
@@ -485,11 +523,14 @@ export class PromotionsService {
     }
     if (coupon && protectedPrice !== null) {
       // A personal price-protection code covers exactly one eligible watch.
-      const watch = eligible.find(line => line.variantId === coupon.variant_id);
-      if (!watch) throw new ValidationFailedError('Lični promo kod važi samo za sat naveden u poruci.');
+      const watch = eligible.find((line) => line.variantId === coupon.variant_id);
+      if (!watch)
+        throw new ValidationFailedError('Lični promo kod važi samo za sat naveden u poruci.');
       discountAmountMinor = Math.max(0, watch.priceMinor - protectedPrice);
       if (discountAmountMinor === 0) {
-        throw new ValidationFailedError('Cena sata je već jednaka ili niža od cene koju garantuje promo kod.');
+        throw new ValidationFailedError(
+          'Cena sata je već jednaka ili niža od cene koju garantuje promo kod.'
+        );
       }
     } else if (promotion.discount_type === 'fixed') {
       discountAmountMinor = Math.min(discountBaseMinor, promotion.discount_value);
@@ -582,7 +623,10 @@ export class PromotionsService {
     if (included.length && !customer) {
       throw new ValidationFailedError('Ovaj promo kod važi samo za odabrane korisnike.');
     }
-    if (included.length && !included.some((target) => target.customer_id === customer?.customerId)) {
+    if (
+      included.length &&
+      !included.some((target) => target.customer_id === customer?.customerId)
+    ) {
       throw new ValidationFailedError('Vaš nalog nema pravo na ovaj promo kod.');
     }
     if (excluded.some((target) => target.customer_id === customer?.customerId)) {
@@ -598,7 +642,8 @@ export class PromotionsService {
       promotion.max_customer_order_count !== null ||
       promotion.min_customer_lifetime_spend !== null;
     if (!customerRuleRequired) return;
-    if (!customer && !welcomeEmail) throw new ValidationFailedError('Prijavite se da biste koristili ovaj promo kod.');
+    if (!customer && !welcomeEmail)
+      throw new ValidationFailedError('Prijavite se da biste koristili ovaj promo kod.');
 
     const status = await client.query<{
       email_verified: boolean;
@@ -647,10 +692,14 @@ export class PromotionsService {
       missingRequirements.push('Za ovaj promo kod potrebno je da verifikujete email adresu.');
     }
     if (promotion.requires_newsletter && !customerStatus.newsletter_subscribed) {
-      missingRequirements.push('Za ovaj promo kod potrebna je aktivna prijava na newsletter sa istom email adresom.');
+      missingRequirements.push(
+        'Za ovaj promo kod potrebna je aktivna prijava na newsletter sa istom email adresom.'
+      );
     }
     if (promotion.first_order_only && orderCount > 0) {
-      missingRequirements.push('Promo kod važi samo za prvu porudžbinu, a već imate prethodnu porudžbinu.');
+      missingRequirements.push(
+        'Promo kod važi samo za prvu porudžbinu, a već imate prethodnu porudžbinu.'
+      );
     }
     if (missingRequirements.length) throw new ValidationFailedError(missingRequirements.join(' '));
     if (welcomeEmail && promotion.per_customer_usage_limit !== null) {
@@ -668,7 +717,9 @@ export class PromotionsService {
       promotion.min_customer_order_count !== null &&
       orderCount < promotion.min_customer_order_count
     ) {
-      throw new ValidationFailedError('Nalog nema dovoljan broj prethodnih porudžbina za ovaj promo kod.');
+      throw new ValidationFailedError(
+        'Nalog nema dovoljan broj prethodnih porudžbina za ovaj promo kod.'
+      );
     }
     if (
       promotion.max_customer_order_count !== null &&
@@ -723,7 +774,9 @@ export class PromotionsService {
     promotionId: string,
     targets: { include: string[]; exclude: string[] }
   ) {
-    await client.query(`DELETE FROM promotion_customer_targets WHERE promotion_id = $1`, [promotionId]);
+    await client.query(`DELETE FROM promotion_customer_targets WHERE promotion_id = $1`, [
+      promotionId
+    ]);
     for (const targetType of ['include', 'exclude'] as const) {
       for (const customerId of targets[targetType]) {
         await client.query(
@@ -762,8 +815,16 @@ function preparePromotion(input: PromotionInput) {
   if (startsAt && endsAt && endsAt <= startsAt) {
     throw new ValidationFailedError('Datum završetka mora biti nakon datuma početka.');
   }
-  const minOrders = optionalInteger(input.minCustomerOrderCount, 'Minimalan broj porudžbina', false);
-  const maxOrders = optionalInteger(input.maxCustomerOrderCount, 'Maksimalan broj porudžbina', false);
+  const minOrders = optionalInteger(
+    input.minCustomerOrderCount,
+    'Minimalan broj porudžbina',
+    false
+  );
+  const maxOrders = optionalInteger(
+    input.maxCustomerOrderCount,
+    'Maksimalan broj porudžbina',
+    false
+  );
   if (minOrders !== null && maxOrders !== null && maxOrders < minOrders) {
     throw new ValidationFailedError('Maksimalan broj porudžbina ne može biti manji od minimalnog.');
   }
@@ -775,9 +836,14 @@ function preparePromotion(input: PromotionInput) {
   );
   if (
     loginRequirement === 'guest' &&
-    (perCustomerUsageLimit !== null || input.firstOrderOnly || minOrders !== null || maxOrders !== null)
+    (perCustomerUsageLimit !== null ||
+      input.firstOrderOnly ||
+      minOrders !== null ||
+      maxOrders !== null)
   ) {
-    throw new ValidationFailedError('Pravilo za goste se ne može kombinovati sa pravilima istorije korisnika.');
+    throw new ValidationFailedError(
+      'Pravilo za goste se ne može kombinovati sa pravilima istorije korisnika.'
+    );
   }
   const productRules = normalizeProductRules(input.productRules);
   const customerTargets = {
@@ -788,7 +854,9 @@ function preparePromotion(input: PromotionInput) {
     loginRequirement === 'guest' &&
     (input.requiresVerifiedEmail || input.requiresNewsletter || customerTargets.include.length)
   ) {
-    throw new ValidationFailedError('Pravila za goste ne mogu zahtevati nalog, newsletter ili odabrane korisnike.');
+    throw new ValidationFailedError(
+      'Pravila za goste ne mogu zahtevati nalog, newsletter ili odabrane korisnike.'
+    );
   }
   return {
     code: normalizeCode(input.code),
@@ -799,9 +867,12 @@ function preparePromotion(input: PromotionInput) {
     discountType,
     discountValue,
     maxDiscountAmount:
-      discountType === 'percentage' ? optionalMoneyToMinor(input.maxDiscountAmount, 'Maksimalan popust') : null,
+      discountType === 'percentage'
+        ? optionalMoneyToMinor(input.maxDiscountAmount, 'Maksimalan popust')
+        : null,
     appliesTo: input.appliesTo ?? 'eligible_items',
-    minOrderAmount: optionalMoneyToMinor(input.minOrderAmount, 'Minimalna vrednost porudžbine') ?? 0,
+    minOrderAmount:
+      optionalMoneyToMinor(input.minOrderAmount, 'Minimalna vrednost porudžbine') ?? 0,
     minEligibleQuantity: optionalInteger(input.minEligibleQuantity, 'Minimalna količina') ?? 1,
     startsAt,
     endsAt,
@@ -1043,7 +1114,10 @@ async function canonicalCartLines(
   });
 }
 
-function isEligible(line: CanonicalCartLine, rules: { include: PromotionScope; exclude: PromotionScope }) {
+function isEligible(
+  line: CanonicalCartLine,
+  rules: { include: PromotionScope; exclude: PromotionScope }
+) {
   const included = !scopeHasRules(rules.include) || matchesScope(line, rules.include);
   const excluded = scopeHasRules(rules.exclude) && matchesScope(line, rules.exclude);
   return included && !excluded;
@@ -1052,11 +1126,11 @@ function isEligible(line: CanonicalCartLine, rules: { include: PromotionScope; e
 function scopeHasRules(scope: PromotionScope) {
   return Boolean(
     scope.productIds.length ||
-      scope.variantIds.length ||
-      scope.categoryIds.length ||
-      scope.brandIds.length ||
-      scope.departmentIds.length ||
-      scope.specifications.length
+    scope.variantIds.length ||
+    scope.categoryIds.length ||
+    scope.brandIds.length ||
+    scope.departmentIds.length ||
+    scope.specifications.length
   );
 }
 
@@ -1064,9 +1138,12 @@ function matchesScope(line: CanonicalCartLine, scope: PromotionScope) {
   const dimensions: boolean[] = [];
   if (scope.productIds.length) dimensions.push(scope.productIds.includes(line.productId));
   if (scope.variantIds.length) dimensions.push(scope.variantIds.includes(line.variantId));
-  if (scope.categoryIds.length) dimensions.push(Boolean(line.categoryId && scope.categoryIds.includes(line.categoryId)));
-  if (scope.brandIds.length) dimensions.push(Boolean(line.brandId && scope.brandIds.includes(line.brandId)));
-  if (scope.departmentIds.length) dimensions.push(Boolean(line.departmentId && scope.departmentIds.includes(line.departmentId)));
+  if (scope.categoryIds.length)
+    dimensions.push(Boolean(line.categoryId && scope.categoryIds.includes(line.categoryId)));
+  if (scope.brandIds.length)
+    dimensions.push(Boolean(line.brandId && scope.brandIds.includes(line.brandId)));
+  if (scope.departmentIds.length)
+    dimensions.push(Boolean(line.departmentId && scope.departmentIds.includes(line.departmentId)));
   if (scope.specifications.length) {
     dimensions.push(scope.specifications.every((rule) => specificationMatches(line, rule)));
   }
@@ -1098,22 +1175,24 @@ function normalizeProductRules(input: PromotionInput['productRules']) {
 }
 
 function normalizeScope(scope: Partial<PromotionScope> | undefined): PromotionScope {
-  const specifications: PromotionScope['specifications'] = (scope?.specifications ?? []).map((rule) => {
-    if (!isUuid(rule.specKeyId) || !String(rule.value ?? '').trim()) {
-      throw new ValidationFailedError('Pravilo specifikacije nije ispravno.');
+  const specifications: PromotionScope['specifications'] = (scope?.specifications ?? []).map(
+    (rule) => {
+      if (!isUuid(rule.specKeyId) || !String(rule.value ?? '').trim()) {
+        throw new ValidationFailedError('Pravilo specifikacije nije ispravno.');
+      }
+      return {
+        specKeyId: rule.specKeyId,
+        ...(typeof rule.specKeySlug === 'string' && rule.specKeySlug.trim()
+          ? { specKeySlug: rule.specKeySlug.trim().slice(0, 120) }
+          : {}),
+        ...(typeof rule.specKeyName === 'string' && rule.specKeyName.trim()
+          ? { specKeyName: rule.specKeyName.trim().slice(0, 240) }
+          : {}),
+        value: String(rule.value).trim().slice(0, 240),
+        operator: rule.operator === 'contains' ? ('contains' as const) : ('equals' as const)
+      };
     }
-    return {
-      specKeyId: rule.specKeyId,
-      ...(typeof rule.specKeySlug === 'string' && rule.specKeySlug.trim()
-        ? { specKeySlug: rule.specKeySlug.trim().slice(0, 120) }
-        : {}),
-      ...(typeof rule.specKeyName === 'string' && rule.specKeyName.trim()
-        ? { specKeyName: rule.specKeyName.trim().slice(0, 240) }
-        : {}),
-      value: String(rule.value).trim().slice(0, 240),
-      operator: rule.operator === 'contains' ? ('contains' as const) : ('equals' as const)
-    };
-  });
+  );
   return {
     productIds: uniqueIds(scope?.productIds),
     variantIds: uniqueIds(scope?.variantIds),
@@ -1139,7 +1218,11 @@ function parseTargets(value: unknown) {
     const row = asObject(target);
     const type = row.type;
     const customerId = row.customerId;
-    if ((type === 'include' || type === 'exclude') && typeof customerId === 'string' && isUuid(customerId)) {
+    if (
+      (type === 'include' || type === 'exclude') &&
+      typeof customerId === 'string' &&
+      isUuid(customerId)
+    ) {
       result[type].push(customerId);
     }
   });
@@ -1204,7 +1287,9 @@ function emptyResolution(): PromotionResolution {
 }
 
 function normalizeCode(value: string) {
-  const code = String(value ?? '').trim().toUpperCase();
+  const code = String(value ?? '')
+    .trim()
+    .toUpperCase();
   if (!/^[A-Z0-9][A-Z0-9_-]{2,39}$/.test(code)) {
     throw new ValidationFailedError('Kod mora imati 3–40 slova, brojeva, crticu ili donju crtu.');
   }
@@ -1218,7 +1303,9 @@ function requiredText(value: string, label: string, maxLength: number) {
 }
 
 function optionalText(value: string | null | undefined, maxLength: number) {
-  return String(value ?? '').trim().slice(0, maxLength);
+  return String(value ?? '')
+    .trim()
+    .slice(0, maxLength);
 }
 
 function parseDate(value: string | null | undefined, label: string) {
@@ -1280,11 +1367,15 @@ function uniqueIds(value: readonly string[] | undefined) {
 }
 
 function stringArray(value: unknown) {
-  return Array.isArray(value) ? value.filter((item): item is string => typeof item === 'string') : [];
+  return Array.isArray(value)
+    ? value.filter((item): item is string => typeof item === 'string')
+    : [];
 }
 
 function asObject(value: unknown): Record<string, unknown> {
-  return value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : {};
+  return value && typeof value === 'object' && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : {};
 }
 
 function isUuid(value: string) {

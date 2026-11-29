@@ -21,11 +21,15 @@ export class HealthController {
   @Get('ready')
   async ready() {
     if (Date.now() - this.checkedAt >= 2000) {
-      this.pending ??= this.checkDependencies().then(healthy => {
-        this.healthy = healthy;
-        this.checkedAt = Date.now();
-        return healthy;
-      }).finally(() => { this.pending = undefined; });
+      this.pending ??= this.checkDependencies()
+        .then((healthy) => {
+          this.healthy = healthy;
+          this.checkedAt = Date.now();
+          return healthy;
+        })
+        .finally(() => {
+          this.pending = undefined;
+        });
       await this.pending;
     }
     if (!this.healthy) throw new ServiceUnavailableException('Service dependencies are not ready');
@@ -38,12 +42,21 @@ export class HealthController {
     if (this.checking) return false;
     this.checking = true;
     const work = Promise.all([this.database.query('SELECT 1 AS ready'), this.redis.ping()])
-      .then(() => true, () => false).finally(() => { this.checking = false; });
+      .then(
+        () => true,
+        () => false
+      )
+      .finally(() => {
+        this.checking = false;
+      });
     let timer: ReturnType<typeof setTimeout> | undefined;
     try {
-      return await Promise.race([work, new Promise<boolean>(resolve => {
-        timer = setTimeout(() => resolve(false), 2000);
-      })]);
+      return await Promise.race([
+        work,
+        new Promise<boolean>((resolve) => {
+          timer = setTimeout(() => resolve(false), 2000);
+        })
+      ]);
     } finally {
       if (timer) clearTimeout(timer);
     }

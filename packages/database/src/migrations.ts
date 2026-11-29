@@ -85,7 +85,11 @@ export async function migrationStatus(pool: pg.Pool): Promise<MigrationStatus[]>
   const appliedByVersion = new Map(applied.rows.map((row) => [row.version, row]));
   return migrations.map((migration) => {
     const row = appliedByVersion.get(migration.version);
-    if (row && !checksumMatches(migration.sql, row.checksum) && !RECOVERABLE_MIGRATION_VERSIONS.has(migration.version)) {
+    if (
+      row &&
+      !checksumMatches(migration.sql, row.checksum) &&
+      !RECOVERABLE_MIGRATION_VERSIONS.has(migration.version)
+    ) {
       throw new Error(`Checksum mismatch for migration ${migration.version}`);
     }
     return {
@@ -110,7 +114,9 @@ export async function migrateWhenAvailable(
       return await migrate(pool);
     } catch (error) {
       if (!(error instanceof MigrationLockError) || Date.now() >= deadline) throw error;
-      await new Promise<void>(resolve => setTimeout(resolve, Math.min(1000, deadline - Date.now())));
+      await new Promise<void>((resolve) =>
+        setTimeout(resolve, Math.min(1000, deadline - Date.now()))
+      );
     }
   }
 }
@@ -140,7 +146,10 @@ export async function migrate(pool: pg.Pool): Promise<MigrationStatus[]> {
         }
         if (checksumMismatch && RECOVERABLE_MIGRATION_VERSIONS.has(migration.version)) {
           await client.query(migration.sql);
-          await client.query('UPDATE schema_migrations SET checksum = $1 WHERE version = $2', [migration.checksum, migration.version]);
+          await client.query('UPDATE schema_migrations SET checksum = $1 WHERE version = $2', [
+            migration.checksum,
+            migration.version
+          ]);
         }
         continue;
       }
@@ -151,7 +160,9 @@ export async function migrate(pool: pg.Pool): Promise<MigrationStatus[]> {
       let statementTimeout: string | undefined;
       try {
         if (supplierPriceMigration) {
-          const setting = await client.query<{ statement_timeout: string }>('SHOW statement_timeout');
+          const setting = await client.query<{ statement_timeout: string }>(
+            'SHOW statement_timeout'
+          );
           statementTimeout = setting.rows[0]!.statement_timeout;
           await client.query("SELECT set_config('statement_timeout', '120s', false)");
           await client.query("SELECT pg_advisory_lock(hashtext('supplier-state'))");
@@ -165,7 +176,9 @@ export async function migrate(pool: pg.Pool): Promise<MigrationStatus[]> {
         if (supplierPriceMigration) {
           await client.query("SELECT pg_advisory_unlock(hashtext('supplier-state'))");
           if (statementTimeout !== undefined) {
-            await client.query("SELECT set_config('statement_timeout', $1, false)", [statementTimeout]);
+            await client.query("SELECT set_config('statement_timeout', $1, false)", [
+              statementTimeout
+            ]);
           }
         }
       }

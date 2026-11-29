@@ -23,24 +23,23 @@ function callbackUrl(value: string): URL {
     throw new ValidationFailedError('Desktop callback URL is invalid');
   }
   const mobileCallback =
-    (
-      url.protocol === 'dajashop-rfid:' ||
+    (url.protocol === 'dajashop-rfid:' ||
       url.protocol === 'dajashop-reader-station:' ||
       url.protocol === 'modern-rfid:' ||
-      url.protocol === 'modern-rfid-reader-station:'
-    ) &&
+      url.protocol === 'modern-rfid-reader-station:') &&
     url.hostname === 'auth' &&
     (url.pathname === '' || url.pathname === '/');
-  if (!mobileCallback && (
-    url.protocol !== 'http:' ||
-    url.hostname !== '127.0.0.1' ||
-    url.pathname !== '/callback' ||
-    !url.port ||
-    url.search ||
-    url.hash ||
-    url.username ||
-    url.password
-  )) {
+  if (
+    !mobileCallback &&
+    (url.protocol !== 'http:' ||
+      url.hostname !== '127.0.0.1' ||
+      url.pathname !== '/callback' ||
+      !url.port ||
+      url.search ||
+      url.hash ||
+      url.username ||
+      url.password)
+  ) {
     throw new ValidationFailedError('Desktop callback must be http://127.0.0.1:<port>/callback');
   }
   return url;
@@ -83,10 +82,15 @@ export class DesktopGoogleOAuthService {
   }
 
   async startMobile(input: {
-    email?: string | undefined
-    deviceId: string
-    state: string
-    callbackScheme?: 'dajashop-rfid' | 'dajashop-reader-station' | 'modern-rfid' | 'modern-rfid-reader-station' | undefined
+    email?: string | undefined;
+    deviceId: string;
+    state: string;
+    callbackScheme?:
+      | 'dajashop-rfid'
+      | 'dajashop-reader-station'
+      | 'modern-rfid'
+      | 'modern-rfid-reader-station'
+      | undefined;
   }) {
     const staff = input.email
       ? await new AuthRepository(this.database.pool).findStaffUserForLogin({ email: input.email })
@@ -187,7 +191,9 @@ export class DesktopGoogleOAuthService {
       if (prior) {
         await this.audit(
           prior,
-          prior.consumed_at ? 'auth.desktop_google_grant_reused' : 'auth.desktop_google_grant_expired'
+          prior.consumed_at
+            ? 'auth.desktop_google_grant_reused'
+            : 'auth.desktop_google_grant_expired'
         );
       }
       throw new InvalidTokenError();

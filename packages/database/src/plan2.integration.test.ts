@@ -208,7 +208,9 @@ async function seedPublishedVariant(database: Database) {
 }
 
 async function testDepartment(database: Database) {
-  const { rows: [department] } = await database.query<{ id: string }>(
+  const {
+    rows: [department]
+  } = await database.query<{ id: string }>(
     `INSERT INTO departments (organization_id, name, slug) VALUES ($1, 'Test watches', 'test-watches')
      ON CONFLICT (organization_id, slug) DO UPDATE SET name=excluded.name RETURNING id`,
     [ctx.organizationId]

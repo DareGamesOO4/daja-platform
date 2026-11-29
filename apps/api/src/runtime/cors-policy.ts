@@ -5,7 +5,8 @@ export function allowedCorsOrigins(origins: string[], environment: string): stri
     (origin) =>
       origin !== '*' &&
       origin !== 'null' &&
-      (!['production', 'staging'].includes(environment) || !/^https?:\/\/(?:localhost|127\.0\.0\.1):\d+$/.test(origin))
+      (!['production', 'staging'].includes(environment) ||
+        !/^https?:\/\/(?:localhost|127\.0\.0\.1):\d+$/.test(origin))
   );
 }
 

@@ -136,8 +136,10 @@ No tests, build, actual sending, migration execution or deployment-completion
 verification were performed for this change, per the user's instructions.
 
 Provider references:
+
 - https://www.postman.com/meta/whatsapp-business-platform/request/o65u5m5/send-message-template-text
 - https://whatsapp.github.io/WhatsApp-Nodejs-SDK/api-reference/webhooks/start/
+
 ## Price templates and delivery limits
 
 - Serbian regular-price decreases use `daja_price_regular_decrease_v1` after the price event's debounce window.
@@ -149,17 +151,18 @@ Provider references:
 
 ### Active DAJA templates checked in WhatsApp Manager on 28 November 2026
 
-| Template | Language | API components |
-|---|---|---|
-| `daja_newsletter_v2` | sr, en | One body parameter. SR has a dynamic site link at index 0. EN has opt-out quick replies at indexes 0 and 1. |
-| `daja_newsletter_v1` | sr, en | One body parameter. Select through `WHATSAPP_NEWSLETTER_TEMPLATE`. |
-| `daja_price_change_v1` | sr, en | Model, previous price, new price and product link. A plain STOP following a v1 price notification with current consent revokes the matching watch. |
-| `daja_price_regular_decrease_v1` | sr | Image, four body parameters and product link at index 0. |
-| `daja_price_sale_start_v1` | sr | Image, five body parameters including the end date and product link at index 0. |
-| `daja_price_regular_increase_coupon_v1` | sr | Image, eight body parameters, copy code at index 0 and product link at index 1. New codes have 14 characters. |
-| `daja_nova_porudzbina` | sr | Eight body parameters. The template has no media header. |
-| `daja_kontakt_upit`, `daja_racunar_offline` | sr | Static internal alerts with their configured recipients. |
+| Template                                    | Language | API components                                                                                                                                     |
+| ------------------------------------------- | -------- | -------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `daja_newsletter_v2`                        | sr, en   | One body parameter. SR has a dynamic site link at index 0. EN has opt-out quick replies at indexes 0 and 1.                                        |
+| `daja_newsletter_v1`                        | sr, en   | One body parameter. Select through `WHATSAPP_NEWSLETTER_TEMPLATE`.                                                                                 |
+| `daja_price_change_v1`                      | sr, en   | Model, previous price, new price and product link. A plain STOP following a v1 price notification with current consent revokes the matching watch. |
+| `daja_price_regular_decrease_v1`            | sr       | Image, four body parameters and product link at index 0.                                                                                           |
+| `daja_price_sale_start_v1`                  | sr       | Image, five body parameters including the end date and product link at index 0.                                                                    |
+| `daja_price_regular_increase_coupon_v1`     | sr       | Image, eight body parameters, copy code at index 0 and product link at index 1. New codes have 14 characters.                                      |
+| `daja_nova_porudzbina`                      | sr       | Eight body parameters. The template has no media header.                                                                                           |
+| `daja_kontakt_upit`, `daja_racunar_offline` | sr       | Static internal alerts with their configured recipients.                                                                                           |
 
 The account also lists Meta's onboarding test template. OTP and back-in-stock templates were absent from the active list.
 The API and standalone worker use the same row-locked coupon scan. Existing email alerts keep their own dispatch state.
+
 - Each recipient has a rolling 24-hour cap of five marketing attempts, one newsletter and one standard price alert per variant. Replies to inbound commands use their own limits. Obsolete prices and messages over the recipient limit are cancelled. Reaching the store-wide quota delays an otherwise eligible message until the quota resets or the message expires.

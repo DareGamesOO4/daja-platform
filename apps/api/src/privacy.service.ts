@@ -55,7 +55,7 @@ export class PrivacyService {
     );
     // A historical admin publication must never label new source copy with an
     // old version or silently carry consent into newly described purposes.
-    const publication = result.rows.find(row => row.version === LEGAL_POLICY_VERSION);
+    const publication = result.rows.find((row) => row.version === LEGAL_POLICY_VERSION);
     return {
       version: publication?.version ?? LEGAL_POLICY_VERSION,
       // Analytics is a new optional category. Existing receipts must be
@@ -86,7 +86,9 @@ export class PrivacyService {
   }): Promise<{ receipt: string; version: string; categories: ConsentCategories }> {
     const policy = await this.currentPolicy(input.organizationId);
     if (input.policyVersion !== policy.version && Object.values(input.categories).some(Boolean)) {
-      throw new ValidationFailedError('Politika privatnosti je ažurirana. Osvežite stranicu i ponovo izaberite dozvole.');
+      throw new ValidationFailedError(
+        'Politika privatnosti je ažurirana. Osvežite stranicu i ponovo izaberite dozvole.'
+      );
     }
     const receipt = validReceipt(input.receipt) ? input.receipt! : randomToken();
     const action = input.action ?? 'granted';
@@ -116,11 +118,13 @@ export class PrivacyService {
   }
 
   async subscribeNewsletter(input: {
-    organizationId: string; email: string; source: string;
+    organizationId: string;
+    email: string;
+    source: string;
     customerId?: string | null | undefined;
   }) {
     const email = normalizeEmail(input.email);
-    return new TransactionManager(this.database.pool, this.logger).run(async client => {
+    return new TransactionManager(this.database.pool, this.logger).run(async (client) => {
       const saved = await client.query<{ id: string }>(
         `INSERT INTO newsletter_subscribers (organization_id, email, source, active, consent_status,
            consent_version, consented_at)
@@ -133,14 +137,23 @@ export class PrivacyService {
            revoked_at = NULL, updated_at = now()
          WHERE NOT newsletter_subscribers.active
          RETURNING id`,
-        [input.organizationId, email, input.source, NEWSLETTER_CONSENT_VERSION]);
+        [input.organizationId, email, input.source, NEWSLETTER_CONSENT_VERSION]
+      );
       const subscriber = saved.rows[0];
       if (subscriber) {
-        await this.recordMarketingEvent({
-          organizationId: input.organizationId, contact: email, customerId: input.customerId,
-          newsletterSubscriberId: subscriber.id, purpose: 'newsletter', action: 'granted',
-          policyVersion: NEWSLETTER_CONSENT_VERSION, source: input.source
-        }, client);
+        await this.recordMarketingEvent(
+          {
+            organizationId: input.organizationId,
+            contact: email,
+            customerId: input.customerId,
+            newsletterSubscriberId: subscriber.id,
+            purpose: 'newsletter',
+            action: 'granted',
+            policyVersion: NEWSLETTER_CONSENT_VERSION,
+            source: input.source
+          },
+          client
+        );
       }
       return { active: true, alreadySubscribed: !subscriber, requiresConfirmation: false };
     });
@@ -151,55 +164,88 @@ export class PrivacyService {
     const token = randomToken();
     const tokenHash = sha256(token);
     const expiresAt = new Date(Date.now() + 24 * 60 * 60 * 1000);
-    return new TransactionManager(this.database.pool, this.logger).run(async client => {
+    return new TransactionManager(this.database.pool, this.logger).run(async (client) => {
       const pending = await client.query(
         `UPDATE newsletter_subscribers SET confirmation_token_hash = $3,
            confirmation_expires_at = $4, updated_at = now()
          WHERE organization_id = $1 AND normalized_email = $2 AND active
            AND (confirmation_expires_at IS NULL OR confirmation_expires_at <= now() + interval '23 hours 59 minutes')
            AND (confirmed_at IS NULL OR confirmed_at <= now() - interval '1 minute')
-         RETURNING id`, [organizationId, email, tokenHash, expiresAt]);
+         RETURNING id`,
+        [organizationId, email, tokenHash, expiresAt]
+      );
       if (pending.rowCount) {
         const url = new URL('/newsletter-confirm', this.config.STOREFRONT_PUBLIC_BASE_URL);
         url.searchParams.set('token', token);
-        await this.email.posaljiPotvrduEmailaZaKupon({
-          recipient: email, confirmationUrl: url.toString(), tokenHash, expiresAt
-        }, client);
+        await this.email.posaljiPotvrduEmailaZaKupon(
+          {
+            recipient: email,
+            confirmationUrl: url.toString(),
+            tokenHash,
+            expiresAt
+          },
+          client
+        );
       }
       return { status: 'queued' as const };
     });
   }
 
   async confirmNewsletter(organizationId: string, token: string, client: DbClient) {
-    const found = await client.query<{ id: string; email: string; organization_id: string;
-      welcome_queued_at: Date | null; consent_version: string; active: boolean; repeated: boolean }>(
+    const found = await client.query<{
+      id: string;
+      email: string;
+      organization_id: string;
+      welcome_queued_at: Date | null;
+      consent_version: string;
+      active: boolean;
+      repeated: boolean;
+    }>(
       `SELECT *, (last_confirmation_hash = $1 AND active AND confirmed_at > now() - interval '24 hours') AS repeated
        FROM newsletter_subscribers WHERE organization_id = $2 AND (
          (confirmation_token_hash = $1 AND confirmation_expires_at > now() AND revoked_at IS NULL)
          OR (last_confirmation_hash = $1 AND active AND confirmed_at > now() - interval '24 hours'))
-       FOR UPDATE`, [sha256(token), organizationId]);
+       FOR UPDATE`,
+      [sha256(token), organizationId]
+    );
     const subscriber = found.rows[0];
-    if (!subscriber) throw new ValidationFailedError('Link je istekao ili je povučen. Zatražite novi verifikacioni link.');
+    if (!subscriber)
+      throw new ValidationFailedError(
+        'Link je istekao ili je povučen. Zatražite novi verifikacioni link.'
+      );
     if (!subscriber.repeated) {
-      await client.query(`UPDATE newsletter_subscribers SET active = true, confirmed_at = now(), updated_at = now(),
+      await client.query(
+        `UPDATE newsletter_subscribers SET active = true, confirmed_at = now(), updated_at = now(),
         last_confirmation_hash = confirmation_token_hash, confirmation_token_hash = NULL, confirmation_expires_at = NULL,
-        revoked_at = NULL WHERE id = $1`, [subscriber.id]);
+        revoked_at = NULL WHERE id = $1`,
+        [subscriber.id]
+      );
       if (!subscriber.active) {
-        await this.recordMarketingEvent({
-          organizationId, contact: subscriber.email, newsletterSubscriberId: subscriber.id,
-          purpose: 'newsletter', action: 'granted', policyVersion: subscriber.consent_version,
-          source: 'email_confirmation'
-        }, client);
+        await this.recordMarketingEvent(
+          {
+            organizationId,
+            contact: subscriber.email,
+            newsletterSubscriberId: subscriber.id,
+            purpose: 'newsletter',
+            action: 'granted',
+            policyVersion: subscriber.consent_version,
+            source: 'email_confirmation'
+          },
+          client
+        );
       }
     }
     return { ...subscriber, odjavaUrl: this.odjavaUrlNovosti(subscriber.id) };
   }
 
-  async nemaPrethodnihPorudzbina(input: {
-    organizationId: string;
-    email: string;
-    customerId?: string | null | undefined;
-  }, client: DbClient = this.database.pool): Promise<boolean> {
+  async nemaPrethodnihPorudzbina(
+    input: {
+      organizationId: string;
+      email: string;
+      customerId?: string | null | undefined;
+    },
+    client: DbClient = this.database.pool
+  ): Promise<boolean> {
     const result = await client.query<{ has_orders: boolean }>(
       `SELECT EXISTS (
          SELECT 1
@@ -243,7 +289,11 @@ export class PrivacyService {
     source: string;
     customerId?: string | null | undefined;
   }): Promise<boolean> {
-    const result = await this.database.pool.query<{ id: string; email: string; customer_id: string | null }>(
+    const result = await this.database.pool.query<{
+      id: string;
+      email: string;
+      customer_id: string | null;
+    }>(
       `UPDATE newsletter_subscribers
        SET active = false, revoked_at = COALESCE(revoked_at, now()), updated_at = now(),
            confirmation_token_hash = NULL, confirmation_expires_at = NULL, last_confirmation_hash = NULL
@@ -304,10 +354,16 @@ export class PrivacyService {
       return current;
     }
 
-    throw new ValidationFailedError('Potvrdite email preko linka iz poruke pre upravljanja obaveštenjima.');
+    throw new ValidationFailedError(
+      'Potvrdite email preko linka iz poruke pre upravljanja obaveštenjima.'
+    );
   }
 
-  async alertContactByToken(organizationId: string, managementToken: string, client: DbClient = this.database.pool): Promise<AlertContact> {
+  async alertContactByToken(
+    organizationId: string,
+    managementToken: string,
+    client: DbClient = this.database.pool
+  ): Promise<AlertContact> {
     const result = await client.query<{
       id: string;
       email: string;
@@ -330,24 +386,30 @@ export class PrivacyService {
     };
   }
 
-  async recordProductAlertConsent(input: {
-    organizationId: string;
-    contact: string;
-    customerId?: string | null | undefined;
-    subscriptionId: string;
-    policyVersion?: string | undefined;
-    source: string;
-  }, client: DbClient = this.database.pool): Promise<void> {
-    await this.recordMarketingEvent({
-      organizationId: input.organizationId,
-      contact: input.contact,
-      customerId: input.customerId,
-      productAlertSubscriptionId: input.subscriptionId,
-      purpose: 'product_alert',
-      action: 'granted',
-      policyVersion: input.policyVersion,
-      source: input.source
-    }, client);
+  async recordProductAlertConsent(
+    input: {
+      organizationId: string;
+      contact: string;
+      customerId?: string | null | undefined;
+      subscriptionId: string;
+      policyVersion?: string | undefined;
+      source: string;
+    },
+    client: DbClient = this.database.pool
+  ): Promise<void> {
+    await this.recordMarketingEvent(
+      {
+        organizationId: input.organizationId,
+        contact: input.contact,
+        customerId: input.customerId,
+        productAlertSubscriptionId: input.subscriptionId,
+        purpose: 'product_alert',
+        action: 'granted',
+        policyVersion: input.policyVersion,
+        source: input.source
+      },
+      client
+    );
   }
 
   async revokeProductAlertSubscription(input: {
@@ -357,13 +419,22 @@ export class PrivacyService {
     customerId?: string | null | undefined;
     customerEmail?: string | null | undefined;
   }): Promise<boolean> {
-    const result = await this.database.pool.query<{ id: string; email: string | null; phone: string | null }>(
+    const result = await this.database.pool.query<{
+      id: string;
+      email: string | null;
+      phone: string | null;
+    }>(
       `UPDATE product_alert_subscriptions
        SET active = false, revoked_at = COALESCE(revoked_at, now()), updated_at = now()
        WHERE organization_id = $1 AND id = $2 AND (active OR revoked_at IS NULL)
          AND ($3::uuid IS NULL OR customer_id = $3 OR normalized_email = lower($4))
        RETURNING id, email, phone`,
-      [input.organizationId, input.subscriptionId, input.customerId ?? null, input.customerEmail ?? null]
+      [
+        input.organizationId,
+        input.subscriptionId,
+        input.customerId ?? null,
+        input.customerEmail ?? null
+      ]
     );
     const row = result.rows[0];
     if (!row) return false;
@@ -379,23 +450,36 @@ export class PrivacyService {
     return true;
   }
 
-  async unsubscribeEmailAlerts(input: {
-    organizationId: string; customerId?: string; email?: string | null; productId?: string; variantId?: string;
-    source: string;
-  }, transaction?: DbClient): Promise<number> {
+  async unsubscribeEmailAlerts(
+    input: {
+      organizationId: string;
+      customerId?: string;
+      email?: string | null;
+      productId?: string;
+      variantId?: string;
+      source: string;
+    },
+    transaction?: DbClient
+  ): Promise<number> {
     const revoke = async (client: DbClient) => {
       if (input.email) {
-        await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))',
-          ['wishlist-email:' + input.organizationId + ':' + input.email.toLowerCase()]);
+        await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))', [
+          'wishlist-email:' + input.organizationId + ':' + input.email.toLowerCase()
+        ]);
         if (!input.productId && !input.variantId) {
-          await client.query(`DELETE FROM wishlist_alert_preferences
-            WHERE organization_id=$1 AND channel='email' AND contact=lower($2)`, [input.organizationId,input.email]);
+          await client.query(
+            `DELETE FROM wishlist_alert_preferences
+            WHERE organization_id=$1 AND channel='email' AND contact=lower($2)`,
+            [input.organizationId, input.email]
+          );
         }
-        await client.query(`UPDATE product_alert_confirmations SET expires_at=now()
+        await client.query(
+          `UPDATE product_alert_confirmations SET expires_at=now()
           WHERE organization_id=$1 AND email=lower($2) AND used_at IS NULL AND expires_at>now()
             AND ($3::text IS NULL OR intent->>'productId'=$3)
             AND ($4::text IS NULL OR intent->>'variantId'=$4)`,
-          [input.organizationId, input.email, input.productId ?? null, input.variantId ?? null]);
+          [input.organizationId, input.email, input.productId ?? null, input.variantId ?? null]
+        );
       }
       const rows = await client.query<{ id: string; email: string }>(
         `UPDATE product_alert_subscriptions
@@ -408,56 +492,91 @@ export class PrivacyService {
            ORDER BY product_id, variant_id, id FOR UPDATE
          )
          RETURNING id,email`,
-        [input.organizationId, input.customerId ?? null, input.email ?? null, input.productId ?? null, input.variantId ?? null]
+        [
+          input.organizationId,
+          input.customerId ?? null,
+          input.email ?? null,
+          input.productId ?? null,
+          input.variantId ?? null
+        ]
       );
       for (const row of rows.rows) {
-        await this.recordMarketingEvent({
-          organizationId: input.organizationId, contact: row.email, customerId: input.customerId,
-          productAlertSubscriptionId: row.id, purpose: 'product_alert', action: 'revoked', source: input.source
-        }, client);
+        await this.recordMarketingEvent(
+          {
+            organizationId: input.organizationId,
+            contact: row.email,
+            customerId: input.customerId,
+            productAlertSubscriptionId: row.id,
+            purpose: 'product_alert',
+            action: 'revoked',
+            source: input.source
+          },
+          client
+        );
       }
       return rows.rows.length;
     };
-    return transaction ? revoke(transaction) : new TransactionManager(this.database.pool, this.logger).run(revoke);
+    return transaction
+      ? revoke(transaction)
+      : new TransactionManager(this.database.pool, this.logger).run(revoke);
   }
 
-  async unsubscribeProductAlertToken(token: string, scope: 'subscription' | 'watch' | 'all' = 'subscription'): Promise<boolean> {
+  async unsubscribeProductAlertToken(
+    token: string,
+    scope: 'subscription' | 'watch' | 'all' = 'subscription'
+  ): Promise<boolean> {
     const subscriptionId = this.verifySignedToken('product_alert', token);
     const result = await this.database.pool.query<{
-      organization_id: string; email: string | null; product_id: string; variant_id: string;
-    }>(`SELECT organization_id,email,product_id,variant_id FROM product_alert_subscriptions
-        WHERE id=$1`, [subscriptionId]);
+      organization_id: string;
+      email: string | null;
+      product_id: string;
+      variant_id: string;
+    }>(
+      `SELECT organization_id,email,product_id,variant_id FROM product_alert_subscriptions
+        WHERE id=$1`,
+      [subscriptionId]
+    );
     const row = result.rows[0];
     if (!row) return false;
-    if (scope === 'subscription') return this.revokeProductAlertSubscription({
-      organizationId: row.organization_id, subscriptionId, source: 'email_unsubscribe'
-    });
+    if (scope === 'subscription')
+      return this.revokeProductAlertSubscription({
+        organizationId: row.organization_id,
+        subscriptionId,
+        source: 'email_unsubscribe'
+      });
     if (!row.email) return false;
-    return (await this.unsubscribeEmailAlerts({
-      organizationId: row.organization_id, email: row.email,
-      ...(scope === 'watch' ? { productId: row.product_id, variantId: row.variant_id } : {}),
-      source: scope === 'all' ? 'email_unsubscribe_all' : 'email_unsubscribe'
-    })) > 0;
+    return (
+      (await this.unsubscribeEmailAlerts({
+        organizationId: row.organization_id,
+        email: row.email,
+        ...(scope === 'watch' ? { productId: row.product_id, variantId: row.variant_id } : {}),
+        source: scope === 'all' ? 'email_unsubscribe_all' : 'email_unsubscribe'
+      })) > 0
+    );
   }
 
-  async customerSnapshot(input: { organizationId: string; customerId: string; email: string | null }) {
+  async customerSnapshot(input: {
+    organizationId: string;
+    customerId: string;
+    email: string | null;
+  }) {
     const [newsletter, alerts] = await Promise.all([
       this.newsletterStatus({ organizationId: input.organizationId, email: input.email }),
       this.database.pool.query<{
-            id: string;
-            product_id: string;
-            variant_id: string;
-            alert_type: 'back_in_stock' | 'price_change';
-            created_at: Date;
-            product_name: string;
-            variant_name: string | null;
-            product_slug: string;
-            brand_name: string | null;
-            price: number | null;
-            currency: string | null;
-            image_url: string | null;
-          }>(
-            `SELECT alert.id, alert.product_id, alert.variant_id, alert.alert_type, alert.created_at,
+        id: string;
+        product_id: string;
+        variant_id: string;
+        alert_type: 'back_in_stock' | 'price_change';
+        created_at: Date;
+        product_name: string;
+        variant_name: string | null;
+        product_slug: string;
+        brand_name: string | null;
+        price: number | null;
+        currency: string | null;
+        image_url: string | null;
+      }>(
+        `SELECT alert.id, alert.product_id, alert.variant_id, alert.alert_type, alert.created_at,
                     product.name AS product_name, variant.name AS variant_name, product.slug AS product_slug, brand.name AS brand_name,
                     COALESCE(active_sale.amount_minor, variant.current_price_amount)::double precision / 100 AS price,
                     variant.currency, product_image.public_url AS image_url
@@ -489,8 +608,8 @@ export class PrivacyService {
              WHERE alert.organization_id = $1 AND alert.active AND alert.delivery_channel='email' AND alert.revoked_at IS NULL
                AND (alert.customer_id = $2 OR alert.normalized_email = lower($3))
              ORDER BY alert.created_at DESC`,
-            [input.organizationId, input.customerId, input.email]
-          )
+        [input.organizationId, input.customerId, input.email]
+      )
     ]);
     return {
       newsletter,
@@ -501,7 +620,9 @@ export class PrivacyService {
         variantId: row.variant_id,
         type: row.alert_type,
         createdAt: row.created_at,
-        name: [row.product_name, row.variant_name !== row.product_name ? row.variant_name : null].filter(Boolean).join(' — '),
+        name: [row.product_name, row.variant_name !== row.product_name ? row.variant_name : null]
+          .filter(Boolean)
+          .join(' — '),
         slug: row.product_slug,
         brand: row.brand_name,
         price: row.price,
@@ -523,18 +644,25 @@ export class PrivacyService {
     )}`;
   }
 
-  private async recordMarketingEvent(input: {
-    organizationId: string;
-    contact: string;
-    customerId?: string | null | undefined;
-    newsletterSubscriberId?: string | undefined;
-    productAlertSubscriptionId?: string | undefined;
-    purpose: 'newsletter' | 'product_alert';
-    action: 'granted' | 'renewed' | 'revoked' | 'legacy';
-    policyVersion?: string | undefined;
-    source: string;
-  }, client: DbClient = this.database.pool): Promise<void> {
-    const subjectEmailHash = sha256(input.contact.includes('@') ? normalizeEmail(input.contact) : input.contact.replace(/[\s()-]/g, ''));
+  private async recordMarketingEvent(
+    input: {
+      organizationId: string;
+      contact: string;
+      customerId?: string | null | undefined;
+      newsletterSubscriberId?: string | undefined;
+      productAlertSubscriptionId?: string | undefined;
+      purpose: 'newsletter' | 'product_alert';
+      action: 'granted' | 'renewed' | 'revoked' | 'legacy';
+      policyVersion?: string | undefined;
+      source: string;
+    },
+    client: DbClient = this.database.pool
+  ): Promise<void> {
+    const subjectEmailHash = sha256(
+      input.contact.includes('@')
+        ? normalizeEmail(input.contact)
+        : input.contact.replace(/[\s()-]/g, '')
+    );
     await client.query(
       `INSERT INTO marketing_consent_events (
          organization_id, subject_email_hash, customer_id, newsletter_subscriber_id,
@@ -602,7 +730,9 @@ function validReceipt(value: string | undefined): boolean {
 }
 
 function normalizeEmail(value: string | undefined | null): string {
-  const email = String(value ?? '').trim().toLowerCase();
+  const email = String(value ?? '')
+    .trim()
+    .toLowerCase();
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
     throw new ValidationFailedError('Unesite ispravnu email adresu.');
   }

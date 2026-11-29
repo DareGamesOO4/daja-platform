@@ -113,12 +113,7 @@
       "post": {
         "operationId": "MediaProcessingController_uploadFailed",
         "parameters": [
-          {
-            "name": "mediaId",
-            "required": true,
-            "in": "path",
-            "schema": { "type": "string" }
-          }
+          { "name": "mediaId", "required": true, "in": "path", "schema": { "type": "string" } }
         ],
         "responses": { "201": { "description": "" } },
         "tags": ["MediaProcessing"]
@@ -128,12 +123,7 @@
       "post": {
         "operationId": "MediaProcessingController_closeAlert",
         "parameters": [
-          {
-            "name": "alertId",
-            "required": true,
-            "in": "path",
-            "schema": { "type": "string" }
-          }
+          { "name": "alertId", "required": true, "in": "path", "schema": { "type": "string" } }
         ],
         "responses": { "201": { "description": "" } },
         "tags": ["MediaProcessing"]
@@ -143,12 +133,7 @@
       "post": {
         "operationId": "MediaProcessingController_retry",
         "parameters": [
-          {
-            "name": "mediaId",
-            "required": true,
-            "in": "path",
-            "schema": { "type": "string" }
-          }
+          { "name": "mediaId", "required": true, "in": "path", "schema": { "type": "string" } }
         ],
         "responses": { "201": { "description": "" } },
         "tags": ["MediaProcessing"]
@@ -271,11 +256,7 @@
                         "product": {
                           "type": "object",
                           "properties": {
-                            "name": {
-                              "type": "string",
-                              "minLength": 1,
-                              "maxLength": 240
-                            },
+                            "name": { "type": "string", "minLength": 1, "maxLength": 240 },
                             "description": {
                               "nullable": true,
                               "type": "string",
@@ -305,10 +286,7 @@
                             },
                             "seo": {
                               "type": "object",
-                              "additionalProperties": {
-                                "type": "string",
-                                "maxLength": 2000
-                              }
+                              "additionalProperties": { "type": "string", "maxLength": 2000 }
                             },
                             "features": {
                               "maxItems": 50,
@@ -316,15 +294,8 @@
                               "items": {
                                 "type": "object",
                                 "properties": {
-                                  "title": {
-                                    "type": "string",
-                                    "minLength": 1,
-                                    "maxLength": 160
-                                  },
-                                  "subtitle": {
-                                    "type": "string",
-                                    "maxLength": 320
-                                  }
+                                  "title": { "type": "string", "minLength": 1, "maxLength": 160 },
+                                  "subtitle": { "type": "string", "maxLength": 320 }
                                 },
                                 "required": ["title"]
                               }
@@ -371,26 +342,14 @@
                               "minLength": 1,
                               "maxLength": 160
                             },
-                            "name": {
-                              "nullable": true,
-                              "type": "string",
-                              "maxLength": 240
-                            },
-                            "gender": {
-                              "nullable": true,
-                              "type": "string",
-                              "maxLength": 80
-                            },
+                            "name": { "nullable": true, "type": "string", "maxLength": 240 },
+                            "gender": { "nullable": true, "type": "string", "maxLength": 80 },
                             "currentPriceAmount": {
                               "type": "integer",
                               "minimum": 0,
                               "maximum": 2147483647
                             },
-                            "currency": {
-                              "type": "string",
-                              "minLength": 3,
-                              "maxLength": 3
-                            },
+                            "currency": { "type": "string", "minLength": 3, "maxLength": 3 },
                             "attributes": {
                               "default": {},
                               "type": "object",
@@ -401,11 +360,7 @@
                           },
                           "additionalProperties": false
                         },
-                        "pricePercent": {
-                          "type": "number",
-                          "minimum": -100,
-                          "maximum": 1000
-                        },
+                        "pricePercent": { "type": "number", "minimum": -100, "maximum": 1000 },
                         "specifications": {
                           "maxItems": 100,
                           "type": "array",
@@ -417,11 +372,7 @@
                                 "format": "uuid",
                                 "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
                               },
-                              "value": {
-                                "type": "string",
-                                "minLength": 1,
-                                "maxLength": 1000
-                              }
+                              "value": { "type": "string", "minLength": 1, "maxLength": 1000 }
                             },
                             "required": ["specKeyId", "value"],
                             "additionalProperties": false
@@ -483,10 +434,7 @@
                       "properties": {
                         "code": { "type": "string" },
                         "message": { "type": "string" },
-                        "details": {
-                          "type": "object",
-                          "additionalProperties": true
-                        },
+                        "details": { "type": "object", "additionalProperties": true },
                         "requestId": { "type": "string" }
                       }
                     }
@@ -509,10 +457,7 @@
                       "properties": {
                         "code": { "type": "string" },
                         "message": { "type": "string" },
-                        "details": {
-                          "type": "object",
-                          "additionalProperties": true
-                        },
+                        "details": { "type": "object", "additionalProperties": true },
                         "requestId": { "type": "string" }
                       }
                     }
@@ -531,12 +476,7 @@
       "get": {
         "operationId": "CatalogBulkController_get",
         "parameters": [
-          {
-            "name": "id",
-            "required": true,
-            "in": "path",
-            "schema": { "type": "string" }
-          }
+          { "name": "id", "required": true, "in": "path", "schema": { "type": "string" } }
         ],
         "responses": { "200": { "description": "" } },
         "tags": ["CatalogBulk"]
@@ -546,12 +486,7 @@
       "post": {
         "operationId": "CatalogBulkController_cancel",
         "parameters": [
-          {
-            "name": "id",
-            "required": true,
-            "in": "path",
-            "schema": { "type": "string" }
-          }
+          { "name": "id", "required": true, "in": "path", "schema": { "type": "string" } }
         ],
         "responses": { "201": { "description": "" } },
         "tags": ["CatalogBulk"]
@@ -583,12 +518,7 @@
       "post": {
         "operationId": "EngravingController_open",
         "parameters": [
-          {
-            "name": "id",
-            "required": true,
-            "in": "path",
-            "schema": { "type": "string" }
-          }
+          { "name": "id", "required": true, "in": "path", "schema": { "type": "string" } }
         ],
         "responses": { "201": { "description": "" } },
         "tags": ["Engraving"]
@@ -598,12 +528,7 @@
       "put": {
         "operationId": "EngravingController_save",
         "parameters": [
-          {
-            "name": "id",
-            "required": true,
-            "in": "path",
-            "schema": { "type": "string" }
-          }
+          { "name": "id", "required": true, "in": "path", "schema": { "type": "string" } }
         ],
         "responses": { "200": { "description": "" } },
         "tags": ["Engraving"]
@@ -613,12 +538,7 @@
       "post": {
         "operationId": "EngravingController_claim",
         "parameters": [
-          {
-            "name": "id",
-            "required": true,
-            "in": "path",
-            "schema": { "type": "string" }
-          }
+          { "name": "id", "required": true, "in": "path", "schema": { "type": "string" } }
         ],
         "responses": { "201": { "description": "" } },
         "tags": ["Engraving"]
@@ -628,12 +548,7 @@
       "post": {
         "operationId": "EngravingController_upload",
         "parameters": [
-          {
-            "name": "id",
-            "required": true,
-            "in": "path",
-            "schema": { "type": "string" }
-          }
+          { "name": "id", "required": true, "in": "path", "schema": { "type": "string" } }
         ],
         "responses": { "201": { "description": "" } },
         "tags": ["Engraving"]
@@ -643,18 +558,8 @@
       "get": {
         "operationId": "CatalogFiltersController_published",
         "parameters": [
-          {
-            "name": "department",
-            "required": true,
-            "in": "path",
-            "schema": { "type": "string" }
-          },
-          {
-            "name": "version",
-            "required": true,
-            "in": "query",
-            "schema": { "type": "string" }
-          }
+          { "name": "department", "required": true, "in": "path", "schema": { "type": "string" } },
+          { "name": "version", "required": true, "in": "query", "schema": { "type": "string" } }
         ],
         "responses": { "200": { "description": "" } },
         "tags": ["CatalogFilters"]
@@ -664,12 +569,7 @@
       "get": {
         "operationId": "CatalogFiltersController_draft",
         "parameters": [
-          {
-            "name": "department",
-            "required": true,
-            "in": "path",
-            "schema": { "type": "string" }
-          }
+          { "name": "department", "required": true, "in": "path", "schema": { "type": "string" } }
         ],
         "responses": { "200": { "description": "" } },
         "tags": ["CatalogFilters"]
@@ -679,12 +579,7 @@
       "put": {
         "operationId": "CatalogFiltersController_save",
         "parameters": [
-          {
-            "name": "department",
-            "required": true,
-            "in": "path",
-            "schema": { "type": "string" }
-          }
+          { "name": "department", "required": true, "in": "path", "schema": { "type": "string" } }
         ],
         "responses": { "200": { "description": "" } },
         "tags": ["CatalogFilters"]
@@ -694,12 +589,7 @@
       "post": {
         "operationId": "CatalogFiltersController_publish",
         "parameters": [
-          {
-            "name": "department",
-            "required": true,
-            "in": "path",
-            "schema": { "type": "string" }
-          }
+          { "name": "department", "required": true, "in": "path", "schema": { "type": "string" } }
         ],
         "responses": { "201": { "description": "" } },
         "tags": ["CatalogFilters"]
@@ -771,11 +661,7 @@
                     "format": "email",
                     "pattern": "^(?:[A-Za-z0-9_'+\\-]+\\.)*[A-Za-z0-9_'+\\-]*[A-Za-z0-9_+-]@(?:[A-Za-z0-9][A-Za-z0-9\\-]*\\.)+[A-Za-z]{2,}$"
                   },
-                  "password": {
-                    "type": "string",
-                    "minLength": 1,
-                    "maxLength": 1024
-                  },
+                  "password": { "type": "string", "minLength": 1, "maxLength": 1024 },
                   "deviceId": {
                     "type": "string",
                     "format": "uuid",
@@ -785,11 +671,7 @@
                     "type": "string",
                     "enum": ["rfiddaja_desktop", "rfiddaja_mobile"]
                   },
-                  "deviceName": {
-                    "type": "string",
-                    "minLength": 1,
-                    "maxLength": 240
-                  }
+                  "deviceName": { "type": "string", "minLength": 1, "maxLength": 240 }
                 },
                 "required": ["email", "password", "deviceId"]
               }
@@ -811,10 +693,7 @@
                       "properties": {
                         "accessToken": { "type": "string" },
                         "refreshToken": { "type": "string" },
-                        "user": {
-                          "type": "object",
-                          "additionalProperties": true
-                        }
+                        "user": { "type": "object", "additionalProperties": true }
                       }
                     },
                     "meta": { "type": "object", "additionalProperties": true },
@@ -838,10 +717,7 @@
                       "properties": {
                         "code": { "type": "string" },
                         "message": { "type": "string" },
-                        "details": {
-                          "type": "object",
-                          "additionalProperties": true
-                        },
+                        "details": { "type": "object", "additionalProperties": true },
                         "requestId": { "type": "string" }
                       }
                     }
@@ -864,10 +740,7 @@
                       "properties": {
                         "code": { "type": "string" },
                         "message": { "type": "string" },
-                        "details": {
-                          "type": "object",
-                          "additionalProperties": true
-                        },
+                        "details": { "type": "object", "additionalProperties": true },
                         "requestId": { "type": "string" }
                       }
                     }
@@ -890,10 +763,7 @@
                       "properties": {
                         "code": { "type": "string" },
                         "message": { "type": "string" },
-                        "details": {
-                          "type": "object",
-                          "additionalProperties": true
-                        },
+                        "details": { "type": "object", "additionalProperties": true },
                         "requestId": { "type": "string" }
                       }
                     }
@@ -941,9 +811,7 @@
             "application/json": {
               "schema": {
                 "type": "object",
-                "properties": {
-                  "refreshToken": { "type": "string", "minLength": 1 }
-                },
+                "properties": { "refreshToken": { "type": "string", "minLength": 1 } },
                 "required": ["refreshToken"]
               }
             }
@@ -964,10 +832,7 @@
                       "properties": {
                         "accessToken": { "type": "string" },
                         "refreshToken": { "type": "string" },
-                        "user": {
-                          "type": "object",
-                          "additionalProperties": true
-                        }
+                        "user": { "type": "object", "additionalProperties": true }
                       }
                     },
                     "meta": { "type": "object", "additionalProperties": true },
@@ -991,10 +856,7 @@
                       "properties": {
                         "code": { "type": "string" },
                         "message": { "type": "string" },
-                        "details": {
-                          "type": "object",
-                          "additionalProperties": true
-                        },
+                        "details": { "type": "object", "additionalProperties": true },
                         "requestId": { "type": "string" }
                       }
                     }
@@ -1017,10 +879,7 @@
                       "properties": {
                         "code": { "type": "string" },
                         "message": { "type": "string" },
-                        "details": {
-                          "type": "object",
-                          "additionalProperties": true
-                        },
+                        "details": { "type": "object", "additionalProperties": true },
                         "requestId": { "type": "string" }
                       }
                     }
@@ -1090,12 +949,7 @@
       "put": {
         "operationId": "AccessControlController_updateRolePermissions",
         "parameters": [
-          {
-            "name": "roleId",
-            "required": true,
-            "in": "path",
-            "schema": { "type": "string" }
-          }
+          { "name": "roleId", "required": true, "in": "path", "schema": { "type": "string" } }
         ],
         "responses": { "200": { "description": "" } },
         "tags": ["AccessControl"]
@@ -1105,12 +959,7 @@
       "put": {
         "operationId": "AccessControlController_updateAssignments",
         "parameters": [
-          {
-            "name": "userId",
-            "required": true,
-            "in": "path",
-            "schema": { "type": "string" }
-          }
+          { "name": "userId", "required": true, "in": "path", "schema": { "type": "string" } }
         ],
         "responses": { "200": { "description": "" } },
         "tags": ["AccessControl"]
@@ -1184,12 +1033,7 @@
       "get": {
         "operationId": "CustomerAuthController_me",
         "parameters": [
-          {
-            "name": "include",
-            "required": true,
-            "in": "query",
-            "schema": { "type": "string" }
-          }
+          { "name": "include", "required": true, "in": "query", "schema": { "type": "string" } }
         ],
         "responses": { "200": { "description": "" } },
         "tags": ["CustomerAuth"]
@@ -1228,13 +1072,7 @@
             "application/json": {
               "schema": {
                 "type": "object",
-                "properties": {
-                  "token": {
-                    "type": "string",
-                    "minLength": 32,
-                    "maxLength": 256
-                  }
-                },
+                "properties": { "token": { "type": "string", "minLength": 32, "maxLength": 256 } },
                 "required": ["token"]
               }
             }
@@ -1278,10 +1116,7 @@
                       "properties": {
                         "code": { "type": "string" },
                         "message": { "type": "string" },
-                        "details": {
-                          "type": "object",
-                          "additionalProperties": true
-                        },
+                        "details": { "type": "object", "additionalProperties": true },
                         "requestId": { "type": "string" }
                       }
                     }
@@ -1387,12 +1222,7 @@
       "delete": {
         "operationId": "CustomerAuthController_passkeyRemove",
         "parameters": [
-          {
-            "name": "id",
-            "required": true,
-            "in": "path",
-            "schema": { "type": "string" }
-          }
+          { "name": "id", "required": true, "in": "path", "schema": { "type": "string" } }
         ],
         "responses": { "200": { "description": "" } },
         "tags": ["CustomerAuth"]
@@ -1430,12 +1260,7 @@
       "patch": {
         "operationId": "CustomerController_updateAddress",
         "parameters": [
-          {
-            "name": "id",
-            "required": true,
-            "in": "path",
-            "schema": { "type": "string" }
-          }
+          { "name": "id", "required": true, "in": "path", "schema": { "type": "string" } }
         ],
         "responses": { "200": { "description": "" } },
         "tags": ["Customer"]
@@ -1443,12 +1268,7 @@
       "delete": {
         "operationId": "CustomerController_deleteAddress",
         "parameters": [
-          {
-            "name": "id",
-            "required": true,
-            "in": "path",
-            "schema": { "type": "string" }
-          }
+          { "name": "id", "required": true, "in": "path", "schema": { "type": "string" } }
         ],
         "responses": { "200": { "description": "" } },
         "tags": ["Customer"]
@@ -1486,12 +1306,7 @@
       "delete": {
         "operationId": "CustomerController_removeWishlist",
         "parameters": [
-          {
-            "name": "productId",
-            "required": true,
-            "in": "path",
-            "schema": { "type": "string" }
-          }
+          { "name": "productId", "required": true, "in": "path", "schema": { "type": "string" } }
         ],
         "responses": { "200": { "description": "" } },
         "tags": ["Customer"]
@@ -1540,16 +1355,8 @@
                   "confirmCatalogPrice": { "type": "boolean", "enum": [true] },
                   "termsVersion": { "type": "string", "maxLength": 120 },
                   "subtotal": { "type": "number", "minimum": 0 },
-                  "discountAmount": {
-                    "default": 0,
-                    "type": "number",
-                    "minimum": 0
-                  },
-                  "shippingCost": {
-                    "default": 0,
-                    "type": "number",
-                    "minimum": 0
-                  },
+                  "discountAmount": { "default": 0, "type": "number", "minimum": 0 },
+                  "shippingCost": { "default": 0, "type": "number", "minimum": 0 },
                   "finalTotal": { "type": "number", "minimum": 0 },
                   "promoCode": {
                     "nullable": true,
@@ -1557,23 +1364,10 @@
                     "minLength": 1,
                     "maxLength": 80
                   },
-                  "shippingMethod": {
-                    "type": "string",
-                    "enum": ["courier", "pickup"]
-                  },
-                  "paymentMethod": {
-                    "default": "cod",
-                    "type": "string",
-                    "enum": ["cod", "pickup"]
-                  }
+                  "shippingMethod": { "type": "string", "enum": ["courier", "pickup"] },
+                  "paymentMethod": { "default": "cod", "type": "string", "enum": ["cod", "pickup"] }
                 },
-                "required": [
-                  "customer",
-                  "items",
-                  "subtotal",
-                  "finalTotal",
-                  "shippingMethod"
-                ]
+                "required": ["customer", "items", "subtotal", "finalTotal", "shippingMethod"]
               }
             }
           }
@@ -1589,27 +1383,15 @@
                   "properties": {
                     "data": {
                       "type": "object",
-                      "required": [
-                        "docId",
-                        "displayId",
-                        "status",
-                        "version",
-                        "finalTotal"
-                      ],
+                      "required": ["docId", "displayId", "status", "version", "finalTotal"],
                       "properties": {
                         "docId": { "type": "string", "format": "uuid" },
                         "displayId": { "type": "string" },
                         "status": { "type": "string" },
                         "version": {
-                          "oneOf": [
-                            { "type": "integer", "minimum": 0 },
-                            { "type": "string" }
-                          ]
+                          "oneOf": [{ "type": "integer", "minimum": 0 }, { "type": "string" }]
                         },
-                        "finalTotal": {
-                          "type": "number",
-                          "description": "Amount in RSD."
-                        },
+                        "finalTotal": { "type": "number", "description": "Amount in RSD." },
                         "claimToken": {
                           "type": "string",
                           "description": "Present on a guest checkout receipt."
@@ -1637,10 +1419,7 @@
                       "properties": {
                         "code": { "type": "string" },
                         "message": { "type": "string" },
-                        "details": {
-                          "type": "object",
-                          "additionalProperties": true
-                        },
+                        "details": { "type": "object", "additionalProperties": true },
                         "requestId": { "type": "string" }
                       }
                     }
@@ -1663,10 +1442,7 @@
                       "properties": {
                         "code": { "type": "string" },
                         "message": { "type": "string" },
-                        "details": {
-                          "type": "object",
-                          "additionalProperties": true
-                        },
+                        "details": { "type": "object", "additionalProperties": true },
                         "requestId": { "type": "string" }
                       }
                     }
@@ -1689,10 +1465,7 @@
                       "properties": {
                         "code": { "type": "string" },
                         "message": { "type": "string" },
-                        "details": {
-                          "type": "object",
-                          "additionalProperties": true
-                        },
+                        "details": { "type": "object", "additionalProperties": true },
                         "requestId": { "type": "string" }
                       }
                     }
@@ -1715,10 +1488,7 @@
                       "properties": {
                         "code": { "type": "string" },
                         "message": { "type": "string" },
-                        "details": {
-                          "type": "object",
-                          "additionalProperties": true
-                        },
+                        "details": { "type": "object", "additionalProperties": true },
                         "requestId": { "type": "string" }
                       }
                     }
@@ -1741,10 +1511,7 @@
                       "properties": {
                         "code": { "type": "string" },
                         "message": { "type": "string" },
-                        "details": {
-                          "type": "object",
-                          "additionalProperties": true
-                        },
+                        "details": { "type": "object", "additionalProperties": true },
                         "requestId": { "type": "string" }
                       }
                     }
@@ -1789,27 +1556,15 @@
                       "properties": {
                         "order": {
                           "type": "object",
-                          "required": [
-                            "docId",
-                            "displayId",
-                            "status",
-                            "version",
-                            "finalTotal"
-                          ],
+                          "required": ["docId", "displayId", "status", "version", "finalTotal"],
                           "properties": {
                             "docId": { "type": "string", "format": "uuid" },
                             "displayId": { "type": "string" },
                             "status": { "type": "string" },
                             "version": {
-                              "oneOf": [
-                                { "type": "integer", "minimum": 0 },
-                                { "type": "string" }
-                              ]
+                              "oneOf": [{ "type": "integer", "minimum": 0 }, { "type": "string" }]
                             },
-                            "finalTotal": {
-                              "type": "number",
-                              "description": "Amount in RSD."
-                            },
+                            "finalTotal": { "type": "number", "description": "Amount in RSD." },
                             "claimToken": {
                               "type": "string",
                               "description": "Present on a guest checkout receipt."
@@ -1840,10 +1595,7 @@
                       "properties": {
                         "code": { "type": "string" },
                         "message": { "type": "string" },
-                        "details": {
-                          "type": "object",
-                          "additionalProperties": true
-                        },
+                        "details": { "type": "object", "additionalProperties": true },
                         "requestId": { "type": "string" }
                       }
                     }
@@ -1866,10 +1618,7 @@
                       "properties": {
                         "code": { "type": "string" },
                         "message": { "type": "string" },
-                        "details": {
-                          "type": "object",
-                          "additionalProperties": true
-                        },
+                        "details": { "type": "object", "additionalProperties": true },
                         "requestId": { "type": "string" }
                       }
                     }
@@ -1892,10 +1641,7 @@
                       "properties": {
                         "code": { "type": "string" },
                         "message": { "type": "string" },
-                        "details": {
-                          "type": "object",
-                          "additionalProperties": true
-                        },
+                        "details": { "type": "object", "additionalProperties": true },
                         "requestId": { "type": "string" }
                       }
                     }
@@ -1914,12 +1660,7 @@
       "post": {
         "operationId": "StorefrontOrdersController_claimOrder",
         "parameters": [
-          {
-            "name": "id",
-            "required": true,
-            "in": "path",
-            "schema": { "type": "string" }
-          }
+          { "name": "id", "required": true, "in": "path", "schema": { "type": "string" } }
         ],
         "responses": { "201": { "description": "" } },
         "tags": ["StorefrontOrders"]
@@ -1948,12 +1689,7 @@
           {
             "name": "limit",
             "in": "query",
-            "schema": {
-              "type": "integer",
-              "minimum": 1,
-              "maximum": 100,
-              "default": 50
-            }
+            "schema": { "type": "integer", "minimum": 1, "maximum": 100, "default": 50 }
           },
           { "name": "cursor", "in": "query", "schema": { "type": "string" } }
         ],
@@ -1974,27 +1710,15 @@
                           "type": "array",
                           "items": {
                             "type": "object",
-                            "required": [
-                              "docId",
-                              "displayId",
-                              "status",
-                              "version",
-                              "finalTotal"
-                            ],
+                            "required": ["docId", "displayId", "status", "version", "finalTotal"],
                             "properties": {
                               "docId": { "type": "string", "format": "uuid" },
                               "displayId": { "type": "string" },
                               "status": { "type": "string" },
                               "version": {
-                                "oneOf": [
-                                  { "type": "integer", "minimum": 0 },
-                                  { "type": "string" }
-                                ]
+                                "oneOf": [{ "type": "integer", "minimum": 0 }, { "type": "string" }]
                               },
-                              "finalTotal": {
-                                "type": "number",
-                                "description": "Amount in RSD."
-                              },
+                              "finalTotal": { "type": "number", "description": "Amount in RSD." },
                               "claimToken": {
                                 "type": "string",
                                 "description": "Present on a guest checkout receipt."
@@ -2026,10 +1750,7 @@
                       "properties": {
                         "code": { "type": "string" },
                         "message": { "type": "string" },
-                        "details": {
-                          "type": "object",
-                          "additionalProperties": true
-                        },
+                        "details": { "type": "object", "additionalProperties": true },
                         "requestId": { "type": "string" }
                       }
                     }
@@ -2052,10 +1773,7 @@
                       "properties": {
                         "code": { "type": "string" },
                         "message": { "type": "string" },
-                        "details": {
-                          "type": "object",
-                          "additionalProperties": true
-                        },
+                        "details": { "type": "object", "additionalProperties": true },
                         "requestId": { "type": "string" }
                       }
                     }
@@ -2074,12 +1792,7 @@
       "get": {
         "operationId": "StorefrontOrdersController_getOrder",
         "parameters": [
-          {
-            "name": "id",
-            "required": true,
-            "in": "path",
-            "schema": { "type": "string" }
-          }
+          { "name": "id", "required": true, "in": "path", "schema": { "type": "string" } }
         ],
         "responses": { "200": { "description": "" } },
         "tags": ["StorefrontOrders"]
@@ -2100,19 +1813,10 @@
           {
             "name": "limit",
             "in": "query",
-            "schema": {
-              "type": "integer",
-              "minimum": 1,
-              "maximum": 100,
-              "default": 50
-            }
+            "schema": { "type": "integer", "minimum": 1, "maximum": 100, "default": 50 }
           },
           { "name": "cursor", "in": "query", "schema": { "type": "string" } },
-          {
-            "name": "orderNumber",
-            "in": "query",
-            "schema": { "type": "string" }
-          },
+          { "name": "orderNumber", "in": "query", "schema": { "type": "string" } },
           { "name": "status", "in": "query", "schema": { "type": "string" } }
         ],
         "responses": {
@@ -2132,27 +1836,15 @@
                           "type": "array",
                           "items": {
                             "type": "object",
-                            "required": [
-                              "docId",
-                              "displayId",
-                              "status",
-                              "version",
-                              "finalTotal"
-                            ],
+                            "required": ["docId", "displayId", "status", "version", "finalTotal"],
                             "properties": {
                               "docId": { "type": "string", "format": "uuid" },
                               "displayId": { "type": "string" },
                               "status": { "type": "string" },
                               "version": {
-                                "oneOf": [
-                                  { "type": "integer", "minimum": 0 },
-                                  { "type": "string" }
-                                ]
+                                "oneOf": [{ "type": "integer", "minimum": 0 }, { "type": "string" }]
                               },
-                              "finalTotal": {
-                                "type": "number",
-                                "description": "Amount in RSD."
-                              },
+                              "finalTotal": { "type": "number", "description": "Amount in RSD." },
                               "claimToken": {
                                 "type": "string",
                                 "description": "Present on a guest checkout receipt."
@@ -2184,10 +1876,7 @@
                       "properties": {
                         "code": { "type": "string" },
                         "message": { "type": "string" },
-                        "details": {
-                          "type": "object",
-                          "additionalProperties": true
-                        },
+                        "details": { "type": "object", "additionalProperties": true },
                         "requestId": { "type": "string" }
                       }
                     }
@@ -2210,10 +1899,7 @@
                       "properties": {
                         "code": { "type": "string" },
                         "message": { "type": "string" },
-                        "details": {
-                          "type": "object",
-                          "additionalProperties": true
-                        },
+                        "details": { "type": "object", "additionalProperties": true },
                         "requestId": { "type": "string" }
                       }
                     }
@@ -2236,10 +1922,7 @@
                       "properties": {
                         "code": { "type": "string" },
                         "message": { "type": "string" },
-                        "details": {
-                          "type": "object",
-                          "additionalProperties": true
-                        },
+                        "details": { "type": "object", "additionalProperties": true },
                         "requestId": { "type": "string" }
                       }
                     }
@@ -2266,12 +1949,7 @@
       "post": {
         "operationId": "StorefrontOrdersController_retryEmail",
         "parameters": [
-          {
-            "name": "id",
-            "required": true,
-            "in": "path",
-            "schema": { "type": "string" }
-          }
+          { "name": "id", "required": true, "in": "path", "schema": { "type": "string" } }
         ],
         "responses": { "201": { "description": "" } },
         "tags": ["StorefrontOrders"]
@@ -2281,18 +1959,8 @@
       "post": {
         "operationId": "StorefrontOrdersController_retryOrderEmail",
         "parameters": [
-          {
-            "name": "orderId",
-            "required": true,
-            "in": "path",
-            "schema": { "type": "string" }
-          },
-          {
-            "name": "id",
-            "required": true,
-            "in": "path",
-            "schema": { "type": "string" }
-          }
+          { "name": "orderId", "required": true, "in": "path", "schema": { "type": "string" } },
+          { "name": "id", "required": true, "in": "path", "schema": { "type": "string" } }
         ],
         "responses": { "201": { "description": "" } },
         "tags": ["StorefrontOrders"]
@@ -2302,12 +1970,7 @@
       "patch": {
         "operationId": "StorefrontOrdersController_updateStatus",
         "parameters": [
-          {
-            "name": "id",
-            "required": true,
-            "in": "path",
-            "schema": { "type": "string" }
-          }
+          { "name": "id", "required": true, "in": "path", "schema": { "type": "string" } }
         ],
         "requestBody": {
           "required": true,
@@ -2316,18 +1979,10 @@
               "schema": {
                 "type": "object",
                 "properties": {
-                  "status": {
-                    "type": "string",
-                    "minLength": 1,
-                    "maxLength": 80
-                  },
+                  "status": { "type": "string", "minLength": 1, "maxLength": 80 },
                   "expectedVersion": {
                     "anyOf": [
-                      {
-                        "type": "integer",
-                        "minimum": 1,
-                        "maximum": 9007199254740991
-                      },
+                      { "type": "integer", "minimum": 1, "maximum": 9007199254740991 },
                       { "type": "string", "pattern": "^[1-9]\\d{0,18}$" }
                     ]
                   }
@@ -2348,27 +2003,15 @@
                   "properties": {
                     "data": {
                       "type": "object",
-                      "required": [
-                        "docId",
-                        "displayId",
-                        "status",
-                        "version",
-                        "finalTotal"
-                      ],
+                      "required": ["docId", "displayId", "status", "version", "finalTotal"],
                       "properties": {
                         "docId": { "type": "string", "format": "uuid" },
                         "displayId": { "type": "string" },
                         "status": { "type": "string" },
                         "version": {
-                          "oneOf": [
-                            { "type": "integer", "minimum": 0 },
-                            { "type": "string" }
-                          ]
+                          "oneOf": [{ "type": "integer", "minimum": 0 }, { "type": "string" }]
                         },
-                        "finalTotal": {
-                          "type": "number",
-                          "description": "Amount in RSD."
-                        },
+                        "finalTotal": { "type": "number", "description": "Amount in RSD." },
                         "claimToken": {
                           "type": "string",
                           "description": "Present on a guest checkout receipt."
@@ -2396,10 +2039,7 @@
                       "properties": {
                         "code": { "type": "string" },
                         "message": { "type": "string" },
-                        "details": {
-                          "type": "object",
-                          "additionalProperties": true
-                        },
+                        "details": { "type": "object", "additionalProperties": true },
                         "requestId": { "type": "string" }
                       }
                     }
@@ -2422,10 +2062,7 @@
                       "properties": {
                         "code": { "type": "string" },
                         "message": { "type": "string" },
-                        "details": {
-                          "type": "object",
-                          "additionalProperties": true
-                        },
+                        "details": { "type": "object", "additionalProperties": true },
                         "requestId": { "type": "string" }
                       }
                     }
@@ -2448,10 +2085,7 @@
                       "properties": {
                         "code": { "type": "string" },
                         "message": { "type": "string" },
-                        "details": {
-                          "type": "object",
-                          "additionalProperties": true
-                        },
+                        "details": { "type": "object", "additionalProperties": true },
                         "requestId": { "type": "string" }
                       }
                     }
@@ -2474,10 +2108,7 @@
                       "properties": {
                         "code": { "type": "string" },
                         "message": { "type": "string" },
-                        "details": {
-                          "type": "object",
-                          "additionalProperties": true
-                        },
+                        "details": { "type": "object", "additionalProperties": true },
                         "requestId": { "type": "string" }
                       }
                     }
@@ -2500,10 +2131,7 @@
                       "properties": {
                         "code": { "type": "string" },
                         "message": { "type": "string" },
-                        "details": {
-                          "type": "object",
-                          "additionalProperties": true
-                        },
+                        "details": { "type": "object", "additionalProperties": true },
                         "requestId": { "type": "string" }
                       }
                     }
@@ -2522,12 +2150,7 @@
       "patch": {
         "operationId": "StorefrontOrdersController_markRead",
         "parameters": [
-          {
-            "name": "id",
-            "required": true,
-            "in": "path",
-            "schema": { "type": "string" }
-          }
+          { "name": "id", "required": true, "in": "path", "schema": { "type": "string" } }
         ],
         "responses": { "200": { "description": "" } },
         "tags": ["StorefrontOrders"]
@@ -2537,12 +2160,7 @@
       "get": {
         "operationId": "StorefrontContentController_listReviews",
         "parameters": [
-          {
-            "name": "productId",
-            "required": true,
-            "in": "path",
-            "schema": { "type": "string" }
-          }
+          { "name": "productId", "required": true, "in": "path", "schema": { "type": "string" } }
         ],
         "responses": { "200": { "description": "" } },
         "tags": ["StorefrontContent"]
@@ -2550,12 +2168,7 @@
       "post": {
         "operationId": "StorefrontContentController_addReview",
         "parameters": [
-          {
-            "name": "productId",
-            "required": true,
-            "in": "path",
-            "schema": { "type": "string" }
-          }
+          { "name": "productId", "required": true, "in": "path", "schema": { "type": "string" } }
         ],
         "responses": { "201": { "description": "" } },
         "tags": ["StorefrontContent"]
@@ -2587,12 +2200,7 @@
       "post": {
         "operationId": "StorefrontContentController_subscribeProductAlert",
         "parameters": [
-          {
-            "name": "productId",
-            "required": true,
-            "in": "path",
-            "schema": { "type": "string" }
-          }
+          { "name": "productId", "required": true, "in": "path", "schema": { "type": "string" } }
         ],
         "responses": { "201": { "description": "" } },
         "tags": ["StorefrontContent"]
@@ -2600,12 +2208,7 @@
       "delete": {
         "operationId": "StorefrontContentController_unsubscribeProductAlert",
         "parameters": [
-          {
-            "name": "productId",
-            "required": true,
-            "in": "path",
-            "schema": { "type": "string" }
-          }
+          { "name": "productId", "required": true, "in": "path", "schema": { "type": "string" } }
         ],
         "responses": { "200": { "description": "" } },
         "tags": ["StorefrontContent"]
@@ -2615,12 +2218,7 @@
       "post": {
         "operationId": "StorefrontContentController_productAlertStatus",
         "parameters": [
-          {
-            "name": "productId",
-            "required": true,
-            "in": "path",
-            "schema": { "type": "string" }
-          }
+          { "name": "productId", "required": true, "in": "path", "schema": { "type": "string" } }
         ],
         "responses": { "201": { "description": "" } },
         "tags": ["StorefrontContent"]
@@ -2692,12 +2290,7 @@
       "patch": {
         "operationId": "PromotionsAdminController_update",
         "parameters": [
-          {
-            "name": "id",
-            "required": true,
-            "in": "path",
-            "schema": { "type": "string" }
-          }
+          { "name": "id", "required": true, "in": "path", "schema": { "type": "string" } }
         ],
         "responses": { "200": { "description": "" } },
         "tags": ["PromotionsAdmin"]
@@ -2705,12 +2298,7 @@
       "delete": {
         "operationId": "PromotionsAdminController_archive",
         "parameters": [
-          {
-            "name": "id",
-            "required": true,
-            "in": "path",
-            "schema": { "type": "string" }
-          }
+          { "name": "id", "required": true, "in": "path", "schema": { "type": "string" } }
         ],
         "responses": { "200": { "description": "" } },
         "tags": ["PromotionsAdmin"]
@@ -2720,12 +2308,7 @@
       "post": {
         "operationId": "PromotionsAdminController_duplicate",
         "parameters": [
-          {
-            "name": "id",
-            "required": true,
-            "in": "path",
-            "schema": { "type": "string" }
-          }
+          { "name": "id", "required": true, "in": "path", "schema": { "type": "string" } }
         ],
         "responses": { "201": { "description": "" } },
         "tags": ["PromotionsAdmin"]
@@ -2751,12 +2334,7 @@
       "get": {
         "operationId": "PrivacyController_document",
         "parameters": [
-          {
-            "name": "kind",
-            "required": true,
-            "in": "path",
-            "schema": { "type": "string" }
-          }
+          { "name": "kind", "required": true, "in": "path", "schema": { "type": "string" } }
         ],
         "responses": { "200": { "description": "" } },
         "tags": ["Privacy"]
@@ -2798,12 +2376,7 @@
       "delete": {
         "operationId": "PrivacyController_unsubscribeMyAlert",
         "parameters": [
-          {
-            "name": "id",
-            "required": true,
-            "in": "path",
-            "schema": { "type": "string" }
-          }
+          { "name": "id", "required": true, "in": "path", "schema": { "type": "string" } }
         ],
         "responses": { "200": { "description": "" } },
         "tags": ["Privacy"]
@@ -2887,12 +2460,7 @@
       "get": {
         "operationId": "OrganizationsController_getOrganization",
         "parameters": [
-          {
-            "name": "id",
-            "required": true,
-            "in": "path",
-            "schema": { "type": "string" }
-          }
+          { "name": "id", "required": true, "in": "path", "schema": { "type": "string" } }
         ],
         "responses": { "200": { "description": "" } },
         "tags": ["Organizations"]
@@ -2902,12 +2470,7 @@
       "patch": {
         "operationId": "OrganizationsController_updateName",
         "parameters": [
-          {
-            "name": "id",
-            "required": true,
-            "in": "path",
-            "schema": { "type": "string" }
-          }
+          { "name": "id", "required": true, "in": "path", "schema": { "type": "string" } }
         ],
         "responses": { "200": { "description": "" } },
         "tags": ["Organizations"]
@@ -2997,12 +2560,7 @@
       "get": {
         "operationId": "PublicCatalogController_relatedProducts",
         "parameters": [
-          {
-            "name": "slug",
-            "required": true,
-            "in": "path",
-            "schema": { "type": "string" }
-          }
+          { "name": "slug", "required": true, "in": "path", "schema": { "type": "string" } }
         ],
         "responses": { "200": { "description": "" } },
         "tags": ["PublicCatalog"]
@@ -3012,12 +2570,7 @@
       "get": {
         "operationId": "PublicCatalogController_productVariantGroup",
         "parameters": [
-          {
-            "name": "slug",
-            "required": true,
-            "in": "path",
-            "schema": { "type": "string" }
-          }
+          { "name": "slug", "required": true, "in": "path", "schema": { "type": "string" } }
         ],
         "responses": { "200": { "description": "" } },
         "tags": ["PublicCatalog"]
@@ -3027,18 +2580,8 @@
       "get": {
         "operationId": "PublicCatalogController_productBySlug",
         "parameters": [
-          {
-            "name": "slug",
-            "required": true,
-            "in": "path",
-            "schema": { "type": "string" }
-          },
-          {
-            "name": "realtime",
-            "required": false,
-            "in": "query",
-            "schema": { "type": "string" }
-          }
+          { "name": "slug", "required": true, "in": "path", "schema": { "type": "string" } },
+          { "name": "realtime", "required": false, "in": "query", "schema": { "type": "string" } }
         ],
         "responses": { "200": { "description": "" } },
         "tags": ["PublicCatalog"]
@@ -3092,12 +2635,7 @@
       "get": {
         "operationId": "StaffCatalogController_variantGroup",
         "parameters": [
-          {
-            "name": "key",
-            "required": true,
-            "in": "path",
-            "schema": { "type": "string" }
-          }
+          { "name": "key", "required": true, "in": "path", "schema": { "type": "string" } }
         ],
         "responses": { "200": { "description": "" } },
         "tags": ["StaffCatalog"]
@@ -3105,12 +2643,7 @@
       "delete": {
         "operationId": "StaffCatalogController_deleteVariantGroup",
         "parameters": [
-          {
-            "name": "key",
-            "required": true,
-            "in": "path",
-            "schema": { "type": "string" }
-          }
+          { "name": "key", "required": true, "in": "path", "schema": { "type": "string" } }
         ],
         "responses": { "200": { "description": "" } },
         "tags": ["StaffCatalog"]
@@ -3120,12 +2653,7 @@
       "post": {
         "operationId": "StaffCatalogController_resetVariantGroup",
         "parameters": [
-          {
-            "name": "key",
-            "required": true,
-            "in": "path",
-            "schema": { "type": "string" }
-          }
+          { "name": "key", "required": true, "in": "path", "schema": { "type": "string" } }
         ],
         "responses": { "201": { "description": "" } },
         "tags": ["StaffCatalog"]
@@ -3135,12 +2663,7 @@
       "post": {
         "operationId": "StaffCatalogController_resetProductVariantGroup",
         "parameters": [
-          {
-            "name": "id",
-            "required": true,
-            "in": "path",
-            "schema": { "type": "string" }
-          }
+          { "name": "id", "required": true, "in": "path", "schema": { "type": "string" } }
         ],
         "responses": { "201": { "description": "" } },
         "tags": ["StaffCatalog"]
@@ -3174,12 +2697,7 @@
       "post": {
         "operationId": "StaffCatalogController_supplierReactivate",
         "parameters": [
-          {
-            "name": "id",
-            "required": true,
-            "in": "path",
-            "schema": { "type": "string" }
-          }
+          { "name": "id", "required": true, "in": "path", "schema": { "type": "string" } }
         ],
         "responses": { "201": { "description": "" } },
         "tags": ["StaffCatalog"]
@@ -3189,12 +2707,7 @@
       "post": {
         "operationId": "StaffCatalogController_supplierProbe",
         "parameters": [
-          {
-            "name": "code",
-            "required": true,
-            "in": "path",
-            "schema": { "type": "string" }
-          }
+          { "name": "code", "required": true, "in": "path", "schema": { "type": "string" } }
         ],
         "responses": { "201": { "description": "" } },
         "tags": ["StaffCatalog"]
@@ -3244,12 +2757,7 @@
       "get": {
         "operationId": "StaffCatalogController_supplierStatistics",
         "parameters": [
-          {
-            "name": "code",
-            "required": true,
-            "in": "path",
-            "schema": { "type": "string" }
-          }
+          { "name": "code", "required": true, "in": "path", "schema": { "type": "string" } }
         ],
         "responses": { "200": { "description": "" } },
         "tags": ["StaffCatalog"]
@@ -3289,12 +2797,7 @@
       "patch": {
         "operationId": "StaffCatalogController_updateDepartment",
         "parameters": [
-          {
-            "name": "id",
-            "required": true,
-            "in": "path",
-            "schema": { "type": "string" }
-          }
+          { "name": "id", "required": true, "in": "path", "schema": { "type": "string" } }
         ],
         "responses": { "200": { "description": "" } },
         "tags": ["StaffCatalog"]
@@ -3334,12 +2837,7 @@
       "get": {
         "operationId": "StaffCatalogController_staffCatalogWatch",
         "parameters": [
-          {
-            "name": "slug",
-            "required": true,
-            "in": "path",
-            "schema": { "type": "string" }
-          }
+          { "name": "slug", "required": true, "in": "path", "schema": { "type": "string" } }
         ],
         "responses": { "200": { "description": "" } },
         "tags": ["StaffCatalog"]
@@ -3381,12 +2879,7 @@
       "get": {
         "operationId": "StaffCatalogController_adminCatalogProductBySlug",
         "parameters": [
-          {
-            "name": "slug",
-            "required": true,
-            "in": "path",
-            "schema": { "type": "string" }
-          }
+          { "name": "slug", "required": true, "in": "path", "schema": { "type": "string" } }
         ],
         "responses": { "200": { "description": "" } },
         "tags": ["StaffCatalog"]
@@ -3396,12 +2889,7 @@
       "get": {
         "operationId": "StaffCatalogController_getProduct",
         "parameters": [
-          {
-            "name": "id",
-            "required": true,
-            "in": "path",
-            "schema": { "type": "string" }
-          }
+          { "name": "id", "required": true, "in": "path", "schema": { "type": "string" } }
         ],
         "responses": { "200": { "description": "" } },
         "tags": ["StaffCatalog"]
@@ -3409,12 +2897,7 @@
       "patch": {
         "operationId": "StaffCatalogController_patchProduct",
         "parameters": [
-          {
-            "name": "id",
-            "required": true,
-            "in": "path",
-            "schema": { "type": "string" }
-          }
+          { "name": "id", "required": true, "in": "path", "schema": { "type": "string" } }
         ],
         "responses": { "200": { "description": "" } },
         "tags": ["StaffCatalog"]
@@ -3422,12 +2905,7 @@
       "delete": {
         "operationId": "StaffCatalogController_deleteProduct",
         "parameters": [
-          {
-            "name": "id",
-            "required": true,
-            "in": "path",
-            "schema": { "type": "string" }
-          }
+          { "name": "id", "required": true, "in": "path", "schema": { "type": "string" } }
         ],
         "responses": { "200": { "description": "" } },
         "tags": ["StaffCatalog"]
@@ -3467,12 +2945,7 @@
       "patch": {
         "operationId": "StaffCatalogController_updateWorkforceRate",
         "parameters": [
-          {
-            "name": "userId",
-            "required": true,
-            "in": "path",
-            "schema": { "type": "string" }
-          }
+          { "name": "userId", "required": true, "in": "path", "schema": { "type": "string" } }
         ],
         "responses": { "200": { "description": "" } },
         "tags": ["StaffCatalog"]
@@ -3504,18 +2977,8 @@
       "get": {
         "operationId": "StaffCatalogController_workforceMember",
         "parameters": [
-          {
-            "name": "userId",
-            "required": true,
-            "in": "path",
-            "schema": { "type": "string" }
-          },
-          {
-            "name": "paged",
-            "required": true,
-            "in": "query",
-            "schema": { "type": "string" }
-          }
+          { "name": "userId", "required": true, "in": "path", "schema": { "type": "string" } },
+          { "name": "paged", "required": true, "in": "query", "schema": { "type": "string" } }
         ],
         "responses": { "200": { "description": "" } },
         "tags": ["StaffCatalog"]
@@ -3525,12 +2988,7 @@
       "get": {
         "operationId": "StaffCatalogController_workforceProductPage",
         "parameters": [
-          {
-            "name": "userId",
-            "required": true,
-            "in": "path",
-            "schema": { "type": "string" }
-          }
+          { "name": "userId", "required": true, "in": "path", "schema": { "type": "string" } }
         ],
         "responses": { "200": { "description": "" } },
         "tags": ["StaffCatalog"]
@@ -3540,12 +2998,7 @@
       "get": {
         "operationId": "StaffCatalogController_workforceTimeline",
         "parameters": [
-          {
-            "name": "userId",
-            "required": true,
-            "in": "path",
-            "schema": { "type": "string" }
-          }
+          { "name": "userId", "required": true, "in": "path", "schema": { "type": "string" } }
         ],
         "responses": { "200": { "description": "" } },
         "tags": ["StaffCatalog"]
@@ -3555,12 +3008,7 @@
       "put": {
         "operationId": "StaffCatalogController_saveWorkSession",
         "parameters": [
-          {
-            "name": "id",
-            "required": true,
-            "in": "path",
-            "schema": { "type": "string" }
-          }
+          { "name": "id", "required": true, "in": "path", "schema": { "type": "string" } }
         ],
         "responses": { "200": { "description": "" } },
         "tags": ["StaffCatalog"]
@@ -3570,12 +3018,7 @@
       "post": {
         "operationId": "StaffCatalogController_abandonWorkSession",
         "parameters": [
-          {
-            "name": "id",
-            "required": true,
-            "in": "path",
-            "schema": { "type": "string" }
-          }
+          { "name": "id", "required": true, "in": "path", "schema": { "type": "string" } }
         ],
         "responses": { "201": { "description": "" } },
         "tags": ["StaffCatalog"]
@@ -3585,12 +3028,7 @@
       "get": {
         "operationId": "StaffCatalogController_workforceDashboard",
         "parameters": [
-          {
-            "name": "userId",
-            "required": true,
-            "in": "path",
-            "schema": { "type": "string" }
-          }
+          { "name": "userId", "required": true, "in": "path", "schema": { "type": "string" } }
         ],
         "responses": { "200": { "description": "" } },
         "tags": ["StaffCatalog"]
@@ -3600,12 +3038,7 @@
       "patch": {
         "operationId": "StaffCatalogController_reviewContributorProduct",
         "parameters": [
-          {
-            "name": "id",
-            "required": true,
-            "in": "path",
-            "schema": { "type": "string" }
-          }
+          { "name": "id", "required": true, "in": "path", "schema": { "type": "string" } }
         ],
         "responses": { "200": { "description": "" } },
         "tags": ["StaffCatalog"]
@@ -3615,12 +3048,7 @@
       "patch": {
         "operationId": "StaffCatalogController_patchVisibility",
         "parameters": [
-          {
-            "name": "id",
-            "required": true,
-            "in": "path",
-            "schema": { "type": "string" }
-          }
+          { "name": "id", "required": true, "in": "path", "schema": { "type": "string" } }
         ],
         "responses": { "200": { "description": "" } },
         "tags": ["StaffCatalog"]
@@ -3630,12 +3058,7 @@
       "post": {
         "operationId": "StaffCatalogController_createVariant",
         "parameters": [
-          {
-            "name": "id",
-            "required": true,
-            "in": "path",
-            "schema": { "type": "string" }
-          }
+          { "name": "id", "required": true, "in": "path", "schema": { "type": "string" } }
         ],
         "responses": { "201": { "description": "" } },
         "tags": ["StaffCatalog"]
@@ -3643,12 +3066,7 @@
       "get": {
         "operationId": "StaffCatalogController_listVariants",
         "parameters": [
-          {
-            "name": "id",
-            "required": true,
-            "in": "path",
-            "schema": { "type": "string" }
-          }
+          { "name": "id", "required": true, "in": "path", "schema": { "type": "string" } }
         ],
         "responses": { "200": { "description": "" } },
         "tags": ["StaffCatalog"]
@@ -3658,12 +3076,7 @@
       "patch": {
         "operationId": "StaffCatalogController_patchVariant",
         "parameters": [
-          {
-            "name": "id",
-            "required": true,
-            "in": "path",
-            "schema": { "type": "string" }
-          }
+          { "name": "id", "required": true, "in": "path", "schema": { "type": "string" } }
         ],
         "responses": { "200": { "description": "" } },
         "tags": ["StaffCatalog"]
@@ -3671,12 +3084,7 @@
       "delete": {
         "operationId": "StaffCatalogController_deleteVariant",
         "parameters": [
-          {
-            "name": "id",
-            "required": true,
-            "in": "path",
-            "schema": { "type": "string" }
-          }
+          { "name": "id", "required": true, "in": "path", "schema": { "type": "string" } }
         ],
         "responses": { "200": { "description": "" } },
         "tags": ["StaffCatalog"]
@@ -3686,12 +3094,7 @@
       "get": {
         "operationId": "StaffCatalogController_listVariantSpecifications",
         "parameters": [
-          {
-            "name": "id",
-            "required": true,
-            "in": "path",
-            "schema": { "type": "string" }
-          }
+          { "name": "id", "required": true, "in": "path", "schema": { "type": "string" } }
         ],
         "responses": { "200": { "description": "" } },
         "tags": ["StaffCatalog"]
@@ -3699,12 +3102,7 @@
       "put": {
         "operationId": "StaffCatalogController_replaceVariantSpecifications",
         "parameters": [
-          {
-            "name": "id",
-            "required": true,
-            "in": "path",
-            "schema": { "type": "string" }
-          }
+          { "name": "id", "required": true, "in": "path", "schema": { "type": "string" } }
         ],
         "responses": { "200": { "description": "" } },
         "tags": ["StaffCatalog"]
@@ -3714,12 +3112,7 @@
       "get": {
         "operationId": "StaffCatalogController_listProductMedia",
         "parameters": [
-          {
-            "name": "id",
-            "required": true,
-            "in": "path",
-            "schema": { "type": "string" }
-          }
+          { "name": "id", "required": true, "in": "path", "schema": { "type": "string" } }
         ],
         "responses": { "200": { "description": "" } },
         "tags": ["StaffCatalog"]
@@ -3727,12 +3120,7 @@
       "post": {
         "operationId": "StaffCatalogController_attachProductMedia",
         "parameters": [
-          {
-            "name": "id",
-            "required": true,
-            "in": "path",
-            "schema": { "type": "string" }
-          }
+          { "name": "id", "required": true, "in": "path", "schema": { "type": "string" } }
         ],
         "responses": { "201": { "description": "" } },
         "tags": ["StaffCatalog"]
@@ -3742,18 +3130,8 @@
       "patch": {
         "operationId": "StaffCatalogController_patchProductMedia",
         "parameters": [
-          {
-            "name": "productId",
-            "required": true,
-            "in": "path",
-            "schema": { "type": "string" }
-          },
-          {
-            "name": "mediaLinkId",
-            "required": true,
-            "in": "path",
-            "schema": { "type": "string" }
-          }
+          { "name": "productId", "required": true, "in": "path", "schema": { "type": "string" } },
+          { "name": "mediaLinkId", "required": true, "in": "path", "schema": { "type": "string" } }
         ],
         "responses": { "200": { "description": "" } },
         "tags": ["StaffCatalog"]
@@ -3761,18 +3139,8 @@
       "delete": {
         "operationId": "StaffCatalogController_detachProductMedia",
         "parameters": [
-          {
-            "name": "productId",
-            "required": true,
-            "in": "path",
-            "schema": { "type": "string" }
-          },
-          {
-            "name": "mediaLinkId",
-            "required": true,
-            "in": "path",
-            "schema": { "type": "string" }
-          }
+          { "name": "productId", "required": true, "in": "path", "schema": { "type": "string" } },
+          { "name": "mediaLinkId", "required": true, "in": "path", "schema": { "type": "string" } }
         ],
         "responses": { "200": { "description": "" } },
         "tags": ["StaffCatalog"]
@@ -3782,12 +3150,7 @@
       "get": {
         "operationId": "StaffCatalogController_listVariantPrices",
         "parameters": [
-          {
-            "name": "id",
-            "required": true,
-            "in": "path",
-            "schema": { "type": "string" }
-          }
+          { "name": "id", "required": true, "in": "path", "schema": { "type": "string" } }
         ],
         "responses": { "200": { "description": "" } },
         "tags": ["StaffCatalog"]
@@ -3795,12 +3158,7 @@
       "post": {
         "operationId": "StaffCatalogController_addVariantPrice",
         "parameters": [
-          {
-            "name": "id",
-            "required": true,
-            "in": "path",
-            "schema": { "type": "string" }
-          }
+          { "name": "id", "required": true, "in": "path", "schema": { "type": "string" } }
         ],
         "responses": { "201": { "description": "" } },
         "tags": ["StaffCatalog"]
@@ -3810,12 +3168,7 @@
       "delete": {
         "operationId": "StaffCatalogController_clearVariantSale",
         "parameters": [
-          {
-            "name": "id",
-            "required": true,
-            "in": "path",
-            "schema": { "type": "string" }
-          }
+          { "name": "id", "required": true, "in": "path", "schema": { "type": "string" } }
         ],
         "responses": { "200": { "description": "" } },
         "tags": ["StaffCatalog"]
@@ -3825,12 +3178,7 @@
       "get": {
         "operationId": "StaffCatalogController_listAdminReviews",
         "parameters": [
-          {
-            "name": "id",
-            "required": true,
-            "in": "path",
-            "schema": { "type": "string" }
-          }
+          { "name": "id", "required": true, "in": "path", "schema": { "type": "string" } }
         ],
         "responses": { "200": { "description": "" } },
         "tags": ["StaffCatalog"]
@@ -3840,12 +3188,7 @@
       "patch": {
         "operationId": "StaffCatalogController_moderateReview",
         "parameters": [
-          {
-            "name": "id",
-            "required": true,
-            "in": "path",
-            "schema": { "type": "string" }
-          }
+          { "name": "id", "required": true, "in": "path", "schema": { "type": "string" } }
         ],
         "responses": { "200": { "description": "" } },
         "tags": ["StaffCatalog"]
@@ -3853,12 +3196,7 @@
       "delete": {
         "operationId": "StaffCatalogController_deleteReview",
         "parameters": [
-          {
-            "name": "id",
-            "required": true,
-            "in": "path",
-            "schema": { "type": "string" }
-          }
+          { "name": "id", "required": true, "in": "path", "schema": { "type": "string" } }
         ],
         "responses": { "200": { "description": "" } },
         "tags": ["StaffCatalog"]
@@ -3882,12 +3220,7 @@
       "patch": {
         "operationId": "StaffCatalogController_updateBrand",
         "parameters": [
-          {
-            "name": "id",
-            "required": true,
-            "in": "path",
-            "schema": { "type": "string" }
-          }
+          { "name": "id", "required": true, "in": "path", "schema": { "type": "string" } }
         ],
         "responses": { "200": { "description": "" } },
         "tags": ["StaffCatalog"]
@@ -3895,12 +3228,7 @@
       "delete": {
         "operationId": "StaffCatalogController_deleteBrand",
         "parameters": [
-          {
-            "name": "id",
-            "required": true,
-            "in": "path",
-            "schema": { "type": "string" }
-          }
+          { "name": "id", "required": true, "in": "path", "schema": { "type": "string" } }
         ],
         "responses": { "200": { "description": "" } },
         "tags": ["StaffCatalog"]
@@ -3924,12 +3252,7 @@
       "patch": {
         "operationId": "StaffCatalogController_updateCategory",
         "parameters": [
-          {
-            "name": "id",
-            "required": true,
-            "in": "path",
-            "schema": { "type": "string" }
-          }
+          { "name": "id", "required": true, "in": "path", "schema": { "type": "string" } }
         ],
         "responses": { "200": { "description": "" } },
         "tags": ["StaffCatalog"]
@@ -3937,12 +3260,7 @@
       "delete": {
         "operationId": "StaffCatalogController_deleteCategory",
         "parameters": [
-          {
-            "name": "id",
-            "required": true,
-            "in": "path",
-            "schema": { "type": "string" }
-          }
+          { "name": "id", "required": true, "in": "path", "schema": { "type": "string" } }
         ],
         "responses": { "200": { "description": "" } },
         "tags": ["StaffCatalog"]
@@ -3988,12 +3306,7 @@
       "patch": {
         "operationId": "StaffCatalogController_updateSpecKey",
         "parameters": [
-          {
-            "name": "id",
-            "required": true,
-            "in": "path",
-            "schema": { "type": "string" }
-          }
+          { "name": "id", "required": true, "in": "path", "schema": { "type": "string" } }
         ],
         "responses": { "200": { "description": "" } },
         "tags": ["StaffCatalog"]
@@ -4001,12 +3314,7 @@
       "delete": {
         "operationId": "StaffCatalogController_deleteSpecKey",
         "parameters": [
-          {
-            "name": "id",
-            "required": true,
-            "in": "path",
-            "schema": { "type": "string" }
-          }
+          { "name": "id", "required": true, "in": "path", "schema": { "type": "string" } }
         ],
         "responses": { "200": { "description": "" } },
         "tags": ["StaffCatalog"]
@@ -4024,12 +3332,7 @@
       "delete": {
         "operationId": "MediaController_cancelExternal",
         "parameters": [
-          {
-            "name": "requestId",
-            "required": true,
-            "in": "path",
-            "schema": { "type": "string" }
-          }
+          { "name": "requestId", "required": true, "in": "path", "schema": { "type": "string" } }
         ],
         "responses": { "200": { "description": "" } },
         "tags": ["Media"]
@@ -4047,12 +3350,7 @@
       "post": {
         "operationId": "MediaController_completeUpload",
         "parameters": [
-          {
-            "name": "mediaId",
-            "required": true,
-            "in": "path",
-            "schema": { "type": "string" }
-          }
+          { "name": "mediaId", "required": true, "in": "path", "schema": { "type": "string" } }
         ],
         "responses": { "201": { "description": "" } },
         "tags": ["Media"]
@@ -4062,12 +3360,7 @@
       "post": {
         "operationId": "MediaController_resumeUpload",
         "parameters": [
-          {
-            "name": "mediaId",
-            "required": true,
-            "in": "path",
-            "schema": { "type": "string" }
-          }
+          { "name": "mediaId", "required": true, "in": "path", "schema": { "type": "string" } }
         ],
         "responses": { "201": { "description": "" } },
         "tags": ["Media"]
@@ -4077,12 +3370,7 @@
       "delete": {
         "operationId": "MediaController_discardUpload",
         "parameters": [
-          {
-            "name": "mediaId",
-            "required": true,
-            "in": "path",
-            "schema": { "type": "string" }
-          }
+          { "name": "mediaId", "required": true, "in": "path", "schema": { "type": "string" } }
         ],
         "responses": { "200": { "description": "" } },
         "tags": ["Media"]
@@ -4092,12 +3380,7 @@
       "get": {
         "operationId": "RfidController_resolve",
         "parameters": [
-          {
-            "name": "epc",
-            "required": true,
-            "in": "path",
-            "schema": { "type": "string" }
-          }
+          { "name": "epc", "required": true, "in": "path", "schema": { "type": "string" } }
         ],
         "responses": { "200": { "description": "" } },
         "tags": ["Rfid"]
@@ -4107,12 +3390,7 @@
       "get": {
         "operationId": "RfidController_tag",
         "parameters": [
-          {
-            "name": "id",
-            "required": true,
-            "in": "path",
-            "schema": { "type": "string" }
-          }
+          { "name": "id", "required": true, "in": "path", "schema": { "type": "string" } }
         ],
         "responses": { "200": { "description": "" } },
         "tags": ["Rfid"]
@@ -4122,12 +3400,7 @@
       "get": {
         "operationId": "RfidController_tagByEpc",
         "parameters": [
-          {
-            "name": "epc",
-            "required": true,
-            "in": "path",
-            "schema": { "type": "string" }
-          }
+          { "name": "epc", "required": true, "in": "path", "schema": { "type": "string" } }
         ],
         "responses": { "200": { "description": "" } },
         "tags": ["Rfid"]
@@ -4145,12 +3418,7 @@
       "post": {
         "operationId": "RfidController_assign",
         "parameters": [
-          {
-            "name": "id",
-            "required": true,
-            "in": "path",
-            "schema": { "type": "string" }
-          }
+          { "name": "id", "required": true, "in": "path", "schema": { "type": "string" } }
         ],
         "responses": { "201": { "description": "" } },
         "tags": ["Rfid"]
@@ -4160,12 +3428,7 @@
       "post": {
         "operationId": "RfidController_unassign",
         "parameters": [
-          {
-            "name": "id",
-            "required": true,
-            "in": "path",
-            "schema": { "type": "string" }
-          }
+          { "name": "id", "required": true, "in": "path", "schema": { "type": "string" } }
         ],
         "responses": { "201": { "description": "" } },
         "tags": ["Rfid"]
@@ -4175,12 +3438,7 @@
       "patch": {
         "operationId": "RfidController_status",
         "parameters": [
-          {
-            "name": "id",
-            "required": true,
-            "in": "path",
-            "schema": { "type": "string" }
-          }
+          { "name": "id", "required": true, "in": "path", "schema": { "type": "string" } }
         ],
         "responses": { "200": { "description": "" } },
         "tags": ["Rfid"]
@@ -4190,12 +3448,7 @@
       "get": {
         "operationId": "RfidController_events",
         "parameters": [
-          {
-            "name": "id",
-            "required": true,
-            "in": "path",
-            "schema": { "type": "string" }
-          }
+          { "name": "id", "required": true, "in": "path", "schema": { "type": "string" } }
         ],
         "responses": { "200": { "description": "" } },
         "tags": ["Rfid"]
@@ -4237,12 +3490,7 @@
       "post": {
         "operationId": "InventoryController_move",
         "parameters": [
-          {
-            "name": "id",
-            "required": true,
-            "in": "path",
-            "schema": { "type": "string" }
-          }
+          { "name": "id", "required": true, "in": "path", "schema": { "type": "string" } }
         ],
         "responses": { "201": { "description": "" } },
         "tags": ["Inventory"]
@@ -4252,12 +3500,7 @@
       "get": {
         "operationId": "InventoryController_balances",
         "parameters": [
-          {
-            "name": "variantId",
-            "required": true,
-            "in": "path",
-            "schema": { "type": "string" }
-          }
+          { "name": "variantId", "required": true, "in": "path", "schema": { "type": "string" } }
         ],
         "responses": { "200": { "description": "" } },
         "tags": ["Inventory"]
@@ -4275,12 +3518,7 @@
       "post": {
         "operationId": "ImportsController_execute",
         "parameters": [
-          {
-            "name": "jobId",
-            "required": true,
-            "in": "path",
-            "schema": { "type": "string" }
-          }
+          { "name": "jobId", "required": true, "in": "path", "schema": { "type": "string" } }
         ],
         "responses": { "201": { "description": "" } },
         "tags": ["Imports"]
@@ -4290,12 +3528,7 @@
       "get": {
         "operationId": "ImportsController_reconciliation",
         "parameters": [
-          {
-            "name": "jobId",
-            "required": true,
-            "in": "path",
-            "schema": { "type": "string" }
-          }
+          { "name": "jobId", "required": true, "in": "path", "schema": { "type": "string" } }
         ],
         "responses": { "200": { "description": "" } },
         "tags": ["Imports"]
@@ -4340,11 +3573,7 @@
                           "format": "uuid",
                           "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
                         },
-                        "idempotencyKey": {
-                          "type": "string",
-                          "minLength": 8,
-                          "maxLength": 240
-                        },
+                        "idempotencyKey": { "type": "string", "minLength": 8, "maxLength": 240 },
                         "aggregateType": {
                           "type": "string",
                           "enum": [
@@ -4379,11 +3608,7 @@
                           "format": "uuid",
                           "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
                         },
-                        "operation": {
-                          "type": "string",
-                          "minLength": 1,
-                          "maxLength": 120
-                        },
+                        "operation": { "type": "string", "minLength": 1, "maxLength": 120 },
                         "baseVersion": {
                           "nullable": true,
                           "type": "integer",
@@ -4412,10 +3637,7 @@
                           "minimum": 0,
                           "maximum": 9007199254740991
                         },
-                        "basePayload": {
-                          "type": "object",
-                          "additionalProperties": {}
-                        },
+                        "basePayload": { "type": "object", "additionalProperties": {} },
                         "offlinePackageId": {
                           "type": "string",
                           "format": "uuid",
@@ -4426,21 +3648,13 @@
                           "minimum": 0,
                           "maximum": 9007199254740991
                         },
-                        "correlationId": {
-                          "type": "string",
-                          "minLength": 1,
-                          "maxLength": 200
-                        },
+                        "correlationId": { "type": "string", "minLength": 1, "maxLength": 200 },
                         "businessCommandId": {
                           "type": "string",
                           "format": "uuid",
                           "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
                         },
-                        "payload": {
-                          "default": {},
-                          "type": "object",
-                          "additionalProperties": {}
-                        }
+                        "payload": { "default": {}, "type": "object", "additionalProperties": {} }
                       },
                       "required": [
                         "eventId",
@@ -4472,10 +3686,7 @@
                       "properties": {
                         "results": {
                           "type": "array",
-                          "items": {
-                            "type": "object",
-                            "additionalProperties": true
-                          }
+                          "items": { "type": "object", "additionalProperties": true }
                         },
                         "transactionSemantics": { "type": "string" }
                       }
@@ -4501,10 +3712,7 @@
                       "properties": {
                         "code": { "type": "string" },
                         "message": { "type": "string" },
-                        "details": {
-                          "type": "object",
-                          "additionalProperties": true
-                        },
+                        "details": { "type": "object", "additionalProperties": true },
                         "requestId": { "type": "string" }
                       }
                     }
@@ -4527,10 +3735,7 @@
                       "properties": {
                         "code": { "type": "string" },
                         "message": { "type": "string" },
-                        "details": {
-                          "type": "object",
-                          "additionalProperties": true
-                        },
+                        "details": { "type": "object", "additionalProperties": true },
                         "requestId": { "type": "string" }
                       }
                     }
@@ -4553,10 +3758,7 @@
                       "properties": {
                         "code": { "type": "string" },
                         "message": { "type": "string" },
-                        "details": {
-                          "type": "object",
-                          "additionalProperties": true
-                        },
+                        "details": { "type": "object", "additionalProperties": true },
                         "requestId": { "type": "string" }
                       }
                     }
@@ -4575,12 +3777,7 @@
       "get": {
         "operationId": "SyncController_status",
         "parameters": [
-          {
-            "name": "include",
-            "required": true,
-            "in": "query",
-            "schema": { "type": "string" }
-          }
+          { "name": "include", "required": true, "in": "query", "schema": { "type": "string" } }
         ],
         "responses": { "200": { "description": "" } },
         "tags": ["Sync"]
@@ -4621,10 +3818,7 @@
                       "properties": {
                         "code": { "type": "string" },
                         "message": { "type": "string" },
-                        "details": {
-                          "type": "object",
-                          "additionalProperties": true
-                        },
+                        "details": { "type": "object", "additionalProperties": true },
                         "requestId": { "type": "string" }
                       }
                     }
@@ -4647,10 +3841,7 @@
                       "properties": {
                         "code": { "type": "string" },
                         "message": { "type": "string" },
-                        "details": {
-                          "type": "object",
-                          "additionalProperties": true
-                        },
+                        "details": { "type": "object", "additionalProperties": true },
                         "requestId": { "type": "string" }
                       }
                     }
@@ -4673,10 +3864,7 @@
                       "properties": {
                         "code": { "type": "string" },
                         "message": { "type": "string" },
-                        "details": {
-                          "type": "object",
-                          "additionalProperties": true
-                        },
+                        "details": { "type": "object", "additionalProperties": true },
                         "requestId": { "type": "string" }
                       }
                     }
@@ -4726,10 +3914,7 @@
                       "properties": {
                         "code": { "type": "string" },
                         "message": { "type": "string" },
-                        "details": {
-                          "type": "object",
-                          "additionalProperties": true
-                        },
+                        "details": { "type": "object", "additionalProperties": true },
                         "requestId": { "type": "string" }
                       }
                     }
@@ -4752,10 +3937,7 @@
                       "properties": {
                         "code": { "type": "string" },
                         "message": { "type": "string" },
-                        "details": {
-                          "type": "object",
-                          "additionalProperties": true
-                        },
+                        "details": { "type": "object", "additionalProperties": true },
                         "requestId": { "type": "string" }
                       }
                     }
@@ -4778,10 +3960,7 @@
                       "properties": {
                         "code": { "type": "string" },
                         "message": { "type": "string" },
-                        "details": {
-                          "type": "object",
-                          "additionalProperties": true
-                        },
+                        "details": { "type": "object", "additionalProperties": true },
                         "requestId": { "type": "string" }
                       }
                     }
@@ -4831,10 +4010,7 @@
                       "properties": {
                         "code": { "type": "string" },
                         "message": { "type": "string" },
-                        "details": {
-                          "type": "object",
-                          "additionalProperties": true
-                        },
+                        "details": { "type": "object", "additionalProperties": true },
                         "requestId": { "type": "string" }
                       }
                     }
@@ -4857,10 +4033,7 @@
                       "properties": {
                         "code": { "type": "string" },
                         "message": { "type": "string" },
-                        "details": {
-                          "type": "object",
-                          "additionalProperties": true
-                        },
+                        "details": { "type": "object", "additionalProperties": true },
                         "requestId": { "type": "string" }
                       }
                     }
@@ -4883,10 +4056,7 @@
                       "properties": {
                         "code": { "type": "string" },
                         "message": { "type": "string" },
-                        "details": {
-                          "type": "object",
-                          "additionalProperties": true
-                        },
+                        "details": { "type": "object", "additionalProperties": true },
                         "requestId": { "type": "string" }
                       }
                     }
@@ -4913,12 +4083,7 @@
       "get": {
         "operationId": "SyncController_conflictDetail",
         "parameters": [
-          {
-            "name": "id",
-            "required": true,
-            "in": "path",
-            "schema": { "type": "string" }
-          }
+          { "name": "id", "required": true, "in": "path", "schema": { "type": "string" } }
         ],
         "responses": { "200": { "description": "" } },
         "tags": ["Sync"]
@@ -4926,12 +4091,7 @@
       "patch": {
         "operationId": "SyncController_resolveConflict",
         "parameters": [
-          {
-            "name": "id",
-            "required": true,
-            "in": "path",
-            "schema": { "type": "string" }
-          }
+          { "name": "id", "required": true, "in": "path", "schema": { "type": "string" } }
         ],
         "responses": { "200": { "description": "" } },
         "tags": ["Sync"]
@@ -4941,24 +4101,9 @@
       "get": {
         "operationId": "InternalSalesReportController_report",
         "parameters": [
-          {
-            "name": "from",
-            "required": true,
-            "in": "query",
-            "schema": { "type": "string" }
-          },
-          {
-            "name": "to",
-            "required": true,
-            "in": "query",
-            "schema": { "type": "string" }
-          },
-          {
-            "name": "locationId",
-            "required": true,
-            "in": "query",
-            "schema": { "type": "string" }
-          }
+          { "name": "from", "required": true, "in": "query", "schema": { "type": "string" } },
+          { "name": "to", "required": true, "in": "query", "schema": { "type": "string" } },
+          { "name": "locationId", "required": true, "in": "query", "schema": { "type": "string" } }
         ],
         "responses": { "200": { "description": "" } },
         "tags": ["InternalSalesReport"]
@@ -5028,10 +4173,7 @@
                         },
                         "locations": {
                           "type": "array",
-                          "items": {
-                            "type": "object",
-                            "additionalProperties": true
-                          }
+                          "items": { "type": "object", "additionalProperties": true }
                         }
                       }
                     },
@@ -5056,10 +4198,7 @@
                       "properties": {
                         "code": { "type": "string" },
                         "message": { "type": "string" },
-                        "details": {
-                          "type": "object",
-                          "additionalProperties": true
-                        },
+                        "details": { "type": "object", "additionalProperties": true },
                         "requestId": { "type": "string" }
                       }
                     }
@@ -5092,12 +4231,7 @@
       "post": {
         "operationId": "OfflineInventoryController_revoke",
         "parameters": [
-          {
-            "name": "id",
-            "required": true,
-            "in": "path",
-            "schema": { "type": "string" }
-          }
+          { "name": "id", "required": true, "in": "path", "schema": { "type": "string" } }
         ],
         "responses": { "201": { "description": "" } },
         "tags": ["OfflineInventory"]
@@ -5129,21 +4263,14 @@
                     "minimum": 0,
                     "maximum": 9007199254740991
                   },
-                  "idempotencyKey": {
-                    "type": "string",
-                    "minLength": 1,
-                    "maxLength": 240
-                  },
+                  "idempotencyKey": { "type": "string", "minLength": 1, "maxLength": 240 },
                   "observations": {
                     "maxItems": 5000,
                     "type": "array",
                     "items": {
                       "type": "object",
                       "properties": {
-                        "epc": {
-                          "type": "string",
-                          "pattern": "^(?:[0-9a-fA-F]{2}){4,64}$"
-                        },
+                        "epc": { "type": "string", "pattern": "^(?:[0-9a-fA-F]{2}){4,64}$" },
                         "classification": { "type": "string", "maxLength": 64 },
                         "firstSeenAt": {
                           "type": "string",
@@ -5206,28 +4333,15 @@
                         "serverRevision"
                       ],
                       "properties": {
-                        "countSessionId": {
-                          "type": "string",
-                          "format": "uuid"
-                        },
+                        "countSessionId": { "type": "string", "format": "uuid" },
                         "status": {
                           "type": "string",
-                          "enum": [
-                            "RECONCILED",
-                            "NEEDS_REVIEW",
-                            "PARTIALLY_RECONCILED"
-                          ]
+                          "enum": ["RECONCILED", "NEEDS_REVIEW", "PARTIALLY_RECONCILED"]
                         },
-                        "safeEpcs": {
-                          "type": "array",
-                          "items": { "type": "string" }
-                        },
+                        "safeEpcs": { "type": "array", "items": { "type": "string" } },
                         "concurrent": {
                           "type": "array",
-                          "items": {
-                            "type": "object",
-                            "additionalProperties": true
-                          }
+                          "items": { "type": "object", "additionalProperties": true }
                         },
                         "serverRevision": { "type": "integer", "minimum": 0 }
                       }
@@ -5253,10 +4367,7 @@
                       "properties": {
                         "code": { "type": "string" },
                         "message": { "type": "string" },
-                        "details": {
-                          "type": "object",
-                          "additionalProperties": true
-                        },
+                        "details": { "type": "object", "additionalProperties": true },
                         "requestId": { "type": "string" }
                       }
                     }
@@ -5279,10 +4390,7 @@
                       "properties": {
                         "code": { "type": "string" },
                         "message": { "type": "string" },
-                        "details": {
-                          "type": "object",
-                          "additionalProperties": true
-                        },
+                        "details": { "type": "object", "additionalProperties": true },
                         "requestId": { "type": "string" }
                       }
                     }
@@ -5309,18 +4417,8 @@
       "get": {
         "operationId": "DevicePluginsController_download",
         "parameters": [
-          {
-            "name": "pluginId",
-            "required": true,
-            "in": "path",
-            "schema": { "type": "string" }
-          },
-          {
-            "name": "version",
-            "required": true,
-            "in": "path",
-            "schema": { "type": "string" }
-          }
+          { "name": "pluginId", "required": true, "in": "path", "schema": { "type": "string" } },
+          { "name": "version", "required": true, "in": "path", "schema": { "type": "string" } }
         ],
         "responses": { "200": { "description": "" } },
         "tags": ["DevicePlugins"]
@@ -5344,18 +4442,8 @@
       "put": {
         "operationId": "DevicePluginsController_uploadArchive",
         "parameters": [
-          {
-            "name": "pluginId",
-            "required": true,
-            "in": "path",
-            "schema": { "type": "string" }
-          },
-          {
-            "name": "version",
-            "required": true,
-            "in": "path",
-            "schema": { "type": "string" }
-          }
+          { "name": "pluginId", "required": true, "in": "path", "schema": { "type": "string" } },
+          { "name": "version", "required": true, "in": "path", "schema": { "type": "string" } }
         ],
         "responses": { "200": { "description": "" } },
         "tags": ["DevicePlugins"]
@@ -5365,18 +4453,8 @@
       "post": {
         "operationId": "DevicePluginsController_publish",
         "parameters": [
-          {
-            "name": "pluginId",
-            "required": true,
-            "in": "path",
-            "schema": { "type": "string" }
-          },
-          {
-            "name": "version",
-            "required": true,
-            "in": "path",
-            "schema": { "type": "string" }
-          }
+          { "name": "pluginId", "required": true, "in": "path", "schema": { "type": "string" } },
+          { "name": "version", "required": true, "in": "path", "schema": { "type": "string" } }
         ],
         "responses": { "201": { "description": "" } },
         "tags": ["DevicePlugins"]
@@ -5386,18 +4464,8 @@
       "post": {
         "operationId": "DevicePluginsController_unpublish",
         "parameters": [
-          {
-            "name": "pluginId",
-            "required": true,
-            "in": "path",
-            "schema": { "type": "string" }
-          },
-          {
-            "name": "version",
-            "required": true,
-            "in": "path",
-            "schema": { "type": "string" }
-          }
+          { "name": "pluginId", "required": true, "in": "path", "schema": { "type": "string" } },
+          { "name": "version", "required": true, "in": "path", "schema": { "type": "string" } }
         ],
         "responses": { "201": { "description": "" } },
         "tags": ["DevicePlugins"]
@@ -5415,12 +4483,7 @@
       "post": {
         "operationId": "ReaderStationController_heartbeat",
         "parameters": [
-          {
-            "name": "id",
-            "required": true,
-            "in": "path",
-            "schema": { "type": "string" }
-          }
+          { "name": "id", "required": true, "in": "path", "schema": { "type": "string" } }
         ],
         "responses": { "201": { "description": "" } },
         "tags": ["ReaderStation"]
@@ -5430,24 +4493,9 @@
       "patch": {
         "operationId": "ReaderStationController_updateLabel",
         "parameters": [
-          {
-            "name": "stationId",
-            "required": true,
-            "in": "path",
-            "schema": { "type": "string" }
-          },
-          {
-            "name": "kind",
-            "required": true,
-            "in": "path",
-            "schema": { "type": "string" }
-          },
-          {
-            "name": "sessionId",
-            "required": true,
-            "in": "path",
-            "schema": { "type": "string" }
-          }
+          { "name": "stationId", "required": true, "in": "path", "schema": { "type": "string" } },
+          { "name": "kind", "required": true, "in": "path", "schema": { "type": "string" } },
+          { "name": "sessionId", "required": true, "in": "path", "schema": { "type": "string" } }
         ],
         "responses": { "200": { "description": "" } },
         "tags": ["ReaderStation"]
@@ -5455,24 +4503,9 @@
       "post": {
         "operationId": "ReaderStationController_saveLabel",
         "parameters": [
-          {
-            "name": "stationId",
-            "required": true,
-            "in": "path",
-            "schema": { "type": "string" }
-          },
-          {
-            "name": "kind",
-            "required": true,
-            "in": "path",
-            "schema": { "type": "string" }
-          },
-          {
-            "name": "sessionId",
-            "required": true,
-            "in": "path",
-            "schema": { "type": "string" }
-          }
+          { "name": "stationId", "required": true, "in": "path", "schema": { "type": "string" } },
+          { "name": "kind", "required": true, "in": "path", "schema": { "type": "string" } },
+          { "name": "sessionId", "required": true, "in": "path", "schema": { "type": "string" } }
         ],
         "responses": { "201": { "description": "" } },
         "tags": ["ReaderStation"]
@@ -5482,24 +4515,9 @@
       "post": {
         "operationId": "ReaderStationController_extend",
         "parameters": [
-          {
-            "name": "stationId",
-            "required": true,
-            "in": "path",
-            "schema": { "type": "string" }
-          },
-          {
-            "name": "kind",
-            "required": true,
-            "in": "path",
-            "schema": { "type": "string" }
-          },
-          {
-            "name": "sessionId",
-            "required": true,
-            "in": "path",
-            "schema": { "type": "string" }
-          }
+          { "name": "stationId", "required": true, "in": "path", "schema": { "type": "string" } },
+          { "name": "kind", "required": true, "in": "path", "schema": { "type": "string" } },
+          { "name": "sessionId", "required": true, "in": "path", "schema": { "type": "string" } }
         ],
         "responses": { "201": { "description": "" } },
         "tags": ["ReaderStation"]
@@ -5533,12 +4551,7 @@
       "get": {
         "operationId": "ReaderStationController_findSession",
         "parameters": [
-          {
-            "name": "id",
-            "required": true,
-            "in": "path",
-            "schema": { "type": "string" }
-          }
+          { "name": "id", "required": true, "in": "path", "schema": { "type": "string" } }
         ],
         "responses": { "200": { "description": "" } },
         "tags": ["ReaderStation"]
@@ -5548,12 +4561,7 @@
       "post": {
         "operationId": "ReaderStationController_cancelFind",
         "parameters": [
-          {
-            "name": "id",
-            "required": true,
-            "in": "path",
-            "schema": { "type": "string" }
-          }
+          { "name": "id", "required": true, "in": "path", "schema": { "type": "string" } }
         ],
         "responses": { "201": { "description": "" } },
         "tags": ["ReaderStation"]
@@ -5563,12 +4571,7 @@
       "post": {
         "operationId": "ReaderStationController_findProximity",
         "parameters": [
-          {
-            "name": "id",
-            "required": true,
-            "in": "path",
-            "schema": { "type": "string" }
-          }
+          { "name": "id", "required": true, "in": "path", "schema": { "type": "string" } }
         ],
         "responses": { "201": { "description": "" } },
         "tags": ["ReaderStation"]
@@ -5578,18 +4581,8 @@
       "post": {
         "operationId": "ReaderStationController_completeFind",
         "parameters": [
-          {
-            "name": "stationId",
-            "required": true,
-            "in": "path",
-            "schema": { "type": "string" }
-          },
-          {
-            "name": "sessionId",
-            "required": true,
-            "in": "path",
-            "schema": { "type": "string" }
-          }
+          { "name": "stationId", "required": true, "in": "path", "schema": { "type": "string" } },
+          { "name": "sessionId", "required": true, "in": "path", "schema": { "type": "string" } }
         ],
         "responses": { "201": { "description": "" } },
         "tags": ["ReaderStation"]
@@ -5599,12 +4592,7 @@
       "post": {
         "operationId": "ReaderStationController_epc",
         "parameters": [
-          {
-            "name": "id",
-            "required": true,
-            "in": "path",
-            "schema": { "type": "string" }
-          }
+          { "name": "id", "required": true, "in": "path", "schema": { "type": "string" } }
         ],
         "responses": { "201": { "description": "" } },
         "tags": ["ReaderStation"]
@@ -5614,12 +4602,7 @@
       "post": {
         "operationId": "ReaderStationController_barcode",
         "parameters": [
-          {
-            "name": "id",
-            "required": true,
-            "in": "path",
-            "schema": { "type": "string" }
-          }
+          { "name": "id", "required": true, "in": "path", "schema": { "type": "string" } }
         ],
         "responses": { "201": { "description": "" } },
         "tags": ["ReaderStation"]
@@ -5629,12 +4612,7 @@
       "get": {
         "operationId": "ReaderStationController_session",
         "parameters": [
-          {
-            "name": "id",
-            "required": true,
-            "in": "path",
-            "schema": { "type": "string" }
-          }
+          { "name": "id", "required": true, "in": "path", "schema": { "type": "string" } }
         ],
         "responses": { "200": { "description": "" } },
         "tags": ["ReaderStation"]
@@ -5644,12 +4622,7 @@
       "post": {
         "operationId": "ReaderStationController_cancel",
         "parameters": [
-          {
-            "name": "id",
-            "required": true,
-            "in": "path",
-            "schema": { "type": "string" }
-          }
+          { "name": "id", "required": true, "in": "path", "schema": { "type": "string" } }
         ],
         "responses": { "201": { "description": "" } },
         "tags": ["ReaderStation"]
@@ -5659,18 +4632,8 @@
       "post": {
         "operationId": "ReaderStationController_abort",
         "parameters": [
-          {
-            "name": "stationId",
-            "required": true,
-            "in": "path",
-            "schema": { "type": "string" }
-          },
-          {
-            "name": "sessionId",
-            "required": true,
-            "in": "path",
-            "schema": { "type": "string" }
-          }
+          { "name": "stationId", "required": true, "in": "path", "schema": { "type": "string" } },
+          { "name": "sessionId", "required": true, "in": "path", "schema": { "type": "string" } }
         ],
         "responses": { "201": { "description": "" } },
         "tags": ["ReaderStation"]
@@ -5688,16 +4651,8 @@
   "components": {
     "securitySchemes": {
       "bearer": { "scheme": "bearer", "bearerFormat": "JWT", "type": "http" },
-      "customerCookie": {
-        "type": "apiKey",
-        "in": "cookie",
-        "name": "__Host-daja_customer"
-      },
-      "staffCookie": {
-        "type": "apiKey",
-        "in": "cookie",
-        "name": "__Host-daja_staff"
-      }
+      "customerCookie": { "type": "apiKey", "in": "cookie", "name": "__Host-daja_customer" },
+      "staffCookie": { "type": "apiKey", "in": "cookie", "name": "__Host-daja_staff" }
     },
     "schemas": {}
   }

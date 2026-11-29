@@ -7,8 +7,7 @@ Korisnik radi Meta podesavanja; kod, red slanja i web priprema su u DAJA projekt
 - Novi nalog: Daja Shop, WABA 1888317035945342, Account status Approved.
 - Broj: +381641262425; Phone Profile ID: 1329253216947689.
 - Broj je povezan sa Cloud API i prikazuje Registered. App DajaShop Poruke
-  (1444767067083457) je uspesno objavljena. API sender ID je potvrdjen kao
-  1329253216947689. Webhook je validiran; messages v27.0 je Subscribed, a novi
+  (1444767067083457) je uspesno objavljena. API sender ID je potvrdjen kao 1329253216947689. Webhook je validiran; messages v27.0 je Subscribed, a novi
   WABA je vratio Successfully subscribed to webhooks.
 - API token, App Secret, verify token, sender broj/ID, Graph v25.0 i zasebni OTP
   HMAC kljuc sacuvani su u Render environment tajnama. Nema tajni u ovom dokumentu.

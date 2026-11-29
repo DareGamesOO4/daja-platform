@@ -20,8 +20,14 @@ export interface NormalizedImportRow {
 }
 
 export class ImportRepository {
-  constructor(private readonly client: Pick<pg.Pool | pg.PoolClient, 'query'>,
-    private readonly importImage?: (url: string, productId: string, index: number) => Promise<string>) {}
+  constructor(
+    private readonly client: Pick<pg.Pool | pg.PoolClient, 'query'>,
+    private readonly importImage?: (
+      url: string,
+      productId: string,
+      index: number
+    ) => Promise<string>
+  ) {}
 
   async createXlsxJob(
     ctx: RequestContext,
@@ -275,7 +281,9 @@ export class ImportRepository {
         const mediaId = await this.importImage(url, productId, index);
         await this.client.query(
           `INSERT INTO product_media (organization_id, product_id, media_asset_id, role, position, is_primary)
-           VALUES ($1,$2,$3,'gallery',$4,$5)`, [ctx.organizationId, productId, mediaId, index, index === 0]);
+           VALUES ($1,$2,$3,'gallery',$4,$5)`,
+          [ctx.organizationId, productId, mediaId, index, index === 0]
+        );
         continue;
       }
       const storageKey = storageKeyFromPublicUrl(url);
@@ -343,7 +351,13 @@ export class ImportRepository {
          storage_key = EXCLUDED.storage_key,
          public_url = EXCLUDED.public_url,
          size_bytes = EXCLUDED.size_bytes`,
-      [ctx.organizationId, mediaId, importedImageMimeType(thumbUrl), storageKeyFromPublicUrl(thumbUrl), thumbUrl]
+      [
+        ctx.organizationId,
+        mediaId,
+        importedImageMimeType(thumbUrl),
+        storageKeyFromPublicUrl(thumbUrl),
+        thumbUrl
+      ]
     );
   }
 

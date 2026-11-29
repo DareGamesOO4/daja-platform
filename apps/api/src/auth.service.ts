@@ -129,14 +129,26 @@ export class AuthService {
     deviceType?: 'rfiddaja_desktop' | 'rfiddaja_mobile' | undefined;
     deviceName?: string | undefined;
   }): Promise<AuthenticatedStaff> {
-    const result = await new TransactionManager(this.database.pool, this.logger).run<AuthenticatedStaff | null>(async (client) => {
+    const result = await new TransactionManager(
+      this.database.pool,
+      this.logger
+    ).run<AuthenticatedStaff | null>(async (client) => {
       const cardResult = await client.query<{
-        id: string; organization_id: string; user_id: string; pin_hash: string; locked_until: Date | null;
-        failed_pin_attempts: number; active: boolean; user_active: boolean;
-      }>(`SELECT c.id, c.organization_id, c.user_id, c.pin_hash, c.locked_until,
+        id: string;
+        organization_id: string;
+        user_id: string;
+        pin_hash: string;
+        locked_until: Date | null;
+        failed_pin_attempts: number;
+        active: boolean;
+        user_active: boolean;
+      }>(
+        `SELECT c.id, c.organization_id, c.user_id, c.pin_hash, c.locked_until,
                  c.failed_pin_attempts, c.active, u.active AS user_active
           FROM staff_nfc_cards c JOIN users u ON u.id = c.user_id AND u.organization_id = c.organization_id
-          WHERE c.card_id = $1 AND c.active AND c.revoked_at IS NULL FOR UPDATE`, [input.cardId]);
+          WHERE c.card_id = $1 AND c.active AND c.revoked_at IS NULL FOR UPDATE`,
+        [input.cardId]
+      );
       const card = cardResult.rows[0];
       if (!card || !card.user_active || (card.locked_until && card.locked_until > new Date())) {
         throw new InvalidCredentialsError();
@@ -146,36 +158,92 @@ export class AuthService {
         await client.query(
           `UPDATE staff_nfc_cards SET failed_pin_attempts = $2,
              locked_until = CASE WHEN $2 >= 5 THEN now() + interval '15 minutes' ELSE NULL END,
-             updated_at = now() WHERE id = $1`, [card.id, attempts]);
+             updated_at = now() WHERE id = $1`,
+          [card.id, attempts]
+        );
         // Commit the failed-attempt counter before reporting invalid credentials.
         return null;
       }
-      await client.query(`UPDATE staff_nfc_cards SET failed_pin_attempts = 0, locked_until = NULL, updated_at = now() WHERE id = $1`, [card.id]);
+      await client.query(
+        `UPDATE staff_nfc_cards SET failed_pin_attempts = 0, locked_until = NULL, updated_at = now() WHERE id = $1`,
+        [card.id]
+      );
       const repo = new AuthRepository(client);
       const familyId = randomUUID();
       const refreshJti = randomUUID();
       const refreshExpiresAt = expiresAt(this.config.REFRESH_TOKEN_TTL_SECONDS);
-      await repo.ensureLoginDevice({ organizationId: card.organization_id, userId: card.user_id, deviceId: input.deviceId, deviceType: input.deviceType, deviceName: input.deviceName, offlineAuthorizationExpiresAt: refreshExpiresAt });
-      const refreshToken = signJwt({ typ: 'refresh' as const, sub: card.user_id, org: card.organization_id, fam: familyId, jti: refreshJti, dev: input.deviceId }, this.config.JWT_REFRESH_SECRET, this.config.REFRESH_TOKEN_TTL_SECONDS);
-      const session = await repo.createSession({ organizationId: card.organization_id, userId: card.user_id, deviceId: input.deviceId, familyId, refreshJti, refreshTokenHash: sha256Hex(refreshToken), expiresAt: refreshExpiresAt });
-      const principal = await repo.buildPrincipal({ organizationId: card.organization_id, userId: card.user_id, deviceId: input.deviceId, sessionFamilyId: familyId, sessionId: session.id });
-      await repo.auditAuthEvent({ organizationId: card.organization_id, userId: card.user_id, deviceId: input.deviceId, sessionId: session.id, operation: 'auth.nfc_card_login', requestId: createRequestId(), correlationId: createRequestId(), payload: { cardId: input.cardId } });
+      await repo.ensureLoginDevice({
+        organizationId: card.organization_id,
+        userId: card.user_id,
+        deviceId: input.deviceId,
+        deviceType: input.deviceType,
+        deviceName: input.deviceName,
+        offlineAuthorizationExpiresAt: refreshExpiresAt
+      });
+      const refreshToken = signJwt(
+        {
+          typ: 'refresh' as const,
+          sub: card.user_id,
+          org: card.organization_id,
+          fam: familyId,
+          jti: refreshJti,
+          dev: input.deviceId
+        },
+        this.config.JWT_REFRESH_SECRET,
+        this.config.REFRESH_TOKEN_TTL_SECONDS
+      );
+      const session = await repo.createSession({
+        organizationId: card.organization_id,
+        userId: card.user_id,
+        deviceId: input.deviceId,
+        familyId,
+        refreshJti,
+        refreshTokenHash: sha256Hex(refreshToken),
+        expiresAt: refreshExpiresAt
+      });
+      const principal = await repo.buildPrincipal({
+        organizationId: card.organization_id,
+        userId: card.user_id,
+        deviceId: input.deviceId,
+        sessionFamilyId: familyId,
+        sessionId: session.id
+      });
+      await repo.auditAuthEvent({
+        organizationId: card.organization_id,
+        userId: card.user_id,
+        deviceId: input.deviceId,
+        sessionId: session.id,
+        operation: 'auth.nfc_card_login',
+        requestId: createRequestId(),
+        correlationId: createRequestId(),
+        payload: { cardId: input.cardId }
+      });
       return { principal, tokens: this.issueTokenPair(principal, refreshToken) };
     });
     if (!result) throw new InvalidCredentialsError();
     return result;
   }
 
-  async identifyNfcCard(input: { cardId: string }): Promise<{ recognized: boolean; displayName?: string }> {
+  async identifyNfcCard(input: {
+    cardId: string;
+  }): Promise<{ recognized: boolean; displayName?: string }> {
     const result = await this.database.pool.query<{ display_name: string }>(
       `SELECT u.display_name FROM staff_nfc_cards c JOIN users u ON u.id = c.user_id
-       WHERE c.card_id = $1 AND c.active AND c.revoked_at IS NULL AND u.active LIMIT 1`, [input.cardId]
+       WHERE c.card_id = $1 AND c.active AND c.revoked_at IS NULL AND u.active LIMIT 1`,
+      [input.cardId]
     );
     const user = result.rows[0];
     return user ? { recognized: true, displayName: user.display_name } : { recognized: false };
   }
 
-  async bindNfcCard(input: { organizationId: string; actorUserId?: string | undefined; deviceId?: string | undefined; userEmail: string; cardId: string; pin: string }): Promise<void> {
+  async bindNfcCard(input: {
+    organizationId: string;
+    actorUserId?: string | undefined;
+    deviceId?: string | undefined;
+    userEmail: string;
+    cardId: string;
+    pin: string;
+  }): Promise<void> {
     const pinHash = await hash(input.pin, { type: argon2id });
     await new TransactionManager(this.database.pool, this.logger).run(async (client) => {
       const user = await client.query<{ id: string }>(
@@ -184,7 +252,10 @@ export class AuthService {
       );
       if (user.rowCount !== 1) throw new ResourceNotFoundError('aktivan korisnik sa tom e-adresom');
       const userId = user.rows[0]!.id;
-      const occupied = await client.query<{ id: string; user_id: string }>(`SELECT id, user_id FROM staff_nfc_cards WHERE card_id = $1 FOR UPDATE`, [input.cardId]);
+      const occupied = await client.query<{ id: string; user_id: string }>(
+        `SELECT id, user_id FROM staff_nfc_cards WHERE card_id = $1 FOR UPDATE`,
+        [input.cardId]
+      );
       if (occupied.rowCount && occupied.rows[0]?.user_id !== userId) {
         throw new ResourceConflictError('Kartica je već povezana sa drugim korisnikom.');
       }
@@ -198,8 +269,14 @@ export class AuthService {
         );
         return;
       }
-      await client.query(`UPDATE staff_nfc_cards SET active = false, revoked_at = now(), updated_at = now() WHERE organization_id = $1 AND user_id = $2 AND active AND revoked_at IS NULL`, [input.organizationId, userId]);
-      await client.query(`INSERT INTO staff_nfc_cards (organization_id, user_id, card_id, pin_hash) VALUES ($1, $2, $3, $4)`, [input.organizationId, userId, input.cardId, pinHash]);
+      await client.query(
+        `UPDATE staff_nfc_cards SET active = false, revoked_at = now(), updated_at = now() WHERE organization_id = $1 AND user_id = $2 AND active AND revoked_at IS NULL`,
+        [input.organizationId, userId]
+      );
+      await client.query(
+        `INSERT INTO staff_nfc_cards (organization_id, user_id, card_id, pin_hash) VALUES ($1, $2, $3, $4)`,
+        [input.organizationId, userId, input.cardId, pinHash]
+      );
     });
   }
 
@@ -210,12 +287,22 @@ export class AuthService {
    */
   async canCreateStorefrontStaffSession(customer: CustomerPrincipal): Promise<boolean> {
     const email = customer.email?.trim().toLowerCase();
-    if (!email || customer.authMethod !== 'google' || !await this.hasStorefrontGoogleIdentity(this.database.pool, customer)) return false;
-    return this.storefrontAdminEmails().includes(email) ||
-      Boolean(await this.storefrontContributor(this.database.pool, customer.organizationId, email));
+    if (
+      !email ||
+      customer.authMethod !== 'google' ||
+      !(await this.hasStorefrontGoogleIdentity(this.database.pool, customer))
+    )
+      return false;
+    return (
+      this.storefrontAdminEmails().includes(email) ||
+      Boolean(await this.storefrontContributor(this.database.pool, customer.organizationId, email))
+    );
   }
 
-  private async hasStorefrontGoogleIdentity(client: Pick<DbClient, 'query'>, customer: CustomerPrincipal): Promise<boolean> {
+  private async hasStorefrontGoogleIdentity(
+    client: Pick<DbClient, 'query'>,
+    customer: CustomerPrincipal
+  ): Promise<boolean> {
     const { rowCount } = await client.query(
       `SELECT 1 FROM customer_identities
        WHERE organization_id = $1 AND customer_id = $2 AND provider = 'google' AND active
@@ -225,7 +312,11 @@ export class AuthService {
     return rowCount === 1;
   }
 
-  private async storefrontContributor(client: Pick<DbClient, 'query'>, organizationId: string, email: string) {
+  private async storefrontContributor(
+    client: Pick<DbClient, 'query'>,
+    organizationId: string,
+    email: string
+  ) {
     const { rows } = await client.query<{ id: string; organizationId: string }>(
       `SELECT u.id, u.organization_id AS "organizationId"
        FROM users u
@@ -251,7 +342,7 @@ export class AuthService {
     }
 
     return new TransactionManager(this.database.pool, this.logger).run(async (client) => {
-      if (!await this.hasStorefrontGoogleIdentity(client, input.customer)) {
+      if (!(await this.hasStorefrontGoogleIdentity(client, input.customer))) {
         throw new PermissionDeniedError('admin.google_identity');
       }
       const user = this.storefrontAdminEmails().includes(email)
@@ -267,9 +358,11 @@ export class AuthService {
       const refreshJti = randomUUID();
       // Browser staff access is bound to the parent session and short-lived.
       // Native Google grants create a standalone, device-bound refresh session.
-      const refreshExpiresAt = expiresAt(input.customer.sessionId
-        ? Math.min(this.config.ACCESS_TOKEN_TTL_SECONDS, 900)
-        : this.config.REFRESH_TOKEN_TTL_SECONDS);
+      const refreshExpiresAt = expiresAt(
+        input.customer.sessionId
+          ? Math.min(this.config.ACCESS_TOKEN_TTL_SECONDS, 900)
+          : this.config.REFRESH_TOKEN_TTL_SECONDS
+      );
       await repo.ensureLoginDevice({
         organizationId: user.organizationId,
         userId: user.id,
@@ -316,7 +409,14 @@ export class AuthService {
       });
       // Desktop grants have no storefront session. Web sessions remain bound to
       // their actual customer family, including after customer token rotation.
-      return { principal, tokens: this.issueTokenPair(principal, refreshToken, input.customer.sessionId ? input.customer : undefined) };
+      return {
+        principal,
+        tokens: this.issueTokenPair(
+          principal,
+          refreshToken,
+          input.customer.sessionId ? input.customer : undefined
+        )
+      };
     });
   }
 
@@ -327,51 +427,57 @@ export class AuthService {
     if (!familyId || !deviceId) {
       throw new InvalidTokenError();
     }
-    return new TransactionManager(this.database.pool, this.logger).run(async (client) => {
-      const repo = new AuthRepository(client);
-      const current = await repo.findActiveRefreshSession({
-        organizationId: payload.org,
-        userId: payload.sub,
-        deviceId,
-        familyId,
-        refreshJti: payload.jti,
-        refreshTokenHash: sha256Hex(input.refreshToken)
+    return new TransactionManager(this.database.pool, this.logger)
+      .run(async (client) => {
+        const repo = new AuthRepository(client);
+        const current = await repo.findActiveRefreshSession({
+          organizationId: payload.org,
+          userId: payload.sub,
+          deviceId,
+          familyId,
+          refreshJti: payload.jti,
+          refreshTokenHash: sha256Hex(input.refreshToken)
+        });
+        const replacementJti = randomUUID();
+        const refreshToken = signJwt(
+          {
+            typ: 'refresh',
+            sub: payload.sub,
+            org: payload.org,
+            fam: familyId,
+            jti: replacementJti,
+            dev: deviceId
+          },
+          this.config.JWT_REFRESH_SECRET,
+          this.config.REFRESH_TOKEN_TTL_SECONDS
+        );
+        const replacement = await repo.rotateRefreshSession({
+          sessionId: current.id,
+          replacementRefreshTokenHash: sha256Hex(refreshToken),
+          replacementRefreshJti: replacementJti,
+          expiresAt: expiresAt(this.config.REFRESH_TOKEN_TTL_SECONDS)
+        });
+        const principal = await repo.buildPrincipal({
+          organizationId: payload.org,
+          userId: payload.sub,
+          deviceId,
+          sessionFamilyId: familyId,
+          sessionId: replacement.id
+        });
+        return { principal, tokens: this.issueTokenPair(principal, refreshToken) };
+      })
+      .catch(async (error: unknown) => {
+        // The failed refresh transaction rolls back. Persist family revocation
+        // separately, otherwise replay detection silently rolls back with it.
+        if (error instanceof InvalidTokenError) {
+          await new AuthRepository(this.database.pool).revokeSessionFamily(
+            payload.org,
+            familyId,
+            'refresh_reuse_detected'
+          );
+        }
+        throw error;
       });
-      const replacementJti = randomUUID();
-      const refreshToken = signJwt(
-        {
-          typ: 'refresh',
-          sub: payload.sub,
-          org: payload.org,
-          fam: familyId,
-          jti: replacementJti,
-          dev: deviceId
-        },
-        this.config.JWT_REFRESH_SECRET,
-        this.config.REFRESH_TOKEN_TTL_SECONDS
-      );
-      const replacement = await repo.rotateRefreshSession({
-        sessionId: current.id,
-        replacementRefreshTokenHash: sha256Hex(refreshToken),
-        replacementRefreshJti: replacementJti,
-        expiresAt: expiresAt(this.config.REFRESH_TOKEN_TTL_SECONDS)
-      });
-      const principal = await repo.buildPrincipal({
-        organizationId: payload.org,
-        userId: payload.sub,
-        deviceId,
-        sessionFamilyId: familyId,
-        sessionId: replacement.id
-      });
-      return { principal, tokens: this.issueTokenPair(principal, refreshToken) };
-    }).catch(async (error: unknown) => {
-      // The failed refresh transaction rolls back. Persist family revocation
-      // separately, otherwise replay detection silently rolls back with it.
-      if (error instanceof InvalidTokenError) {
-        await new AuthRepository(this.database.pool).revokeSessionFamily(payload.org, familyId, 'refresh_reuse_detected');
-      }
-      throw error;
-    });
   }
 
   async logout(ctx: RequestContext): Promise<void> {
@@ -393,13 +499,20 @@ export class AuthService {
       throw new PermissionDeniedError('device.match');
     }
     if (payload.parentCustomerId !== undefined || payload.parentCustomerFamilyId !== undefined) {
-      if (typeof payload.parentCustomerId !== 'string' || typeof payload.parentCustomerFamilyId !== 'string') throw new InvalidTokenError();
+      if (
+        typeof payload.parentCustomerId !== 'string' ||
+        typeof payload.parentCustomerFamilyId !== 'string'
+      )
+        throw new InvalidTokenError();
       // Reject previously issued admin tokens that did not bind Google session provenance.
       if (payload.parentCustomerAuthMethod !== 'google') throw new InvalidTokenError();
-      const parent = await this.database.pool.query(`SELECT 1 FROM customer_sessions
+      const parent = await this.database.pool.query(
+        `SELECT 1 FROM customer_sessions
         WHERE organization_id=$1 AND customer_id=$2 AND family_id=$3 AND revoked_at IS NULL AND expires_at>now() LIMIT 1`,
-      [payload.org, payload.parentCustomerId, payload.parentCustomerFamilyId]);
-      if (!parent.rowCount) throw new InvalidTokenError('Parent customer session is no longer active');
+        [payload.org, payload.parentCustomerId, payload.parentCustomerFamilyId]
+      );
+      if (!parent.rowCount)
+        throw new InvalidTokenError('Parent customer session is no longer active');
     }
     const repo = new AuthRepository(this.database.pool);
     if (typeof payload.sid === 'string') {
@@ -446,7 +559,11 @@ export class AuthService {
     return hash(password, { type: argon2id });
   }
 
-  private issueTokenPair(principal: StaffPrincipal, refreshToken: string, parent?: CustomerPrincipal): TokenPair {
+  private issueTokenPair(
+    principal: StaffPrincipal,
+    refreshToken: string,
+    parent?: CustomerPrincipal
+  ): TokenPair {
     const accessToken = signJwt(
       {
         typ: 'access',
@@ -456,7 +573,13 @@ export class AuthService {
         jti: randomUUID(),
         dev: principal.deviceId,
         sid: principal.sessionId,
-        ...(parent ? { parentCustomerId: parent.customerId, parentCustomerFamilyId: parent.sessionFamilyId, parentCustomerAuthMethod: parent.authMethod } : {})
+        ...(parent
+          ? {
+              parentCustomerId: parent.customerId,
+              parentCustomerFamilyId: parent.sessionFamilyId,
+              parentCustomerAuthMethod: parent.authMethod
+            }
+          : {})
       },
       this.config.JWT_ACCESS_SECRET,
       Math.min(this.config.ACCESS_TOKEN_TTL_SECONDS, 900)

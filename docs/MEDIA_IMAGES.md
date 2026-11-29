@@ -67,10 +67,10 @@
 
 Od 01.11.2026. svaki novi unos fotografije pravi četiri fajla iz istog ulaza:
 
-| Format | Velika | Mala | Kvalitet |
-|---|---|---|---|
-| AVIF | do 2048 × 2048 px | do 512 px širine | 65 za obe |
-| WebP | do 2048 × 2048 px | do 512 px širine | 75 za obe |
+| Format | Velika            | Mala             | Kvalitet  |
+| ------ | ----------------- | ---------------- | --------- |
+| AVIF   | do 2048 × 2048 px | do 512 px širine | 65 za obe |
+| WebP   | do 2048 × 2048 px | do 512 px širine | 75 za obe |
 
 Proporcije ostaju iste, manje slike se ne uvećavaju. Sharp effort je 4; WebP
 koristi smartSubsample. EXIF, IPTC, XMP i ostali izvorni metapodaci ne kopiraju se.

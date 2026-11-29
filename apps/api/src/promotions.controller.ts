@@ -53,16 +53,26 @@ const promotionInputSchema = z.object({
   minCustomerOrderCount: z.coerce.number().int().min(0).max(1_000_000).nullable().optional(),
   maxCustomerOrderCount: z.coerce.number().int().min(0).max(1_000_000).nullable().optional(),
   minCustomerLifetimeSpend: z.coerce.number().finite().min(0).max(10_000_000).nullable().optional(),
-  allowedShippingMethods: z.array(z.enum(['courier', 'pickup'])).max(2).default([]),
-  allowedPaymentMethods: z.array(z.enum(['cod', 'pickup'])).max(2).default([]),
-  productRules: z.object({
-    include: scopeSchema.default(emptyScopeDefault),
-    exclude: scopeSchema.default(emptyScopeDefault)
-  }).default({ include: emptyScopeDefault, exclude: emptyScopeDefault }),
-  customerTargets: z.object({
-    include: idListSchema,
-    exclude: idListSchema
-  }).default({ include: [], exclude: [] })
+  allowedShippingMethods: z
+    .array(z.enum(['courier', 'pickup']))
+    .max(2)
+    .default([]),
+  allowedPaymentMethods: z
+    .array(z.enum(['cod', 'pickup']))
+    .max(2)
+    .default([]),
+  productRules: z
+    .object({
+      include: scopeSchema.default(emptyScopeDefault),
+      exclude: scopeSchema.default(emptyScopeDefault)
+    })
+    .default({ include: emptyScopeDefault, exclude: emptyScopeDefault }),
+  customerTargets: z
+    .object({
+      include: idListSchema,
+      exclude: idListSchema
+    })
+    .default({ include: [], exclude: [] })
 });
 
 const audienceQuerySchema = z.object({
@@ -115,7 +125,11 @@ export class PromotionsAdminController {
   duplicate(@Req() request: Request, @Param('id') id: string) {
     const ctx = resolveRequestContext(request);
     requirePermission(ctx, 'promotions.write');
-    return this.promotions.duplicate(ctx.organizationId, ctx.userId, parseWithSchema(uuidSchema, id));
+    return this.promotions.duplicate(
+      ctx.organizationId,
+      ctx.userId,
+      parseWithSchema(uuidSchema, id)
+    );
   }
 
   @Delete(':id')

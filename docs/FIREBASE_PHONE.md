@@ -56,6 +56,7 @@ Builds: web production build and API/worker TypeScript build passed. No tests,
 SMS, physical handset verification or deployment-completion checks were run.
 
 References:
+
 - https://firebase.google.com/docs/auth/web/phone-auth
 - https://firebase.google.com/docs/auth/admin/verify-id-tokens
 - https://firebase.google.com/docs/auth/limits

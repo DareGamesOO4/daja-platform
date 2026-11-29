@@ -108,8 +108,7 @@ export class InventoryRepository {
     );
     const currentBalance = existing.rows[0];
     const current = currentBalance?.quantity ?? 0;
-    const zoneId =
-      input.zoneId !== undefined ? input.zoneId : (currentBalance?.zoneId ?? null);
+    const zoneId = input.zoneId !== undefined ? input.zoneId : (currentBalance?.zoneId ?? null);
     // Selecting another zone without choosing a shelf must not retain a shelf
     // that belongs to the previous zone.
     const binId =

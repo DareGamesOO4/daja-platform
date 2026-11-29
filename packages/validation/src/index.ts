@@ -74,7 +74,13 @@ export const syncPushSchema = z.object({
 export const attributesSchema = z
   // Storefront translations and import provenance are internal attributes.
   // Keep ordinary specification keys normalized and reserve these two keys.
-  .record(z.union([z.string().regex(/^[a-z0-9]+(?:_[a-z0-9]+)*$/), z.enum(['_translations', '_catalog_import'])]), z.unknown())
+  .record(
+    z.union([
+      z.string().regex(/^[a-z0-9]+(?:_[a-z0-9]+)*$/),
+      z.enum(['_translations', '_catalog_import'])
+    ]),
+    z.unknown()
+  )
   .default({})
   .superRefine((value, ctx) => {
     const encoded = JSON.stringify(value);

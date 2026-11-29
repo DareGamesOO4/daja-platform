@@ -8,11 +8,18 @@ import { DATABASE, LOGGER } from './tokens.js';
 export class PrivacyRetentionService implements OnModuleInit, OnModuleDestroy {
   private timer: ReturnType<typeof setTimeout> | undefined;
   private stopped = false;
-  constructor(@Inject(DATABASE) private readonly database: Database,
-    @Inject(LOGGER) private readonly logger: Logger) {}
+  constructor(
+    @Inject(DATABASE) private readonly database: Database,
+    @Inject(LOGGER) private readonly logger: Logger
+  ) {}
 
-  onModuleInit() { this.schedule(60_000); }
-  onModuleDestroy() { this.stopped = true; if (this.timer) clearTimeout(this.timer); }
+  onModuleInit() {
+    this.schedule(60_000);
+  }
+  onModuleDestroy() {
+    this.stopped = true;
+    if (this.timer) clearTimeout(this.timer);
+  }
   private schedule(delay = 60 * 60_000) {
     if (this.stopped) return;
     this.timer = setTimeout(() => void this.clean(), delay);
@@ -25,7 +32,8 @@ export class PrivacyRetentionService implements OnModuleInit, OnModuleDestroy {
       await client.query('BEGIN');
       await client.query("SET LOCAL statement_timeout = '5s'");
       const lock = await client.query<{ locked: boolean }>(
-        "SELECT pg_try_advisory_xact_lock(hashtextextended('privacy-retention-v1', 0)) AS locked");
+        "SELECT pg_try_advisory_xact_lock(hashtextextended('privacy-retention-v1', 0)) AS locked"
+      );
       if (lock.rows[0]?.locked) {
         // Keep evidence content unchanged. Closing an older grant's retention
         // window does not erase evidence of a later, separate opt-in.

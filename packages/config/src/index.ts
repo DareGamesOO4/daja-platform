@@ -8,8 +8,14 @@ const envSchema = z.object({
   TRUST_PROXY_HOPS: z.coerce.number().int().min(0).max(5).default(1),
   EDGE_SHARED_SECRET: z.string().default(''),
   EDGE_ENFORCEMENT: z.enum(['off', 'observe', 'enforce']).default('off'),
-  PUBLIC_CATALOG_CACHE_V2: z.enum(['true', 'false']).default('true').transform(value => value === 'true'),
-  BROWSER_SESSIONS_ENABLED: z.enum(['true', 'false']).default('false').transform(value => value === 'true'),
+  PUBLIC_CATALOG_CACHE_V2: z
+    .enum(['true', 'false'])
+    .default('true')
+    .transform((value) => value === 'true'),
+  BROWSER_SESSIONS_ENABLED: z
+    .enum(['true', 'false'])
+    .default('false')
+    .transform((value) => value === 'true'),
   DATABASE_URL: z.string().url(),
   MIGRATION_DATABASE_URL: optionalPreparedSecret,
   REDIS_URL: z.string().url(),
@@ -44,7 +50,10 @@ const envSchema = z.object({
   R2_SECRET_ACCESS_KEY: optionalPreparedSecret,
   R2_ENDPOINT: optionalPreparedSecret,
   MEDIA_PUBLIC_BASE_URL: optionalPreparedSecret,
-  MEDIA_LOCAL_WORKER_TOKEN_HASH: z.string().regex(/^(?:[a-f0-9]{64})?$/).default(''),
+  MEDIA_LOCAL_WORKER_TOKEN_HASH: z
+    .string()
+    .regex(/^(?:[a-f0-9]{64})?$/)
+    .default(''),
   PUBLIC_ORGANIZATION_ID: optionalPreparedSecret,
   FIRESTORE_SERVICE_ACCOUNT_JSON: optionalPreparedSecret,
   FIRESTORE_PROJECT_ID: optionalPreparedSecret,
@@ -65,37 +74,110 @@ const envSchema = z.object({
   FIREBASE_EMAIL_SECRET: optionalPreparedSecret,
   CONTACT_NOTIFICATION_EMAIL: z.string().email().default('cvelenis42@yahoo.com'),
   ORDER_NOTIFICATION_EMAILS: optionalPreparedSecret,
-  WHATSAPP_OTP_ENABLED: z.enum(['true', 'false']).default('false').transform(value => value === 'true'),
-  WHATSAPP_OTP_TEMPLATES_APPROVED: z.enum(['true', 'false']).default('false').transform(value => value === 'true'),
+  WHATSAPP_OTP_ENABLED: z
+    .enum(['true', 'false'])
+    .default('false')
+    .transform((value) => value === 'true'),
+  WHATSAPP_OTP_TEMPLATES_APPROVED: z
+    .enum(['true', 'false'])
+    .default('false')
+    .transform((value) => value === 'true'),
   WHATSAPP_ACCESS_TOKEN: optionalPreparedSecret,
   WHATSAPP_PHONE_NUMBER_ID: z.string().regex(/^\d*$/).default(''),
-  WHATSAPP_GRAPH_API_VERSION: z.string().regex(/^(v\d+\.0)?$/).default(''),
-  WHATSAPP_OTP_TEMPLATE_NAME: z.string().regex(/^[a-z0-9_]+$/).default('daja_verification_v1'),
+  WHATSAPP_GRAPH_API_VERSION: z
+    .string()
+    .regex(/^(v\d+\.0)?$/)
+    .default(''),
+  WHATSAPP_OTP_TEMPLATE_NAME: z
+    .string()
+    .regex(/^[a-z0-9_]+$/)
+    .default('daja_verification_v1'),
   WHATSAPP_OTP_SECRET: optionalPreparedSecret,
   WHATSAPP_OTP_DAILY_LIMIT: z.coerce.number().int().min(1).max(10000).default(100),
-  WHATSAPP_NOTIFICATIONS_ENABLED: z.enum(['true', 'false']).default('false').transform(value => value === 'true'),
-  WHATSAPP_NOTIFICATION_TEMPLATES_APPROVED: z.enum(['true', 'false']).default('false').transform(value => value === 'true'),
-  WHATSAPP_RETENTION_APPROVED: z.enum(['true', 'false']).default('false').transform(value => value === 'true'),
+  WHATSAPP_NOTIFICATIONS_ENABLED: z
+    .enum(['true', 'false'])
+    .default('false')
+    .transform((value) => value === 'true'),
+  WHATSAPP_NOTIFICATION_TEMPLATES_APPROVED: z
+    .enum(['true', 'false'])
+    .default('false')
+    .transform((value) => value === 'true'),
+  WHATSAPP_RETENTION_APPROVED: z
+    .enum(['true', 'false'])
+    .default('false')
+    .transform((value) => value === 'true'),
   WHATSAPP_RETENTION_HMAC_KEY: optionalPreparedSecret,
-  WHATSAPP_STOCK_ALERTS_ENABLED: z.enum(['true', 'false']).default('false').transform(value => value === 'true'),
-  WHATSAPP_BUSINESS_PHONE: z.string().regex(/^(\+[1-9]\d{7,14})?$/).default(''),
-  WHATSAPP_ORDER_ALERT_PHONE: z.string().trim().regex(/^(\+[1-9]\d{7,14})?$/).default(''),
-  WHATSAPP_ORDER_ALERT_TEMPLATE: z.string().trim().regex(/^[a-z0-9_]{1,512}$/).default('daja_nova_porudzbina'),
-  WHATSAPP_ORDER_ALERT_LANGUAGE: z.string().trim().regex(/^[a-z]{2,3}(?:_[A-Z]{2})?$/).default('sr'),
-  WHATSAPP_CONTACT_ALERT_ENABLED: z.enum(['true', 'false']).default('false').transform(value => value === 'true'),
-  WHATSAPP_STUDIO_ALERT_ENABLED: z.enum(['true', 'false']).default('false').transform(value => value === 'true'),
-  WHATSAPP_STUDIO_ALERT_PHONE: z.string().trim().regex(/^(\+[1-9]\d{7,14})?$/).default(''),
-  WHATSAPP_WISHLIST_PRICE_COUPONS_ENABLED: z.enum(['true', 'false']).default('false').transform(value => value === 'true'),
-  WHATSAPP_WISHLIST_PRICE_COUPON_TEMPLATE_APPROVED: z.enum(['true', 'false']).default('false').transform(value => value === 'true'),
+  WHATSAPP_STOCK_ALERTS_ENABLED: z
+    .enum(['true', 'false'])
+    .default('false')
+    .transform((value) => value === 'true'),
+  WHATSAPP_BUSINESS_PHONE: z
+    .string()
+    .regex(/^(\+[1-9]\d{7,14})?$/)
+    .default(''),
+  WHATSAPP_ORDER_ALERT_PHONE: z
+    .string()
+    .trim()
+    .regex(/^(\+[1-9]\d{7,14})?$/)
+    .default(''),
+  WHATSAPP_ORDER_ALERT_TEMPLATE: z
+    .string()
+    .trim()
+    .regex(/^[a-z0-9_]{1,512}$/)
+    .default('daja_nova_porudzbina'),
+  WHATSAPP_ORDER_ALERT_LANGUAGE: z
+    .string()
+    .trim()
+    .regex(/^[a-z]{2,3}(?:_[A-Z]{2})?$/)
+    .default('sr'),
+  WHATSAPP_CONTACT_ALERT_ENABLED: z
+    .enum(['true', 'false'])
+    .default('false')
+    .transform((value) => value === 'true'),
+  WHATSAPP_STUDIO_ALERT_ENABLED: z
+    .enum(['true', 'false'])
+    .default('false')
+    .transform((value) => value === 'true'),
+  WHATSAPP_STUDIO_ALERT_PHONE: z
+    .string()
+    .trim()
+    .regex(/^(\+[1-9]\d{7,14})?$/)
+    .default(''),
+  WHATSAPP_WISHLIST_PRICE_COUPONS_ENABLED: z
+    .enum(['true', 'false'])
+    .default('false')
+    .transform((value) => value === 'true'),
+  WHATSAPP_WISHLIST_PRICE_COUPON_TEMPLATE_APPROVED: z
+    .enum(['true', 'false'])
+    .default('false')
+    .transform((value) => value === 'true'),
   WHATSAPP_APP_SECRET: optionalPreparedSecret,
   WHATSAPP_WEBHOOK_VERIFY_TOKEN: optionalPreparedSecret,
-  WHATSAPP_NEWSLETTER_TEMPLATE: z.string().regex(/^[a-z0-9_]+$/).default('daja_newsletter_v1'),
-  WHATSAPP_PRICE_TEMPLATE: z.string().regex(/^[a-z0-9_]+$/).default('daja_price_change_v1'),
-  WHATSAPP_PRICE_CHANGE_V2_APPROVED: z.enum(['true', 'false']).default('false').transform(value => value === 'true'),
-  WHATSAPP_SALE_START_TEMPLATE_APPROVED: z.enum(['true', 'false']).default('false').transform(value => value === 'true'),
-  WHATSAPP_STOCK_TEMPLATE: z.string().regex(/^[a-z0-9_]+$/).default('daja_back_in_stock_v1'),
+  WHATSAPP_NEWSLETTER_TEMPLATE: z
+    .string()
+    .regex(/^[a-z0-9_]+$/)
+    .default('daja_newsletter_v1'),
+  WHATSAPP_PRICE_TEMPLATE: z
+    .string()
+    .regex(/^[a-z0-9_]+$/)
+    .default('daja_price_change_v1'),
+  WHATSAPP_PRICE_CHANGE_V2_APPROVED: z
+    .enum(['true', 'false'])
+    .default('false')
+    .transform((value) => value === 'true'),
+  WHATSAPP_SALE_START_TEMPLATE_APPROVED: z
+    .enum(['true', 'false'])
+    .default('false')
+    .transform((value) => value === 'true'),
+  WHATSAPP_STOCK_TEMPLATE: z
+    .string()
+    .regex(/^[a-z0-9_]+$/)
+    .default('daja_back_in_stock_v1'),
   WHATSAPP_NOTIFICATION_DAILY_LIMIT: z.coerce.number().int().min(1).max(10000).default(100),
-  FIREBASE_PHONE_ENABLED: z.enum(['true', 'false']).default('false').transform(value => value === 'true'),
+  FIREBASE_PHONE_ENABLED: z
+    .enum(['true', 'false'])
+    .default('false')
+    .transform((value) => value === 'true'),
   FIREBASE_PHONE_PROJECT_ID: z.string().default(''),
   FIREBASE_PHONE_API_KEY: z.string().default(''),
   FIREBASE_PHONE_APP_ID: z.string().default(''),
@@ -108,9 +190,9 @@ const envSchema = z.object({
   STOREFRONT_RETURN_DAYS: z.coerce.number().int().min(0).default(14),
   // Comma-separated email allowlist. These storefront customers may exchange a
   // verified customer session for a real staff/admin session.
-  STOREFRONT_ADMIN_EMAILS: optionalPreparedSecret
-  ,OFFLINE_PACKAGE_SIGNING_PRIVATE_KEY: optionalPreparedSecret
-  ,OFFLINE_LEASE_SIGNING_PRIVATE_KEY: optionalPreparedSecret
+  STOREFRONT_ADMIN_EMAILS: optionalPreparedSecret,
+  OFFLINE_PACKAGE_SIGNING_PRIVATE_KEY: optionalPreparedSecret,
+  OFFLINE_LEASE_SIGNING_PRIVATE_KEY: optionalPreparedSecret
 });
 
 export type AppConfig = z.infer<typeof envSchema>;
@@ -121,7 +203,8 @@ export function rawEmailAddress(value: string): string {
 }
 
 export function orderNotificationRecipients(config: AppConfig): string[] {
-  const value = config.ORDER_NOTIFICATION_EMAILS || config.SES_REPLY_TO_EMAIL || config.STOREFRONT_ADMIN_EMAILS;
+  const value =
+    config.ORDER_NOTIFICATION_EMAILS || config.SES_REPLY_TO_EMAIL || config.STOREFRONT_ADMIN_EMAILS;
   return value.split(',').map(rawEmailAddress).filter(Boolean);
 }
 
@@ -132,7 +215,12 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     throw new Error(`Invalid environment configuration: ${details.join('; ')}`);
   }
 
-  if ((parsed.data.EDGE_ENFORCEMENT === 'enforce' || parsed.data.BROWSER_SESSIONS_ENABLED)
-    && parsed.data.EDGE_SHARED_SECRET.length < 32) throw new Error('EDGE_SHARED_SECRET must be configured before enabling edge enforcement or browser sessions');
+  if (
+    (parsed.data.EDGE_ENFORCEMENT === 'enforce' || parsed.data.BROWSER_SESSIONS_ENABLED) &&
+    parsed.data.EDGE_SHARED_SECRET.length < 32
+  )
+    throw new Error(
+      'EDGE_SHARED_SECRET must be configured before enabling edge enforcement or browser sessions'
+    );
   return parsed.data;
 }

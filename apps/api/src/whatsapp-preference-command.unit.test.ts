@@ -23,10 +23,17 @@ describe('WhatsApp opt-out commands', () => {
   });
 
   it('accepts a page number for long lists', () => {
-    expect(whatsappPreferenceCommand('moji satovi 2')).toEqual({ kind: 'list', page: 2, english: false });
+    expect(whatsappPreferenceCommand('moji satovi 2')).toEqual({
+      kind: 'list',
+      page: 2,
+      english: false
+    });
   });
 
-  it.each(['stopwatch', 'STOP SAT 0', 'STOP SAT 1042 1043', 'STOP CENE DANAS'])('does not act on %s', text => {
-    expect(whatsappPreferenceCommand(text)).toBeUndefined();
-  });
+  it.each(['stopwatch', 'STOP SAT 0', 'STOP SAT 1042 1043', 'STOP CENE DANAS'])(
+    'does not act on %s',
+    (text) => {
+      expect(whatsappPreferenceCommand(text)).toBeUndefined();
+    }
+  );
 });

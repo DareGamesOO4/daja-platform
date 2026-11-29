@@ -3,13 +3,23 @@ import { inspectImageSourceMetadata, sha256, validateMediaBytes } from '@daja/da
 import { ValidationFailedError } from '@daja/security';
 
 const sourceMimeTypes: Record<string, string> = {
-  jpeg: 'image/jpeg', png: 'image/png', webp: 'image/webp', heif: 'image/avif'
+  jpeg: 'image/jpeg',
+  png: 'image/png',
+  webp: 'image/webp',
+  heif: 'image/avif'
 };
 
-export function localMediaEnabled(config: AppConfig, organizationId: string, productSlug: unknown): boolean {
-  return Boolean(config.MEDIA_LOCAL_WORKER_TOKEN_HASH &&
+export function localMediaEnabled(
+  config: AppConfig,
+  organizationId: string,
+  productSlug: unknown
+): boolean {
+  return Boolean(
+    config.MEDIA_LOCAL_WORKER_TOKEN_HASH &&
     config.PUBLIC_ORGANIZATION_ID === organizationId &&
-    typeof productSlug === 'string' && productSlug);
+    typeof productSlug === 'string' &&
+    productSlug
+  );
 }
 
 export async function inspectLocalMediaSource(bytes: Buffer, deadline?: AbortSignal) {

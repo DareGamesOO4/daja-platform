@@ -58,12 +58,9 @@ const mobileGoogleStartSchema = z.object({
   email: z.string().email().optional(),
   deviceId: z.string().uuid(),
   state: z.string().min(32).max(200),
-  callbackScheme: z.enum([
-    'dajashop-rfid',
-    'dajashop-reader-station',
-    'modern-rfid',
-    'modern-rfid-reader-station'
-  ]).optional()
+  callbackScheme: z
+    .enum(['dajashop-rfid', 'dajashop-reader-station', 'modern-rfid', 'modern-rfid-reader-station'])
+    .optional()
 });
 
 const mobileGoogleExchangeSchema = z.object({

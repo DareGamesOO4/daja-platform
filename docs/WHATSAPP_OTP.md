@@ -79,16 +79,16 @@ text when creating it. Both language templates require approval before activatio
 
 Configure these variables through the deployment secret store, never this repo:
 
-| Variable | Purpose |
-| --- | --- |
-| `WHATSAPP_OTP_ENABLED` | Default false; enable only after sender/template approval |
-| `WHATSAPP_OTP_TEMPLATES_APPROVED` | Default false; confirm approval of both languages |
-| `WHATSAPP_ACCESS_TOKEN` | Server-only token authorized to send for this business |
-| `WHATSAPP_PHONE_NUMBER_ID` | Numeric Graph phone-number ID, not the visible telephone number or WABA ID |
-| `WHATSAPP_GRAPH_API_VERSION` | Explicit supported Graph version, e.g. `vNN.0`; no implicit version |
-| `WHATSAPP_OTP_TEMPLATE_NAME` | Default `daja_verification_v1` |
-| `WHATSAPP_OTP_SECRET` | Independent randomly generated secret of at least 32 characters |
-| `WHATSAPP_OTP_DAILY_LIMIT` | Global cap, default 100, maximum 10000 |
+| Variable                          | Purpose                                                                    |
+| --------------------------------- | -------------------------------------------------------------------------- |
+| `WHATSAPP_OTP_ENABLED`            | Default false; enable only after sender/template approval                  |
+| `WHATSAPP_OTP_TEMPLATES_APPROVED` | Default false; confirm approval of both languages                          |
+| `WHATSAPP_ACCESS_TOKEN`           | Server-only token authorized to send for this business                     |
+| `WHATSAPP_PHONE_NUMBER_ID`        | Numeric Graph phone-number ID, not the visible telephone number or WABA ID |
+| `WHATSAPP_GRAPH_API_VERSION`      | Explicit supported Graph version, e.g. `vNN.0`; no implicit version        |
+| `WHATSAPP_OTP_TEMPLATE_NAME`      | Default `daja_verification_v1`                                             |
+| `WHATSAPP_OTP_SECRET`             | Independent randomly generated secret of at least 32 characters            |
+| `WHATSAPP_OTP_DAILY_LIMIT`        | Global cap, default 100, maximum 10000                                     |
 
 Keep Firebase variables for SMS. The store remains usable with SMS/email while
 WhatsApp is unavailable. Marketing consent, newsletter and product notifications

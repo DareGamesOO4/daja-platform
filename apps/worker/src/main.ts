@@ -52,6 +52,9 @@ process.on('unhandledRejection', (reason) => {
 });
 
 logger.info(
-  { queueNames: [FOUNDATION_QUEUE_NAME, 'media-processing', POLICY_NOTIFICATION_QUEUE_NAME], emailConsumer: 'database-outbox' },
+  {
+    queueNames: [FOUNDATION_QUEUE_NAME, 'media-processing', POLICY_NOTIFICATION_QUEUE_NAME],
+    emailConsumer: 'database-outbox'
+  },
   'DAJA worker listening'
 );

@@ -14,7 +14,9 @@ export interface Database {
   close(): Promise<void>;
 }
 
-export function databaseConnectionOptions(connectionString: string): Pick<pg.PoolConfig, 'connectionString' | 'ssl'> {
+export function databaseConnectionOptions(
+  connectionString: string
+): Pick<pg.PoolConfig, 'connectionString' | 'ssl'> {
   const databaseUrl = new URL(connectionString);
   const sslMode = databaseUrl.searchParams.get('sslmode')?.toLowerCase();
   const isLocalHost = ['localhost', '127.0.0.1', '[::1]', '::1'].includes(databaseUrl.hostname);
@@ -29,7 +31,10 @@ export function databaseConnectionOptions(connectionString: string): Pick<pg.Poo
   for (const key of ['sslmode', 'sslcert', 'sslkey', 'sslrootcert', 'uselibpqcompat']) {
     databaseUrl.searchParams.delete(key);
   }
-  return { connectionString: databaseUrl.toString(), ssl: needsTls ? { rejectUnauthorized: true } : false };
+  return {
+    connectionString: databaseUrl.toString(),
+    ssl: needsTls ? { rejectUnauthorized: true } : false
+  };
 }
 
 export function createDatabase(config: AppConfig, logger: Logger): Database {
@@ -49,8 +54,10 @@ export function createDatabase(config: AppConfig, logger: Logger): Database {
   // pg-pool handles errors only while a client is idle in its pool. A checked-out
   // connection can also emit an error (e.g. idle transaction timeout or restart).
   // Keep that event from becoming an uncaught exception that kills the API.
-  pool.on('connect', client => {
-    client.on('error', error => logger.error({ err: error }, 'PostgreSQL client connection error'));
+  pool.on('connect', (client) => {
+    client.on('error', (error) =>
+      logger.error({ err: error }, 'PostgreSQL client connection error')
+    );
   });
 
   const query: Database['query'] = async <T extends QueryResultRow = QueryResultRow>(

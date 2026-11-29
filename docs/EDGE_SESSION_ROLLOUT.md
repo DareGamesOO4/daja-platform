@@ -4,11 +4,11 @@
 
 Git oznaka u sva tri projekta: `rollback/security-edge-20261031`.
 
-| Projekat | Revizija pre izmena |
-|---|---|
+| Projekat      | Revizija pre izmena                        |
+| ------------- | ------------------------------------------ |
 | daja-platform | `90685b28d7f69989c9e32022fd3bd4e970f7be95` |
-| dajashopweb | `80caf40b81ecec2eca9eb7f7874394c11f221cd1` |
-| RFIDDaja | `c5809058549bd4810b7caed88ac8901a0df023f1` |
+| dajashopweb   | `80caf40b81ecec2eca9eb7f7874394c11f221cd1` |
+| RFIDDaja      | `c5809058549bd4810b7caed88ac8901a0df023f1` |
 
 Lokalna kopija izvora, Git patch-eva i privatnih podešavanja je u
 `C:\Users\09081\Documents\Codex\2026-10-31\a\work\security-edge-backup`.

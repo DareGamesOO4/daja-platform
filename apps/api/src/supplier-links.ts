@@ -5,10 +5,20 @@ import { saveNumberedLink } from './supplier-queue.js';
 export function normalizeEkkaUrl(value: string | null): string | null {
   if (value === null || value.trim() === '') return null;
   let url: URL;
-  try { url = new URL(value.trim()); }
-  catch { throw new ValidationFailedError('Ekka link nije ispravna URL adresa'); }
+  try {
+    url = new URL(value.trim());
+  } catch {
+    throw new ValidationFailedError('Ekka link nije ispravna URL adresa');
+  }
   const productPath = /^\/(?:[1-9]\d*-[^/]+\.html|proizvodi\/[^/]+\/?)$/i;
-  if (url.protocol !== 'https:' || !['ekka.rs', 'www.ekka.rs'].includes(url.hostname.toLowerCase()) || url.username || url.password || url.port || !productPath.test(url.pathname)) {
+  if (
+    url.protocol !== 'https:' ||
+    !['ekka.rs', 'www.ekka.rs'].includes(url.hostname.toLowerCase()) ||
+    url.username ||
+    url.password ||
+    url.port ||
+    !productPath.test(url.pathname)
+  ) {
     throw new ValidationFailedError('Ekka link mora biti direktna HTTPS adresa artikla sa ekka.rs');
   }
   url.hash = '';
@@ -18,13 +28,23 @@ export function normalizeEkkaUrl(value: string | null): string | null {
 export function normalizeBultimeUrl(value: string | null): string | null {
   if (value === null || value.trim() === '') return null;
   let url: URL;
-  try { url = new URL(value.trim()); }
-  catch { throw new ValidationFailedError('Bultime link nije ispravna URL adresa'); }
-  if (url.protocol !== 'https:' || !['bultime.bg', 'www.bultime.bg'].includes(url.hostname.toLowerCase()) ||
-      url.username || url.password || url.port ||
-      (url.searchParams.has('route') && url.searchParams.get('route') !== 'product/product') ||
-      !/^[1-9]\d*$/.test(url.searchParams.get('product_id') ?? '')) {
-    throw new ValidationFailedError('Bultime link mora biti direktna HTTPS adresa artikla sa bultime.bg');
+  try {
+    url = new URL(value.trim());
+  } catch {
+    throw new ValidationFailedError('Bultime link nije ispravna URL adresa');
+  }
+  if (
+    url.protocol !== 'https:' ||
+    !['bultime.bg', 'www.bultime.bg'].includes(url.hostname.toLowerCase()) ||
+    url.username ||
+    url.password ||
+    url.port ||
+    (url.searchParams.has('route') && url.searchParams.get('route') !== 'product/product') ||
+    !/^[1-9]\d*$/.test(url.searchParams.get('product_id') ?? '')
+  ) {
+    throw new ValidationFailedError(
+      'Bultime link mora biti direktna HTTPS adresa artikla sa bultime.bg'
+    );
   }
   return `https://bultime.bg/index.php?route=product/product&product_id=${url.searchParams.get('product_id')}`;
 }
@@ -32,11 +52,22 @@ export function normalizeBultimeUrl(value: string | null): string | null {
 export function normalizeLinkelUrl(value: string | null): string | null {
   if (value === null || value.trim() === '') return null;
   let url: URL;
-  try { url = new URL(value.trim()); }
-  catch { throw new ValidationFailedError('Linkel link nije ispravna URL adresa'); }
-  if (url.protocol !== 'https:' || !['linkel.rs', 'www.linkel.rs'].includes(url.hostname.toLowerCase()) ||
-      url.username || url.password || url.port || url.pathname.split('/').filter(Boolean).length < 3) {
-    throw new ValidationFailedError('Linkel link mora biti direktna HTTPS adresa artikla sa linkel.rs');
+  try {
+    url = new URL(value.trim());
+  } catch {
+    throw new ValidationFailedError('Linkel link nije ispravna URL adresa');
+  }
+  if (
+    url.protocol !== 'https:' ||
+    !['linkel.rs', 'www.linkel.rs'].includes(url.hostname.toLowerCase()) ||
+    url.username ||
+    url.password ||
+    url.port ||
+    url.pathname.split('/').filter(Boolean).length < 3
+  ) {
+    throw new ValidationFailedError(
+      'Linkel link mora biti direktna HTTPS adresa artikla sa linkel.rs'
+    );
   }
   url.hash = '';
   return url.toString();
@@ -44,24 +75,42 @@ export function normalizeLinkelUrl(value: string | null): string | null {
 
 export type AdditionalProvider = 'milano' | 'timezone' | 'qandq';
 
-export function normalizeAdditionalUrl(provider: AdditionalProvider, value: string | null): string | null {
+export function normalizeAdditionalUrl(
+  provider: AdditionalProvider,
+  value: string | null
+): string | null {
   if (value === null || value.trim() === '') return null;
   let url: URL;
-  try { url = new URL(value.trim()); }
-  catch { throw new ValidationFailedError('Link dobavljača nije ispravna URL adresa'); }
+  try {
+    url = new URL(value.trim());
+  } catch {
+    throw new ValidationFailedError('Link dobavljača nije ispravna URL adresa');
+  }
   const hosts: Record<AdditionalProvider, string[]> = {
     milano: ['milanogroup.eu', 'www.milanogroup.eu'],
     timezone: ['timezone-bg.com', 'www.timezone-bg.com'],
-    qandq: ['qandq-casio.com', 'www.qandq-casio.com'],
+    qandq: ['qandq-casio.com', 'www.qandq-casio.com']
   };
-  const validPath = provider === 'qandq'
-    ? url.pathname === '/product.php' && /^[1-9]\d*$/.test(url.searchParams.get('id') ?? '')
-    : provider === 'milano' ? /^\/shop\/sunglasses\/.+\/.+/.test(url.pathname) : /^\/product\/.+/.test(url.pathname);
-  if (url.protocol !== 'https:' || !hosts[provider].includes(url.hostname.toLowerCase()) ||
-      url.username || url.password || url.port || !validPath) {
-    throw new ValidationFailedError('Link mora biti direktna HTTPS adresa artikla kod izabranog dobavljača');
+  const validPath =
+    provider === 'qandq'
+      ? url.pathname === '/product.php' && /^[1-9]\d*$/.test(url.searchParams.get('id') ?? '')
+      : provider === 'milano'
+        ? /^\/shop\/sunglasses\/.+\/.+/.test(url.pathname)
+        : /^\/product\/.+/.test(url.pathname);
+  if (
+    url.protocol !== 'https:' ||
+    !hosts[provider].includes(url.hostname.toLowerCase()) ||
+    url.username ||
+    url.password ||
+    url.port ||
+    !validPath
+  ) {
+    throw new ValidationFailedError(
+      'Link mora biti direktna HTTPS adresa artikla kod izabranog dobavljača'
+    );
   }
-  if (provider === 'qandq') return `https://www.qandq-casio.com/product.php?id=${url.searchParams.get('id')}`;
+  if (provider === 'qandq')
+    return `https://www.qandq-casio.com/product.php?id=${url.searchParams.get('id')}`;
   url.hash = '';
   return url.toString();
 }
@@ -74,9 +123,13 @@ export async function saveAdditionalLink(
   value: string | null
 ): Promise<void> {
   const url = normalizeAdditionalUrl(provider, value);
-  if (provider === 'timezone' || provider === 'qandq') return saveNumberedLink(client, organizationId, productId, provider, url);
+  if (provider === 'timezone' || provider === 'qandq')
+    return saveNumberedLink(client, organizationId, productId, provider, url);
   if (!url) {
-    await client.query(`UPDATE supplier_product_links SET url=NULL,removed=true,checks_enabled=false WHERE organization_id = $1 AND product_id = $2 AND provider_code = $3 AND NOT removed`, [organizationId, productId, provider]);
+    await client.query(
+      `UPDATE supplier_product_links SET url=NULL,removed=true,checks_enabled=false WHERE organization_id = $1 AND product_id = $2 AND provider_code = $3 AND NOT removed`,
+      [organizationId, productId, provider]
+    );
     return;
   }
   await client.query(

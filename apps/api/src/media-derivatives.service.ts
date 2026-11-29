@@ -94,10 +94,12 @@ export class MediaDerivativesService implements OnModuleInit, OnModuleDestroy {
         background: true,
         stopAt
       });
-      if (processed && organizationId) await this.presence.renderHeartbeat(organizationId, 'completed');
+      if (processed && organizationId)
+        await this.presence.renderHeartbeat(organizationId, 'completed');
     } catch (error) {
       if (!(error instanceof AppError && error.code === 'IMAGE_PROCESSING_BUSY')) {
-        if (organizationId) await this.presence.renderHeartbeat(organizationId, 'error').catch(() => {});
+        if (organizationId)
+          await this.presence.renderHeartbeat(organizationId, 'error').catch(() => {});
         this.logger.warn({ err: error }, 'Overnight image queue will retry');
       }
     } finally {
@@ -108,12 +110,14 @@ export class MediaDerivativesService implements OnModuleInit, OnModuleDestroy {
   private async processOne(): Promise<boolean> {
     const token = randomUUID();
     // Use the same claim lock as the Windows worker. Release it before R2 or CPU work.
-    const job = await new TransactionManager(this.db.pool, this.logger).run(async client => {
-      if (this.config.PUBLIC_ORGANIZATION_ID) await client.query(
-        'SELECT pg_advisory_xact_lock(hashtext($1))', ['local-media:' + this.config.PUBLIC_ORGANIZATION_ID]
-      );
-      return (await client.query<DerivativeJob>(
-        `UPDATE media_derivative_jobs j SET lease_until=now()+interval '5 minutes',
+    const job = await new TransactionManager(this.db.pool, this.logger).run(async (client) => {
+      if (this.config.PUBLIC_ORGANIZATION_ID)
+        await client.query('SELECT pg_advisory_xact_lock(hashtext($1))', [
+          'local-media:' + this.config.PUBLIC_ORGANIZATION_ID
+        ]);
+      return (
+        await client.query<DerivativeJob>(
+          `UPDATE media_derivative_jobs j SET lease_until=now()+interval '5 minutes',
          lease_token=$1,lease_worker='render',
          attempts=j.attempts+CASE WHEN j.local_worker THEN 0 ELSE 1 END,
          render_attempts=j.render_attempts+CASE WHEN j.local_worker THEN 1 ELSE 0 END
@@ -131,12 +135,16 @@ export class MediaDerivativesService implements OnModuleInit, OnModuleDestroy {
          AND (now() AT TIME ZONE 'Europe/Belgrade')::time < time '07:00'
          ORDER BY available_at,created_at,media_asset_id LIMIT 1 FOR UPDATE SKIP LOCKED) candidate
        WHERE j.organization_id=candidate.organization_id AND j.media_asset_id=candidate.media_asset_id RETURNING j.*`,
-        [token, Boolean(this.config.MEDIA_LOCAL_WORKER_TOKEN_HASH)]
-      )).rows[0];
+          [token, Boolean(this.config.MEDIA_LOCAL_WORKER_TOKEN_HASH)]
+        )
+      ).rows[0];
     });
     if (!job) return false;
     const parentDeadline = mediaProcessingSignal();
-    const deadline = AbortSignal.any([AbortSignal.timeout(210_000), ...(parentDeadline ? [parentDeadline] : [])]);
+    const deadline = AbortSignal.any([
+      AbortSignal.timeout(210_000),
+      ...(parentDeadline ? [parentDeadline] : [])
+    ]);
     const ctx: SystemRequestContext = {
       organizationId: job.organization_id,
       requestId: token,
@@ -165,21 +173,23 @@ export class MediaDerivativesService implements OnModuleInit, OnModuleDestroy {
       const { webp, avifThumbnail } = await prepareRemainingImageVariants(source);
       const keys = productMediaVariantKeys(asset, token, 'render');
       // Record every candidate key before writing to R2, even if the API restarts mid-upload.
-      const reserved = await new TransactionManager(this.db.pool, this.logger).run(async client => {
-        const current = await client.query(
-          `SELECT id FROM media_assets WHERE organization_id=$1 AND id=$2
+      const reserved = await new TransactionManager(this.db.pool, this.logger).run(
+        async (client) => {
+          const current = await client.query(
+            `SELECT id FROM media_assets WHERE organization_id=$1 AND id=$2
            AND deleted_at IS NULL AND status='ready' AND storage_key=$3 FOR UPDATE`,
-          [job.organization_id, job.media_asset_id, job.avif_main_key]
-        );
-        if (!current.rowCount) return false;
-        await client.query(
-          `INSERT INTO media_storage_deletions(organization_id,storage_key,media_asset_id,available_at)
+            [job.organization_id, job.media_asset_id, job.avif_main_key]
+          );
+          if (!current.rowCount) return false;
+          await client.query(
+            `INSERT INTO media_storage_deletions(organization_id,storage_key,media_asset_id,available_at)
            SELECT $1,key,$3,now()+interval '20 minutes' FROM unnest($2::text[]) AS files(key)
            ON CONFLICT DO NOTHING`,
-          [job.organization_id, Object.values(keys), job.media_asset_id]
-        );
-        return true;
-      });
+            [job.organization_id, Object.values(keys), job.media_asset_id]
+          );
+          return true;
+        }
+      );
       if (!reserved) {
         await this.cancelJob(job);
         return true;
@@ -192,7 +202,11 @@ export class MediaDerivativesService implements OnModuleInit, OnModuleDestroy {
         { key: keys.avifThumb, image: avifThumbnail, mimeType: 'image/avif' }
       ];
       if (job.local_worker) {
-        objects.push({ key: keys.avif, image: await prepareAvifMainImage(source), mimeType: 'image/avif' });
+        objects.push({
+          key: keys.avif,
+          image: await prepareAvifMainImage(source),
+          mimeType: 'image/avif'
+        });
       } else {
         // Keep existing AVIF URLs and put a copy next to the WebP.
         created.add(keys.avif);
@@ -200,12 +214,15 @@ export class MediaDerivativesService implements OnModuleInit, OnModuleDestroy {
       }
       for (const object of objects) {
         created.add(object.key);
-        await storage.putObject({
-          key: object.key,
-          body: object.image.data,
-          contentType: object.mimeType,
-          cacheControl: 'public, max-age=31536000, immutable'
-        }, deadline);
+        await storage.putObject(
+          {
+            key: object.key,
+            body: object.image.data,
+            contentType: object.mimeType,
+            cacheControl: 'public, max-age=31536000, immutable'
+          },
+          deadline
+        );
       }
       deadline.throwIfAborted();
       await new TransactionManager(this.db.pool, this.logger).run(async (client) => {
@@ -257,22 +274,28 @@ export class MediaDerivativesService implements OnModuleInit, OnModuleDestroy {
           },
           replaceDerivatives: true,
           derivatives: [
-            ...(!job.local_worker ? [{
-              storageKey: keys.avif,
-              publicUrl: publicUrl(keys.avif),
-              width: current.width!, height: current.height!, mimeType: 'image/avif',
-              sizeBytes: Number(current.size_bytes),
-              ...(current.checksum_sha256 ? { checksumSha256: current.checksum_sha256 } : {})
-            },
-            {
-              storageKey: current.storage_key,
-              publicUrl: publicUrl(current.storage_key),
-              width: current.width!,
-              height: current.height!,
-              mimeType: 'image/avif',
-              sizeBytes: Number(current.size_bytes),
-              ...(current.checksum_sha256 ? { checksumSha256: current.checksum_sha256 } : {})
-            }] : []),
+            ...(!job.local_worker
+              ? [
+                  {
+                    storageKey: keys.avif,
+                    publicUrl: publicUrl(keys.avif),
+                    width: current.width!,
+                    height: current.height!,
+                    mimeType: 'image/avif',
+                    sizeBytes: Number(current.size_bytes),
+                    ...(current.checksum_sha256 ? { checksumSha256: current.checksum_sha256 } : {})
+                  },
+                  {
+                    storageKey: current.storage_key,
+                    publicUrl: publicUrl(current.storage_key),
+                    width: current.width!,
+                    height: current.height!,
+                    mimeType: 'image/avif',
+                    sizeBytes: Number(current.size_bytes),
+                    ...(current.checksum_sha256 ? { checksumSha256: current.checksum_sha256 } : {})
+                  }
+                ]
+              : []),
             ...objects.slice(1).map((object) => ({
               storageKey: object.key,
               publicUrl: publicUrl(object.key),

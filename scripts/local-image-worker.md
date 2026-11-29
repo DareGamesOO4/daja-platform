@@ -32,17 +32,17 @@ Korisnička instalacija sa postojećim `worker-user.json` prikazuje lokalnu prob
 
 U raspakovanom folderu otvori PowerShell i pokreni lokalnu obradu. Izlazni folder mora da bude nov.
 
-~~~powershell
+```powershell
 node .\worker.mjs local 'C:\putanja\original.jpg' 'C:\putanja\nove-verzije'
-~~~
+```
 
 Dobijaš veliki AVIF (kvalitet 95), mali AVIF (65) i dve WebP verzije (75). Velika slika ima do 2048 px, sličica do 512 px. Obrada čuva proporcije i manje originale ostavlja u njihovoj rezoluciji.
 
 Za pokretanje pre prijave u Windows otvori PowerShell kao administrator i pokreni instalaciju iz raspakovanog foldera. Unesi ključ kad se pojavi upit.
 
-~~~powershell
+```powershell
 .\install-local-image-worker.ps1 -ApiBaseUrl 'https://api.dajashop.rs/api/v1'
-~~~
+```
 
 Instalater registruje zadatak koji radi kao Windows Local Service od paljenja računara i pokreće ga odmah. Program i ključ čuva u folderu DajaImageWorker u ProgramData. Pristup folderu imaju Local Service, SYSTEM i administratori.
 

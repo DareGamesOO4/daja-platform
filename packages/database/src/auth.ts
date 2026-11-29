@@ -313,13 +313,14 @@ export class AuthRepository {
         scope: grant.scope,
         ...(grant.location_id ? { locationId: grant.location_id } : {})
       }))
-      .filter((grant, index, all) =>
-        all.findIndex(
-          (candidate) =>
-            candidate.permission === grant.permission &&
-            candidate.scope === grant.scope &&
-            candidate.locationId === grant.locationId
-        ) === index
+      .filter(
+        (grant, index, all) =>
+          all.findIndex(
+            (candidate) =>
+              candidate.permission === grant.permission &&
+              candidate.scope === grant.scope &&
+              candidate.locationId === grant.locationId
+          ) === index
       );
     return {
       userId: row.id,
