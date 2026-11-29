@@ -30,9 +30,11 @@ export const publicSearchQuerySchema = z.object({
   language: z.enum(['sr', 'en']).default('sr'),
   sort: z.enum(['relevance', 'price_asc', 'price_desc']).default('relevance'),
   cursor: z.string().max(1000).optional(),
+  page: z.coerce.number().int().min(1).max(1_000_000).optional(),
   phase: z.enum(['instant', 'assist']).optional(),
   compact: z.enum(['yes', 'no']).default('no'),
   facets: z.string().max(4000).default(''),
+  ranges: z.string().max(4000).optional(),
   stock: z.enum(['yes', 'no']).default('no'),
   min: z.coerce.number().finite().nonnegative().optional(),
   max: z.coerce.number().finite().nonnegative().optional(),
@@ -68,6 +70,8 @@ interface Condition {
 interface Option {
   id: string;
   label: string;
+  color?: string;
+  image?: string;
   visible: boolean;
   conditions: Condition[];
 }
@@ -77,6 +81,12 @@ interface Node {
   visible: boolean;
   mode: string;
   style: string;
+  open?: boolean;
+  columns?: number;
+  showCounts?: boolean;
+  priority?: number;
+  description?: string;
+  match?: string;
   sources: string[];
   options: Option[];
   children: Node[];
@@ -85,6 +95,7 @@ interface Node {
 }
 interface Facet {
   department: string;
+  parents: Node[];
   node: Node;
   option: Option;
   aliases: string[];
@@ -104,8 +115,14 @@ export interface CatalogSearchResponse {
   filterGroups?: Array<{
     id: string;
     label: string;
-    options: Array<{ id: string; label: string; count: number }>;
+    display: ReturnType<typeof filterDisplay>;
+    parents: ReturnType<typeof filterDisplay>[];
+    numbers?: number[];
+    options: Array<{ id: string; label: string; count: number; color?: string; image?: string }>;
   }>;
+  priceCeiling?: number;
+  page?: number;
+  perPage?: number;
   availableCount?: number;
   querySuggestions?: string[];
   filterRelaxations?: Array<{
@@ -168,7 +185,7 @@ const searchResults = new WeakMap<
   Snapshot,
   Map<string, { expires: number; promise: Promise<CatalogSearchResponse>; waiters: Set<() => boolean> }>
 >();
-const scopes = new WeakMap<Snapshot, Map<string, { entries: Entry[]; facets: Facet[] }>>();
+const scopes = new WeakMap<Snapshot, Map<string, { entries: Entry[]; facets: Facet[]; resultFacets: Facet[] }>>();
 
 const cyrillic: Record<string, string> = {
   а: 'a',
@@ -620,14 +637,19 @@ function optionMatches(row: SearchRow, facet: Facet) {
   cached.set(facet, result);
   return result;
 }
-function collectFacets(department: string, nodes: Node[], result: Facet[]) {
+function filterDisplay(department: string, node: Node) {
+  const { title, open, priority, description, columns, showCounts, style, sources, mode, unit } = node;
+  return { id: department + ':' + node.id, title, open, priority, description, columns, showCounts, style, sources, mode, unit };
+}
+
+function collectFacets(department: string, nodes: Node[], result: Facet[], parents: Node[] = []) {
   for (const node of nodes) {
     if (!node.visible) continue;
     if (node.mode === 'group') {
-      collectFacets(department, node.children ?? [], result);
+      collectFacets(department, node.children ?? [], result, [...parents, node]);
       continue;
     }
-    if (node.style === 'range') continue;
+    if (node.style === 'range' && node.sources[0] === 'price') continue;
     for (const option of node.options ?? []) {
       if (!option.visible || !option.conditions.length) continue;
       const aliases = [option.label];
@@ -645,6 +667,7 @@ function collectFacets(department: string, nodes: Node[], result: Facet[]) {
           : 'attributes';
       result.push({
         department,
+        parents,
         node,
         option,
         kind,
@@ -1197,7 +1220,7 @@ function searchFacets(entries: Entry[], facets: Facet[]) {
   if (!bySettings) scopedFacets.set(entries, bySettings = new WeakMap());
   let scoped = bySettings.get(facets);
   if (!scoped) {
-    scoped = facets.slice();
+    scoped = facets.filter(facet => facet.node.style !== 'range');
     let index = variantTraits.get(entries);
     if (!index) {
       index = buildTraitIndex(entries, value => normalize(prepareQuery(value)));
@@ -2684,6 +2707,7 @@ export async function searchPublicCatalog(
     // Keep serving the catalog throughout the one-time background backfill.
     if (
       !input.facets &&
+      !input.ranges &&
       input.min === undefined &&
       input.max === undefined &&
       input.stock !== 'yes' &&
@@ -2749,6 +2773,7 @@ function applyResultFilters(rows: readonly RankedEntry[], facets: Facet[], input
   if (
     input.mode !== 'results' &&
     !input.facets &&
+    !input.ranges &&
     input.stock !== 'yes' &&
     input.min === undefined &&
     input.max === undefined
@@ -2764,6 +2789,22 @@ function applyResultFilters(rows: readonly RankedEntry[], facets: Facet[], input
     requested.set(key, [...(requested.get(key) || []), facet]);
   }
   const groups = new Map<string, SearchFilterGroup>();
+  const numericValues = new Map<string, Set<number>>();
+  const rangeParams = new URLSearchParams(input.ranges);
+  const rangeTests = new Map<string, (row: SearchRow) => boolean>();
+  for (const [key, bounds] of rangeParams) {
+    const edges = /^(\d+(?:\.\d+)?),(\d+(?:\.\d+)?)$/.exec(bounds);
+    const choices = facets.filter(f => f.node.style === 'range' && f.department + ':' + f.node.id === key);
+    if (!edges || Number(edges[1]) > Number(edges[2]) || !choices.length)
+      return { rows: [], groups: [], availableCount: 0 };
+    const allowed = new Set(choices.flatMap(f => f.option.conditions.flatMap(c => c.values)).filter(raw => {
+      const value = parseFloat(raw.replace(',', '.'));
+      return value >= Number(edges[1]) && value <= Number(edges[2]);
+    }));
+    const { department, node } = choices[0]!;
+    rangeTests.set(key, row => row.department === department && values(row, node.sources[0]!).some(v => allowed.has(v)));
+  }
+  let priceCeiling = 0;
   const counts = new Map<string, Set<string>>();
   const available = new Set<string>();
   const singleMisses = new Map<string, Set<string>>();
@@ -2774,11 +2815,13 @@ function applyResultFilters(rows: readonly RankedEntry[], facets: Facet[], input
     const belowMin = input.min !== undefined && row.price < Math.round(input.min * 100);
     const aboveMax = input.max !== undefined && row.price > Math.round(input.max * 100);
     const outOfStock = input.stock === 'yes' && !row.in_stock;
-    const missed = [...requested].filter(
-      ([, group]) => !group.some((facet) => optionMatches(row, facet))
-    );
+    const missed = [...requested].filter(([, group]) => group[0]?.node.match === 'all'
+      ? !group.every(facet => optionMatches(row, facet)) : !group.some(facet => optionMatches(row, facet)))
+      .map(([key]) => key);
+    for (const [key, matches] of rangeTests) if (!matches(row)) missed.push(key);
+    if (!missed.length && !outOfStock) priceCeiling = Math.max(priceCeiling, row.price / 100);
     if (input.mode === 'results' && Number(belowMin) + Number(aboveMax) + Number(outOfStock) + missed.length === 1) {
-      const key = belowMin ? 'min' : aboveMax ? 'max' : outOfStock ? 'stock' : missed[0]![0];
+      const key = belowMin ? 'min' : aboveMax ? 'max' : outOfStock ? 'stock' : missed[0]!;
       let products = singleMisses.get(key);
       if (!products) singleMisses.set(key, products = new Set());
       products.add(row.id);
@@ -2791,7 +2834,18 @@ function applyResultFilters(rows: readonly RankedEntry[], facets: Facet[], input
     for (const facet of rowFacets(membership, row)) {
       const id = `${facet.department}:${facet.node.id}:${facet.option.id}`;
       const groupKey = `${facet.department}:${facet.node.id}`;
-      if (missed.length && missed[0]![0] !== groupKey) continue;
+      if (missed.length && missed[0] !== groupKey) continue;
+      if (facet.node.style === 'range') {
+        let numbers = numericValues.get(groupKey);
+        if (!numbers) numericValues.set(groupKey, numbers = new Set());
+        for (const c of facet.option.conditions) for (const v of values(row, c.source)) {
+          const n = parseFloat(v.replace(',', '.'));
+          if (c.values.includes(v) && Number.isFinite(n)) numbers.add(n);
+        }
+        continue;
+      }
+      if (facet.node.match === 'all' && requested.get(groupKey)?.some(other =>
+        other !== facet && !optionMatches(row, other))) continue;
       let ids = counts.get(id);
       if (!ids) {
         ids = new Set();
@@ -2801,16 +2855,22 @@ function applyResultFilters(rows: readonly RankedEntry[], facets: Facet[], input
     }
   }
   for (const [id, facet] of options) {
-    const selected = requested.get(`${facet.department}:${facet.node.id}`)?.includes(facet);
-    const count = counts.get(id)?.size ?? 0;
-    if (!selected && !count) continue;
     const key = `${facet.department}:${facet.node.id}`;
+    const selected = requested.get(key)?.includes(facet);
+    const count = counts.get(id)?.size ?? 0;
+    if (!selected && !count && !numericValues.has(key) && !rangeTests.has(key)) continue;
     let group = groups.get(key);
     if (!group) {
-      group = { id: key, label: facet.node.title, options: [] };
+      group = { id: key, label: facet.node.title, options: [],
+        display: filterDisplay(facet.department, facet.node),
+        parents: facet.parents.map(node => filterDisplay(facet.department, node)),
+        ...(facet.node.style === 'range' ? { numbers: [...(numericValues.get(key) ?? [])].sort((a, b) => a - b) } : {}) };
       groups.set(key, group);
     }
-    group.options.push({ id, label: facet.option.label, count });
+    if (facet.node.style !== 'range') {
+      const { color, image } = facet.option;
+      group.options.push({ id, label: facet.option.label, count, ...(color && { color }), ...(image && { image }) });
+    }
   }
   const filterRelaxations: NonNullable<CatalogSearchResponse['filterRelaxations']> = [];
   if (!matched.length) {
@@ -2830,7 +2890,7 @@ function applyResultFilters(rows: readonly RankedEntry[], facets: Facet[], input
     }
     filterRelaxations.sort((a, b) => b.count - a.count);
   }
-  return { rows: matched, groups: [...groups.values()], availableCount: available.size, filterRelaxations };
+  return { rows: matched, groups: [...groups.values()], availableCount: available.size, filterRelaxations, priceCeiling };
 }
 
 function uniqueProducts(rows: readonly RankedEntry[]) {
@@ -2907,18 +2967,12 @@ async function searchSnapshot(
   const scopeKey = input.department || '';
   let scoped = departmentsCache.get(scopeKey);
   if (!scoped) {
-    scoped = {
-      entries: input.department
-        ? data.entries.filter((entry) => entry.row.department === input.department)
-        : data.entries,
-      facets: input.department
-        ? data.facets.filter((f) => f.department === input.department)
-        : data.facets
-    };
-    scoped.facets = searchFacets(scoped.entries, scoped.facets);
+    const entries = input.department ? data.entries.filter(entry => entry.row.department === input.department) : data.entries;
+    const resultFacets = input.department ? data.facets.filter(f => f.department === input.department) : data.facets;
+    scoped = { entries, resultFacets, facets: searchFacets(entries, resultFacets) };
     departmentsCache.set(scopeKey, scoped);
   }
-  const { entries: scope, facets } = scoped;
+  const { entries: scope, facets, resultFacets } = scoped;
   const raw = input.q.length >= 2 ? input.q : '';
   const find = (p: Parsed, q: string) => rankEntries(scope, p, q);
   const code = searchIdentifier(raw);
@@ -3037,7 +3091,7 @@ async function searchSnapshot(
     }
     corrected.push(...await modelCorrections(effective, parsed, scope, disconnected));
   }
-  const filtered = applyResultFilters(ranked, facets, input);
+  const filtered = applyResultFilters(ranked, resultFacets, input);
   ranked = filtered.rows;
   // A color or gender alone describes many departments. Use the catalog the
   // shopper is browsing to break relevance ties. Keep other departments searchable.
@@ -3080,13 +3134,16 @@ async function searchSnapshot(
         input.stock,
         input.min,
         input.max,
+        ...(input.ranges ? [input.ranges] : []),
         ...(staff ? [staff.contributorId ?? 'staff'] : [])
       ])
     )
     .digest('hex')
     .slice(0, 24);
-  const offset = input.mode === 'results' ? cursorOffset(input.cursor, key) : 0,
-    size = input.mode === 'results' ? 24 : 6;
+  const numbered = input.mode === 'results' && input.page !== undefined;
+  const size = numbered ? 32 : input.mode === 'results' ? 24 : 6;
+  const page = Math.min(input.page ?? 1, Math.max(1, Math.ceil(ranked.length / size)));
+  const offset = numbered ? (page - 1) * size : input.mode === 'results' ? cursorOffset(input.cursor, key) : 0;
   // Similar products relax exactly one explicit condition. Never silently relax codes or words.
   const relaxations: NonNullable<CatalogSearchResponse['relaxations']> = [];
   const alternatives: Array<{
@@ -3107,7 +3164,7 @@ async function searchSnapshot(
       const condition = parsed.conditions[i]!;
       if (!ranked.length && condition.query.length >= 2 && condition.query !== effective) {
         const { ranked: rows } = directMatches(condition.query);
-        const count = uniqueProducts(applyResultFilters(rows, facets, { ...input, mode: 'suggestions' }).rows).length;
+        const count = uniqueProducts(applyResultFilters(rows, resultFacets, { ...input, mode: 'suggestions' }).rows).length;
         if (count && !relaxations.some(item => item.query === condition.query))
           relaxations.push({ label: condition.label, query: condition.query, count });
       }
@@ -3121,7 +3178,7 @@ async function searchSnapshot(
       const relaxed = { ...parsed, tests: parsed.tests.filter((_, j) => j !== i), conditions: parsed.conditions.filter((_, j) => j !== i) };
       if (!relaxed.terms.length && !relaxed.conditions.length) continue;
       const broader = uniqueProducts(
-        applyResultFilters(find(relaxed, effective), facets, { ...input, mode: 'suggestions' }).rows
+        applyResultFilters(find(relaxed, effective), resultFacets, { ...input, mode: 'suggestions' }).rows
       );
       for (const result of broader) {
         if (includedIds.has(result.entry.row.id)) continue;
@@ -3152,7 +3209,7 @@ async function searchSnapshot(
       const base = raw.slice(0, pendingPrice.index);
       const prior = directMatches(base);
       if (prior.parsed.conditions.some(c => c.index?.trait)) {
-        const candidates = applyResultFilters(prior.ranked, facets, input).rows;
+        const candidates = applyResultFilters(prior.ranked, resultFacets, input).rows;
         if (candidates.length) {
           const cheapest = candidates.reduce((a, b) => a.entry.row.price <= b.entry.row.price ? a : b);
           for (const ceiling of [5000, 10000, 15000, 20000, 25000, 30000, 50000, 100000, 200000]) {
@@ -3229,6 +3286,8 @@ async function searchSnapshot(
     items: ordered(selected),
     querySuggestions,
     filterGroups: filtered.groups,
+    ...(input.mode === 'results' && { priceCeiling: filtered.priceCeiling ?? 0 }),
+    ...(numbered && { page, perPage: size }),
     availableCount: filtered.availableCount,
     filterRelaxations: filtered.filterRelaxations ?? [],
     relaxations,
