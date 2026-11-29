@@ -42,8 +42,26 @@ function explicitStock(markup: string): 'in_stock' | 'out_of_stock' | null {
   return null;
 }
 
-function ekkaProduct(body: string): Outcome {
+function ekkaProduct(body: string, productId: string): Outcome {
   const head = body.split(/<\/head>/i, 1)[0] ?? '';
+  let productName: string | undefined;
+  let productReference: string | undefined;
+  for (const script of head.matchAll(
+    /<script\b[^>]*\btype=["']application\/ld\+json["'][^>]*>([\s\S]*?)<\/script>/gi
+  )) {
+    try {
+      const product = JSON.parse(script[1]!);
+      if (product?.['@type'] !== 'Product' || typeof product.url !== 'string') continue;
+      const path = new URL(product.url).pathname;
+      if (!path.startsWith(`/${productId}-`)) continue;
+      if (typeof product.name === 'string') productName = product.name.trim();
+      if (typeof product.sku === 'string' || typeof product.sku === 'number')
+        productReference = String(product.sku).trim();
+      break;
+    } catch {
+      // Other structured data on the page is optional.
+    }
+  }
   const stockMeta =
     head
       .match(
@@ -54,20 +72,27 @@ function ekkaProduct(body: string): Outcome {
     body.match(
       /<(?:span|div|p)\b(?=[^>]*\bid=["']product-availability["'])(?![^>]*\shidden(?:\s|=|>))[^>]*>([\s\S]*?)<\/(?:span|div|p)>/i
     )?.[1] ?? '';
-  const stockStatus = explicitStock(stockMeta) ?? explicitStock(availability) ?? 'in_stock';
+  const stockStatus = explicitStock(stockMeta) ?? explicitStock(availability);
+  const result = {
+    status: 'available' as const,
+    stockStatus,
+    ...(productName && { productName }),
+    ...(productReference && { productReference })
+  };
 
   const prices =
     body.match(
       /<div\b[^>]*\bclass=["'][^"']*\bjs-product-prices\b[^"']*["'][^>]*>[\s\S]*?(?=<div\b[^>]*\bclass=["'][^"']*\bproduct__actions\b)/i
     )?.[0] ?? '';
-  if (/\bekka-b2b-price-lock\b/i.test(prices)) return { status: 'available', stockStatus };
+  if (/\bclass=["'][^"']*\bekka-b2b-price-lock\b/i.test(body))
+    return { ...result, priceRequiresLogin: true };
 
   const currency = (
     metaPrice(head, 'product:price:currency') ??
     metaPrice(prices, 'priceCurrency') ??
     'RSD'
   ).toUpperCase();
-  if (currency !== 'RSD' && currency !== 'EUR') return { status: 'available', stockStatus };
+  if (currency !== 'RSD' && currency !== 'EUR') return result;
 
   const regular = prices.match(
     /<(?:span|s)\b[^>]*\bclass=["'][^"']*\bregular-price\b[^"']*["'][^>]*>([\s\S]*?)<\/(?:span|s)>/i
@@ -80,14 +105,21 @@ function ekkaProduct(body: string): Outcome {
       ? priceFromMarkup(regular, currency)
       : /^\d+(?:\.\d+)?$/.test(current)
         ? Number(current)
-        : null;
+        : priceFromMarkup(
+            prices.match(
+              /<span\b[^>]*\bclass=["'][^"']*\bcurrent-price-value\b[^"']*["'][^>]*>([\s\S]*?)<\/span>/i
+            )?.[1],
+            currency
+          );
   return price !== null && Number.isFinite(price) && price > 0
-    ? { status: 'available', stockStatus, priceAmount: price, priceCurrency: currency }
-    : { status: 'available', stockStatus };
+    ? { ...result, priceAmount: price, priceCurrency: currency }
+    : result;
 }
 
 async function ekkaPage(urlValue: string): Promise<Outcome> {
   let url = new URL(urlValue);
+  const productPath = /^\/([1-9]\d*)-[^/]+\.html$/i;
+  const requestedId = url.pathname.match(productPath)?.[1];
   for (let redirects = 0; redirects < 4; redirects += 1) {
     if (
       url.protocol !== 'https:' ||
@@ -126,13 +158,19 @@ async function ekkaPage(urlValue: string): Promise<Outcome> {
       /<body\b[^>]*\bid=["']category["']/i.test(body)
     )
       return { status: 'missing' };
-    const id = url.pathname.match(/^\/([1-9]\d*)-[^/]+\.html$/i)?.[1];
+    const id = url.pathname.match(productPath)?.[1];
+    if (requestedId && id && id !== requestedId) return { status: 'missing' };
+    const expectedId = requestedId ?? id;
     const pageId = body.match(
       /<input\b(?=[^>]*\bid=["']product_page_product_id["'])[^>]*\bvalue=["'](\d+)["']/i
     )?.[1];
-    if (!id || pageId !== id || !/<body\b[^>]*\bid=["']product["']/i.test(body))
+    if (
+      !pageId ||
+      (expectedId && pageId !== expectedId) ||
+      !/<body\b[^>]*\bid=["']product["']/i.test(body)
+    )
       return { status: 'error' };
-    return ekkaProduct(body);
+    return ekkaProduct(body, pageId);
   }
   return { status: 'error', accessFailed: true };
 }
@@ -485,7 +523,7 @@ export async function previewSupplierLink(
   url: string
 ): Promise<Outcome | { status: 'unverified'; message?: string }> {
   const result = await checkSupplierPage(provider, url, AbortSignal.timeout(60_000));
-  if (provider === 'ekka' || provider === 'bultime') return result;
+  if (provider === 'bultime') return result;
   // A failed fetch or an unfamiliar supplier response cannot establish that
   // the product URL is invalid. Keep the saved link eligible for later checks.
   return result.status === 'error'

@@ -16,6 +16,9 @@ export type SupplierOutcome =
       stockStatus: 'in_stock' | 'out_of_stock' | null;
       priceAmount?: number | null;
       priceCurrency?: string | null;
+      productName?: string;
+      productReference?: string;
+      priceRequiresLogin?: boolean;
     }
   | { status: 'missing' | 'error'; message?: string; accessFailed?: boolean };
 

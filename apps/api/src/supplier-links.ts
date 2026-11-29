@@ -10,7 +10,7 @@ export function normalizeEkkaUrl(value: string | null): string | null {
   } catch {
     throw new ValidationFailedError('Ekka link nije ispravna URL adresa');
   }
-  const productPath = /^\/(?:[1-9]\d*-[^/]+\.html|proizvodi\/[^/]+\/?)$/i;
+  const productPath = /^\/(?:[1-9]\d*-[^/]+\.html|(?:proizvodi|ru%C4%8Dni-satovi)\/[^/]+\/?)$/i;
   if (
     url.protocol !== 'https:' ||
     !['ekka.rs', 'www.ekka.rs'].includes(url.hostname.toLowerCase()) ||

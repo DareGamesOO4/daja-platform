@@ -193,28 +193,7 @@ const productCreateSchema = z.object({
   timezoneUrl: z.string().trim().max(2048).url().nullable().optional(),
   qandqUrl: z.string().trim().max(2048).url().nullable().optional(),
   bultimeUrl: z.string().trim().max(2048).url().nullable().optional(),
-  supplierUrl: z
-    .string()
-    .trim()
-    .max(2048)
-    .url()
-    .refine((value) => {
-      try {
-        const url = new URL(value);
-        return (
-          url.protocol === 'https:' &&
-          ['ekka.rs', 'www.ekka.rs'].includes(url.hostname.toLowerCase()) &&
-          !url.username &&
-          !url.password &&
-          !url.port &&
-          url.pathname.split('/').filter(Boolean).length >= 2
-        );
-      } catch {
-        return false;
-      }
-    })
-    .nullable()
-    .optional(),
+  supplierUrl: z.string().trim().max(2048).url().nullable().optional(),
   name: z.string().trim().min(1).max(240),
   slug: slugSchema,
   description: z.string().max(20_000).nullable().optional(),
