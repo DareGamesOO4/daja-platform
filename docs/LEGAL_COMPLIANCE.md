@@ -1,8 +1,12 @@
 # DAJA Shop — privatnost i prava kupaca
 
 Pregled izvornog koda i dostupne cloud konfiguracije: 23–24.11.2026.
-Verzija tekstova: `2026-11-23-privacy-storage-v1`. Poslovne podatke potvrdio je vlasnik.
+Verzija tekstova: `2026-11-29-search-preferences-v2`. Poslovne podatke potvrdio je vlasnik.
 Ovo je evidencija implementacije i otvorenih obaveza, a ne potvrda potpune pravne usklađenosti.
+
+## Nedavne pretrage na uređaju
+
+Funkcionalni zapisi, izbor „Lokalno pamćenje“ (`preferences`). Novi izbor za verziju politike od 29.11.2026. je uslov za korišćenje `dajashop_recent_searches_v1`. Najviše pet potvrđenih upita, rok po unosu 30 dana. Opoziv ili brisanje liste uklanja zapis. Stari ključ se uklanja i ne migrira. Server obrađuje tekući upit i u dokazu pristanka beleži verziju i izbor. Lista ostaje u pregledaču. Osnov za opciono čitanje i upis na uređaj je pristanak (ZEK član 160 st. 4–5, ePrivacy član 5(3)).
 
 ## Objavljeni tekstovi u izvoru
 

@@ -4,6 +4,8 @@ import { fileURLToPath } from 'node:url';
 import type { Server } from 'node:http';
 import { NestFactory } from '@nestjs/core';
 import { loadConfig } from '@daja/config';
+import { startSearchIndexer } from './catalog-search-store.js';
+import { prepareSearchEntry, warmPublicSearch } from './catalog-search.js';
 import { type Database } from '@daja/database';
 import { createLogger } from '@daja/observability';
 import { EmailWorker } from '@daja/worker/email-worker';
@@ -37,6 +39,7 @@ server.maxHeadersCount = 60;
 
 await app.listen(config.PORT);
 const database = app.get<Database>(DATABASE);
+const stopSearchIndexer = startSearchIndexer(database.pool, prepareSearchEntry, warmPublicSearch, logger);
 const stopSupplierChecks = startSupplierChecks(database, logger);
 if (config.NODE_ENV === 'production') {
   const emailWorker = new EmailWorker(config, logger, database);
@@ -45,6 +48,7 @@ if (config.NODE_ENV === 'production') {
   const shutdown = () => {
     if (shuttingDown) return;
     shuttingDown = true;
+    stopSearchIndexer();
     stopSupplierChecks();
     void (async () => {
       await emailWorker.close();

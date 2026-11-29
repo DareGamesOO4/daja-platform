@@ -58,11 +58,10 @@ export class PrivacyService {
     const publication = result.rows.find((row) => row.version === LEGAL_POLICY_VERSION);
     return {
       version: publication?.version ?? LEGAL_POLICY_VERSION,
-      // Analytics is a new optional category. Existing receipts must be
-      // refreshed instead of being interpreted as analytics consent.
+      // A new optional storage purpose requires a choice on the current notice.
       material: publication?.material ?? true,
-      changeSummary: publication?.change_summary ?? '',
-      effectiveAt: publication?.effective_at?.toISOString() ?? '2026-11-23T00:00:00.000Z',
+      changeSummary: publication?.change_summary ?? 'Ako dozvolite lokalno pamćenje, na ovom uređaju čuvamo do pet nedavnih pretraga najduže 30 dana. Možete ih obrisati u pretrazi.',
+      effectiveAt: publication?.effective_at?.toISOString() ?? '2026-11-29T00:00:00.000Z',
       ready: LEGAL_DOCUMENTS.every((document) => document.ready),
       documents: LEGAL_DOCUMENTS
     };

@@ -1,3 +1,4 @@
+import { readSearchChanges, searchIndexState, searchSourceRows } from './catalog-search-store.js';
 import { scalarText } from './scalar-text.js';
 import { watchSeries } from './catalog-landings.js';
 import { createHash } from 'node:crypto';
@@ -22,11 +23,21 @@ export const publicSearchQuerySchema = z.object({
   department: z.enum(departments).optional(),
   sort: z.enum(['relevance', 'price_asc', 'price_desc']).default('relevance'),
   cursor: z.string().max(1000).optional(),
+  compact: z.enum(['yes', 'no']).default('no'),
+  facets: z.string().max(4000).default(''),
+  stock: z.enum(['yes', 'no']).default('no'),
+  min: z.coerce.number().finite().nonnegative().optional(),
+  max: z.coerce.number().finite().nonnegative().optional(),
   seed: z.string().max(80).default('catalog'),
   literal: z.enum(['yes', 'no']).default('no')
 });
 type SearchQuery = z.infer<typeof publicSearchQuerySchema>;
-interface SearchRow {
+export interface SearchRow {
+  variant_id?: string;
+  variant_name?: string;
+  visible?: boolean;
+  owner_id?: string | null;
+  next_boundary?: string | null;
   id: string;
   name: string;
   slug: string;
@@ -80,6 +91,14 @@ export interface Suggestion {
 }
 export interface CatalogSearchResponse {
   cacheUntil?: number;
+  revision?: string | undefined;
+  filterGroups?: Array<{
+    id: string;
+    label: string;
+    options: Array<{ id: string; label: string; count: number }>;
+  }>;
+  availableCount?: number;
+  relaxations?: Array<{ label: string; query: string; count: number }>;
   query: string;
   normalizedQuery: string;
   recognized: string[];
@@ -97,7 +116,7 @@ export interface CatalogSearchResponse {
   message: string | null;
   nextCursor: string | null;
 }
-interface Entry {
+export interface Entry {
   row: SearchRow;
   codes: string[];
   name: string;
@@ -108,6 +127,7 @@ interface Entry {
   description: string;
 }
 interface Snapshot {
+  revision?: string;
   entries: Entry[];
   facets: Facet[];
   synonyms: SearchSynonym[];
@@ -756,30 +776,34 @@ async function loadSnapshot(
   }
   timings?.push(`snapshot_db;dur=${(performance.now() - databaseStarted).toFixed(1)}`);
   const indexStarted = performance.now();
-  const facets: Facet[] = [];
-  for (const config of configs.rows) {
-    const rows = products.rows.filter((row) => row.department === config.department);
-    const optionsBySource = new Map<string, string[]>();
-    const filters = automaticFilterOptions(
-      config.published?.filters ?? [],
-      (source) => {
-        let options = optionsBySource.get(source);
-        if (!options) {
-          const distinct = new Set<string>();
-          for (const row of rows) for (const value of values(row, source)) distinct.add(value);
-          options = [...distinct];
-          optionsBySource.set(source, options);
-        }
-        return options;
-      },
-      config.department
-    );
-    collectFacets(config.department, filters, facets);
-  }
-  const entries = products.rows.map((row): Entry => ({
+  const facets = buildSearchFacets(configs.rows, products.rows);
+  const entries = products.rows.map(prepareSearchEntry);
+  timings?.push(`snapshot_index;dur=${(performance.now() - indexStarted).toFixed(1)}`);
+  const boundary = priceBoundary.rows[0]?.at?.getTime() ?? Infinity;
+  const preparedAt = Date.now();
+  // Catalog, inventory, price and media events invalidate this snapshot.
+  // Keep the index between searches; scheduled sale boundaries still expire it.
+  return {
+    entries,
+    facets,
+    synonyms: searchSettings.rows[0]?.synonyms || [],
+    expires: Math.min(preparedAt + 60_000, boundary),
+    refreshAfter: boundary > preparedAt + 60_000 ? preparedAt + 50_000 : Infinity
+  };
+}
+
+export function prepareSearchEntry(row: SearchRow): Entry {
+  row = {
+    ...row,
+    attributes: publicAttributes(row.attributes),
+    features: publicFeatures(row.features)
+  };
+  return {
     row,
-    codes: [...new Set([row.sku, row.mpn, row.name].filter(Boolean).map(compact))],
-    name: canonical(row.name),
+    codes: [
+      ...new Set([row.sku, row.mpn, row.name, row.variant_name].filter(Boolean).map(compact))
+    ],
+    name: canonical([row.name, row.variant_name].filter(Boolean).join(' ')),
     brand: canonical(row.brand),
     category: canonical(row.category),
     // Boolean specification keys cannot imply function presence: only an
@@ -810,19 +834,239 @@ async function loadSnapshot(
         .replace(/<style\b[^>]*>[\s\S]*?<\/style>/gi, ' ')
         .replace(/<[^>]+>|&(?:[a-z]+|#\d+);/gi, ' ')
     )
-  }));
-  timings?.push(`snapshot_index;dur=${(performance.now() - indexStarted).toFixed(1)}`);
-  const boundary = priceBoundary.rows[0]?.at?.getTime() ?? Infinity;
-  const preparedAt = Date.now();
-  // Catalog, inventory, price and media events invalidate this snapshot.
-  // Keep the index between searches; scheduled sale boundaries still expire it.
-  return {
-    entries,
-    facets,
-    synonyms: searchSettings.rows[0]?.synonyms || [],
-    expires: Math.min(preparedAt + 60_000, boundary),
-    refreshAfter: boundary > preparedAt + 60_000 ? preparedAt + 50_000 : Infinity
   };
+}
+
+function buildSearchFacets(
+  configs: Array<{ department: string; published: { filters: Node[] } | null }>,
+  rowsByProduct: SearchRow[]
+) {
+  const facets: Facet[] = [];
+  for (const config of configs) {
+    const rows = rowsByProduct.filter((row) => row.department === config.department);
+    const optionsBySource = new Map<string, string[]>();
+    const filters = automaticFilterOptions(
+      config.published?.filters ?? [],
+      (source) => {
+        let options = optionsBySource.get(source);
+        if (!options) {
+          const distinct = new Set<string>();
+          for (const row of rows) for (const value of values(row, source)) distinct.add(value);
+          options = [...distinct];
+          optionsBySource.set(source, options);
+        }
+        return options;
+      },
+      config.department
+    );
+    collectFacets(config.department, filters, facets);
+  }
+  return facets;
+}
+
+function searchIdentifier(raw: string) {
+  const code = compact(raw);
+  if (code.length < 3 || !/\d/.test(code) || !/^[a-z0-9]+(?:[ ./_-]+[a-z0-9]+)*$/i.test(raw))
+    return '';
+  if (/\b(?:do|od|za|ispod|preko|din|rsd|mm|atm|bar|under|over)\b/i.test(raw)) return '';
+  return raw.split(/\s+/).every((part) => /\d/.test(part) || part.length <= 3) ? code : '';
+}
+
+// Use the persisted B-tree for exact identifiers and the trigram index for fragments.
+// Other query shapes retain the full language parser and its correction vocabulary.
+async function modelSnapshot(
+  pool: Pool,
+  org: string,
+  input: SearchQuery,
+  staff?: { contributorId?: string | undefined }
+): Promise<Snapshot | null> {
+  const code = searchIdentifier(input.q.trim());
+  if (!code) return null;
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');
+    const state = await searchIndexState(client, org);
+    if (!state?.ready || state.pending) {
+      await client.query('COMMIT');
+      return null;
+    }
+    const eligible = `organization_id=$1 AND ($3::text IS NULL OR document->'row'->>'department'=$3)
+      AND ((document->'row'->>'visible')::boolean OR ($4::boolean AND
+        ($5::text IS NULL OR document->'row'->>'owner_id'=$5)))`;
+    const params = [
+      org,
+      code,
+      input.department ?? null,
+      Boolean(staff),
+      staff?.contributorId ?? null
+    ];
+    const exact = await client.query<{ document: Entry }>(
+      `SELECT document FROM catalog_search_documents WHERE ${eligible} AND (sku=$2 OR mpn=$2 OR model=$2)`,
+      params
+    );
+    const docs = exact.rows.length
+      ? exact
+      : await client.query<{ document: Entry }>(
+          `SELECT document FROM catalog_search_documents WHERE ${eligible} AND search_text LIKE '%' || $2 || '%'
+        AND EXISTS (SELECT 1 FROM jsonb_array_elements_text(document->'codes') code WHERE code LIKE '%' || $2 || '%')`,
+          params
+        );
+    if (!docs.rows.length) {
+      await client.query('COMMIT');
+      return null;
+    }
+    const entries = docs.rows.map((row) => row.document);
+    const configs = await client.query<{
+      department: string;
+      published: { filters: Node[] } | null;
+    }>('SELECT department,published FROM catalog_filter_configurations WHERE organization_id=$1', [
+      org
+    ]);
+    await client.query('COMMIT');
+    return {
+      revision: `${state.revision}.${state.settings_revision}`,
+      entries,
+      facets: buildSearchFacets(
+        configs.rows,
+        entries.map((e) => e.row)
+      ),
+      synonyms: [],
+      expires: Math.min(Date.now() + 4000, state.next_due ?? Infinity),
+      refreshAfter: Infinity
+    };
+  } catch (err) {
+    await client.query('ROLLBACK');
+    throw err;
+  } finally {
+    client.release();
+  }
+}
+
+interface PreparedCatalog {
+  revision: string;
+  settings: string;
+  snapshot: Snapshot;
+}
+const preparedCatalogs = new Map<string, PreparedCatalog>();
+
+async function indexedSnapshot(
+  pool: Pool,
+  org: string,
+  staff?: { contributorId?: string | undefined }
+) {
+  const key = JSON.stringify([org, staff ? (staff.contributorId ?? 'staff') : null]);
+  const previous = preparedCatalogs.get(key);
+  const state = await searchIndexState(pool, org);
+  if (!state?.ready) return null;
+  if (
+    !state.pending &&
+    previous?.revision === state.revision &&
+    previous.settings === state.settings_revision &&
+    previous.snapshot.expires > Date.now()
+  )
+    return previous.snapshot;
+
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');
+    const current = await searchIndexState(client, org);
+    if (!current?.ready) {
+      await client.query('COMMIT');
+      return null;
+    }
+    const changes = await readSearchChanges(client, org, previous?.revision);
+    const changed = new Set(changes.map((item) => item.product_id));
+    const pending = [
+      ...new Set(changes.filter((item) => item.pending).map((item) => item.product_id))
+    ];
+    const fresh = (await searchSourceRows(client, org, pending)).map(prepareSearchEntry);
+    const updated = changes.flatMap((item) => (item.document ? [item.document] : [])).concat(fresh);
+    const before = previous?.snapshot.entries ?? [];
+    const removed = before.filter((entry) => changed.has(entry.row.id));
+    const added = updated.filter(
+      ({ row }) =>
+        row.visible || (staff && (!staff.contributorId || row.owner_id === staff.contributorId))
+    );
+    const entries =
+      removed.length || added.length
+        ? before.filter((entry) => !changed.has(entry.row.id)).concat(added)
+        : before;
+    const previousRows = new Map(removed.map(({ row }) => [row.variant_id, row]));
+    const sameSettings = previous?.settings === current.settings_revision;
+    const sameFacets =
+      sameSettings &&
+      removed.length === added.length &&
+      added.every(({ row }) => {
+        const old = previousRows.get(row.variant_id);
+        return (
+          old &&
+          old.brand === row.brand &&
+          old.category === row.category &&
+          old.department === row.department &&
+          old.gender === row.gender &&
+          old.price === row.price &&
+          JSON.stringify(old.attributes) === JSON.stringify(row.attributes) &&
+          JSON.stringify(old.features) === JSON.stringify(row.features)
+        );
+      });
+    let facets = previous?.snapshot.facets ?? [];
+    if (!sameFacets) {
+      const configs = await client.query<{
+        department: string;
+        published: { filters: Node[] } | null;
+      }>(
+        'SELECT department,published FROM catalog_filter_configurations WHERE organization_id=$1',
+        [org]
+      );
+      if (configs.rows.length < departments.length) {
+        await client.query('COMMIT');
+        return null;
+      }
+      facets = buildSearchFacets(
+        configs.rows,
+        entries.map((entry) => entry.row)
+      );
+    }
+    let synonyms = previous?.snapshot.synonyms ?? [];
+    if (!sameSettings) {
+      const settings = await client.query<{ synonyms: SearchSynonym[] }>(
+        'SELECT synonyms FROM catalog_search_settings WHERE organization_id=$1',
+        [org]
+      );
+      synonyms = settings.rows[0]?.synonyms ?? [];
+    }
+    await client.query('COMMIT');
+    if (before !== entries) updateKeywordPostings(before, entries, removed, added);
+    const next: Snapshot = {
+      entries,
+      facets,
+      synonyms,
+      revision: `${current.revision}.${current.settings_revision}${current.pending ? '.pending' : ''}`,
+      expires: current.pending ? Date.now() + 250 : (current.next_due ?? Infinity),
+      refreshAfter: Infinity
+    };
+    // A reader seeing unprocessed changes must never advance the reusable revision.
+    if (!current.pending && preparedCatalogs.get(key) === previous) {
+      if (preparedCatalogs.size >= 20 && !previous)
+        preparedCatalogs.delete(preparedCatalogs.keys().next().value!);
+      preparedCatalogs.set(key, {
+        revision: current.revision,
+        settings: current.settings_revision,
+        snapshot: next
+      });
+    }
+    return next;
+  } catch (error) {
+    await client.query('ROLLBACK');
+    throw error;
+  } finally {
+    client.release();
+  }
+}
+
+export async function warmPublicSearch(pool: Pool, org: string) {
+  const data = await indexedSnapshot(pool, org);
+  if (data) keywordPostings(data.entries);
 }
 
 function amount(value: string): number {
@@ -1274,6 +1518,79 @@ interface RankedEntry {
   entry: Entry;
   score: number;
 }
+// Token postings support two-letter prefixes and longer substring queries. Entries
+// shared between incremental snapshots retain their already prepared grams.
+const gramsForEntry = new WeakMap<Entry, Set<string>>();
+const postingsForScope = new WeakMap<Entry[], Map<string, Entry[]>>();
+function entryGrams(entry: Entry) {
+  let grams = gramsForEntry.get(entry);
+  if (!grams) {
+    grams = new Set();
+    for (const word of [
+      ...entry.codes,
+      entry.name,
+      entry.brand,
+      entry.category,
+      entry.specs,
+      entry.features,
+      entry.description
+    ]
+      .join(' ')
+      .split(/\s+/)) {
+      for (let i = 0; i + 1 < word.length; i++) {
+        grams.add(word.slice(i, i + 2));
+        if (i + 2 < word.length) grams.add(word.slice(i, i + 3));
+      }
+    }
+    gramsForEntry.set(entry, grams);
+  }
+  return grams;
+}
+function keywordPostings(entries: Entry[]) {
+  const existing = postingsForScope.get(entries);
+  if (existing) return existing;
+  const postings = new Map<string, Entry[]>();
+  for (const entry of entries) {
+    for (const gram of entryGrams(entry)) {
+      const bucket = postings.get(gram);
+      if (bucket) bucket.push(entry);
+      else postings.set(gram, [entry]);
+    }
+  }
+  postingsForScope.set(entries, postings);
+  return postings;
+}
+
+// Share unchanged posting lists with readers using the previous revision.
+function updateKeywordPostings(
+  before: Entry[],
+  entries: Entry[],
+  removed: Entry[],
+  added: Entry[]
+) {
+  const previous = postingsForScope.get(before);
+  if (!previous || added.length + removed.length > entries.length / 4) return;
+  const removedSet = new Set(removed);
+  const changes = new Map<string, Entry[]>();
+  for (const entry of removed)
+    for (const gram of entryGrams(entry)) if (!changes.has(gram)) changes.set(gram, []);
+  for (const entry of added)
+    for (const gram of entryGrams(entry)) {
+      const bucket = changes.get(gram);
+      if (bucket) bucket.push(entry);
+      else changes.set(gram, [entry]);
+    }
+  const next = new Map(previous);
+  for (const [gram, additions] of changes) {
+    const bucket = (previous.get(gram) || [])
+      .filter((entry) => !removedSet.has(entry))
+      .concat(additions);
+    if (bucket.length) next.set(gram, bucket);
+    else next.delete(gram);
+  }
+  postingsForScope.set(entries, next);
+}
+
 const keywordMatches = new WeakMap<Entry[], Map<string, RankedEntry[]>>();
 function matchKeyword(entries: Entry[], term: string, code: string): RankedEntry[] {
   let cache = keywordMatches.get(entries);
@@ -1284,7 +1601,16 @@ function matchKeyword(entries: Entry[], term: string, code: string): RankedEntry
   const known = cache.get(term);
   if (known) return known;
   const rows: RankedEntry[] = [];
-  for (const entry of entries) {
+  let candidates = entries;
+  if (term.length >= 2 && entries.length >= 32) {
+    const postings = keywordPostings(entries);
+    const size = Math.min(3, term.length);
+    for (let i = 0; i <= term.length - size; i++) {
+      const bucket = postings.get(term.slice(i, i + size)) || [];
+      if (bucket.length < candidates.length) candidates = bucket;
+    }
+  }
+  for (const entry of candidates) {
     const score = keywordScore(entry, term, code);
     if (score) rows.push({ entry, score });
   }
@@ -1508,20 +1834,22 @@ function modelCorrections(
   if (!parsed.model && !parsed.terms.some((t) => /\d/.test(t))) return [];
   const needle = compact(parsed.model || parsed.terms.join(' '));
   const maximum = needle.length >= 8 ? 2 : 1;
-  return entries
-    .map((entry) => ({
-      entry,
-      cost: Math.min(...entry.codes.map((code) => distance(needle, code, maximum)))
-    }))
-    .filter((v) => v.cost > 0 && v.cost <= maximum)
-    .sort((a, b) => a.cost - b.cost)
+  const matches = new Map<string, number>();
+  for (const { row } of entries) {
+    for (const label of [row.sku, row.mpn, row.variant_name, row.name]) {
+      if (!label || matches.has(label)) continue;
+      const cost = distance(needle, compact(label), maximum);
+      if (cost > 0 && cost <= maximum) matches.set(label, cost);
+    }
+  }
+  return [...matches]
+    .sort((a, b) => a[1] - b[1] || productNames.compare(a[0], b[0]))
     .slice(0, 3)
-    .map((v) => ({
-      label: v.entry.row.name,
-      query: query.replace(
-        new RegExp(parsed.terms.map(escapePattern).join('[\\s_-]*'), 'i'),
-        v.entry.row.name
-      )
+    .map(([label]) => ({
+      label,
+      query: searchIdentifier(query)
+        ? label
+        : query.replace(new RegExp(parsed.terms.map(escapePattern).join('[\\s_-]*'), 'i'), label)
     }));
 }
 // Canonical tokens are for matching only. Customer-facing suggestions use Serbian agreement.
@@ -1670,7 +1998,7 @@ const completionFacets = new WeakMap<
   }
 >();
 
-function countCompletionFacets(facets: Facet[], matching: readonly RankedEntry[]) {
+function facetIndex(facets: Facet[]) {
   let index = completionFacets.get(facets);
   if (!index) {
     const departments = new Map<string, FacetsBySource>();
@@ -1699,24 +2027,31 @@ function countCompletionFacets(facets: Facet[], matching: readonly RankedEntry[]
     index = { departments, matches: new WeakMap() };
     completionFacets.set(facets, index);
   }
+  return index;
+}
+function rowFacets(index: ReturnType<typeof facetIndex>, row: SearchRow) {
+  let options = index.matches.get(row);
+  if (!options) {
+    options = new Set();
+    const sources = index.departments.get(row.department);
+    if (sources)
+      for (const [source, byValue] of sources) {
+        for (const value of values(row, source)) {
+          const matched = byValue.get(value);
+          if (matched) for (const facet of matched) options.add(facet);
+        }
+      }
+    index.matches.set(row, options);
+  }
+  return options;
+}
+function countCompletionFacets(facets: Facet[], matching: readonly RankedEntry[]) {
   const counts = new Map<Facet, number>();
+  const index = facetIndex(facets);
   for (const {
     entry: { row }
   } of matching) {
-    let options = index.matches.get(row);
-    if (!options) {
-      options = new Set();
-      const sources = index.departments.get(row.department);
-      if (sources)
-        for (const [source, byValue] of sources) {
-          for (const value of values(row, source)) {
-            const matched = byValue.get(value);
-            if (matched) for (const facet of matched) options.add(facet);
-          }
-        }
-      index.matches.set(row, options);
-    }
-    for (const facet of options) counts.set(facet, (counts.get(facet) ?? 0) + 1);
+    for (const facet of rowFacets(index, row)) counts.set(facet, (counts.get(facet) ?? 0) + 1);
   }
   return counts;
 }
@@ -1731,7 +2066,7 @@ function completionQueries(
     result: Array<{ label: string; query: string; count: number }> = [];
   if (!base || /\b(?:bez|nije)\b/.test(base)) return result;
   const baseParsed = parseQuery(base, facets, custom);
-  const matching = rankEntries(entries, baseParsed, base);
+  const matching = uniqueProducts(rankEntries(entries, baseParsed, base));
   if (!matching.length) return result;
   const counts = countCompletionFacets(facets, matching);
   const candidates = facets
@@ -1760,7 +2095,7 @@ function completionQueries(
     const addition = part ? `${token} ${part}` : value;
     const next = `${base} ${addition}`.slice(0, 120),
       parsed = parseQuery(next, facets, custom);
-    const count = rankEntries(entries, parsed, next).length;
+    const count = uniqueProducts(rankEntries(entries, parsed, next)).length;
     let label = displaySearchQuery(next, facets, facet.department);
     if (token === 'dan u nedelji')
       label = `${displaySearchQuery(base, facets, facet.department)} sa prikazom dana u nedelji`;
@@ -1923,11 +2258,23 @@ export async function searchPublicCatalog(
   timings?: string[]
 ): Promise<CatalogSearchResponse> {
   let started = performance.now();
-  const exact = await indexedModelSuggestions(pool, organizationId, input, staff);
-  timings?.push(`model;dur=${(performance.now() - started).toFixed(1)}`);
-  if (exact) return exact;
-  started = performance.now();
-  const data = await snapshot(pool, organizationId, staff, timings);
+  let data =
+    (await modelSnapshot(pool, organizationId, input, staff)) ??
+    (await indexedSnapshot(pool, organizationId, staff));
+  if (!data) {
+    // Keep serving the catalog throughout the one-time background backfill.
+    if (
+      !input.facets &&
+      input.min === undefined &&
+      input.max === undefined &&
+      input.stock !== 'yes' &&
+      input.mode === 'suggestions'
+    ) {
+      const exact = await indexedModelSuggestions(pool, organizationId, input, staff);
+      if (exact) return exact;
+    }
+    data = await snapshot(pool, organizationId, staff, timings);
+  }
   timings?.push(`snapshot;dur=${(performance.now() - started).toFixed(1)}`);
   started = performance.now();
   let cached = searchResults.get(data);
@@ -1944,7 +2291,7 @@ export async function searchPublicCatalog(
     return result;
   }
   const entry = {
-    expires: data.expires,
+    expires: Math.min(data.expires, Date.now() + 4000),
     promise: searchSnapshot(pool, organizationId, input, data, staff)
   };
   cached.set(key, entry);
@@ -1957,17 +2304,137 @@ export async function searchPublicCatalog(
       ...result.recommendations
     ];
     for (const card of cards)
-      if (card.saleValidUntil) {
-        const expiry = Date.parse(card.saleValidUntil);
+      for (const time of [card.saleValidUntil, card.nextSaleStartsAt]) {
+        const expiry = Date.parse(time ?? '');
         if (Number.isFinite(expiry)) entry.expires = Math.min(entry.expires, expiry);
       }
-    result.cacheUntil = entry.expires;
+    result.cacheUntil = Math.min(entry.expires, Date.now() + 4000);
     timings?.push(`match;dur=${(performance.now() - started).toFixed(1)}`);
     return result;
   } catch (error) {
     if (cached.get(key) === entry) cached.delete(key);
     throw error;
   }
+}
+type SearchFilterGroup = NonNullable<CatalogSearchResponse['filterGroups']>[number];
+
+function applyResultFilters(rows: readonly RankedEntry[], facets: Facet[], input: SearchQuery) {
+  if (
+    input.mode !== 'results' &&
+    !input.facets &&
+    input.stock !== 'yes' &&
+    input.min === undefined &&
+    input.max === undefined
+  ) {
+    return { rows, groups: [], availableCount: 0 };
+  }
+  const options = new Map(facets.map((f) => [`${f.department}:${f.node.id}:${f.option.id}`, f]));
+  const requested = new Map<string, Facet[]>();
+  for (const id of input.facets.split(',').filter(Boolean)) {
+    const facet = options.get(id);
+    if (!facet) return { rows: [], groups: [], availableCount: 0 };
+    const key = `${facet.department}:${facet.node.id}`;
+    requested.set(key, [...(requested.get(key) || []), facet]);
+  }
+  const groups = new Map<string, SearchFilterGroup>();
+  const counts = new Map<string, Set<string>>();
+  const available = new Set<string>();
+  const matched: RankedEntry[] = [];
+  const membership = facetIndex(facets);
+  for (const item of rows) {
+    const row = item.entry.row;
+    if (
+      (input.min !== undefined && row.price < input.min * 100) ||
+      (input.max !== undefined && row.price > input.max * 100)
+    )
+      continue;
+    const missed = [...requested].filter(
+      ([, group]) => !group.some((facet) => optionMatches(row, facet))
+    );
+    if (!missed.length && row.in_stock) available.add(row.id);
+    if (input.stock === 'yes' && !row.in_stock) continue;
+    if (!missed.length) matched.push(item);
+    if (input.mode !== 'results' || missed.length > 1) continue;
+    for (const facet of rowFacets(membership, row)) {
+      const id = `${facet.department}:${facet.node.id}:${facet.option.id}`;
+      const groupKey = `${facet.department}:${facet.node.id}`;
+      if (missed.length && missed[0]![0] !== groupKey) continue;
+      let ids = counts.get(id);
+      if (!ids) {
+        ids = new Set();
+        counts.set(id, ids);
+      }
+      ids.add(row.id);
+    }
+  }
+  for (const [id, facet] of options) {
+    const selected = requested.get(`${facet.department}:${facet.node.id}`)?.includes(facet);
+    const count = counts.get(id)?.size ?? 0;
+    if (!selected && !count) continue;
+    const key = `${facet.department}:${facet.node.id}`;
+    let group = groups.get(key);
+    if (!group) {
+      group = { id: key, label: facet.node.title, options: [] };
+      groups.set(key, group);
+    }
+    group.options.push({ id, label: facet.option.label, count });
+  }
+  return { rows: matched, groups: [...groups.values()], availableCount: available.size };
+}
+
+function uniqueProducts(rows: readonly RankedEntry[]) {
+  const ids = new Set<string>();
+  return rows.filter(({ entry }) => {
+    if (ids.has(entry.row.id)) return false;
+    ids.add(entry.row.id);
+    return true;
+  });
+}
+
+export function searchResponseBody(data: CatalogSearchResponse, compact: boolean) {
+  if (!compact) return data;
+  let remaining = 6;
+  const take = <T>(list: T[], limit = 6) => {
+    const items = list.slice(0, Math.min(remaining, limit));
+    remaining -= items.length;
+    return items;
+  };
+  const card = (p: PublicProductCard) => ({
+    productId: p.productId,
+    variantId: p.variantId,
+    name: p.name,
+    brand: p.brand,
+    slug: p.slug,
+    price: p.price,
+    salePrice: p.salePrice,
+    currency: p.currency,
+    thumbnailUrl: p.thumbnailUrl || p.primaryImageUrl,
+    availability: { inStock: p.availability.inStock },
+    published: p.published,
+    isVisible: p.isVisible,
+    saleValidUntil: p.saleValidUntil,
+    nextSaleStartsAt: p.nextSaleStartsAt
+  });
+  const groups: CatalogSearchResponse['groups'] = { brands: [], collections: [], attributes: [] };
+  if (data.intent !== 'products') {
+    for (const kind of data.intent === 'collections'
+      ? (['collections', 'brands'] as const)
+      : (['brands', 'collections'] as const))
+      groups[kind] = take(data.groups[kind], 2);
+  }
+  if (data.intent !== 'products') groups.attributes = take(data.groups.attributes, 1);
+  const completions = take(data.completions, remaining > 2 ? 1 : 0);
+  const items = take(data.items).map(card);
+  const similar = take(data.similar).map((item) => ({ ...item, product: card(item.product) }));
+  return {
+    ...data,
+    groups,
+    completions,
+    items,
+    similar,
+    recommendations: [],
+    filterGroups: undefined
+  };
 }
 async function searchSnapshot(
   pool: Pool,
@@ -1999,7 +2466,19 @@ async function searchSnapshot(
   let effective = prepareQuery(raw, data.synonyms),
     parsed = parseQuery(raw, facets, data.synonyms);
   const find = (p: Parsed, q: string) => rankEntries(scope, p, q);
-  let ranked = raw ? find(parsed, effective) : [];
+  const code = searchIdentifier(raw);
+  let ranked: readonly RankedEntry[];
+  const exact = code ? scope.filter((entry) => entry.codes.includes(code)) : [];
+  if (code && (exact.length || !parsed.conditions.length)) {
+    const candidates = exact.length
+      ? exact
+      : scope.filter((entry) => entry.codes.some((value) => value.includes(code)));
+    parsed = { tests: [], terms: [code], labels: [], conditions: [], model: code };
+    effective = code;
+    ranked = rankEntries(candidates, parsed, code);
+  } else {
+    ranked = raw ? find(parsed, effective) : [];
+  }
   const exactEmpty = Boolean(raw && !ranked.length);
   const fixes = exactEmpty ? wordCorrections(raw, scope, facets, data.synonyms) : [];
   const corrected: Array<{ label: string; query: string }> = [];
@@ -2007,7 +2486,7 @@ async function searchSnapshot(
   if (exactEmpty) {
     // Apply only unambiguous word corrections that actually yield matching catalog products.
     let candidate = effective;
-    for (let pass = 0; pass < 4; pass++) {
+    for (let pass = 0; !code && pass < 4; pass++) {
       const safe = wordCorrections(candidate, scope, facets, []).find(
         (f) => f.safe && f.query !== candidate
       );
@@ -2058,6 +2537,8 @@ async function searchSnapshot(
     }
     corrected.push(...modelCorrections(effective, parsed, scope));
   }
+  const filtered = applyResultFilters(ranked, facets, input);
+  ranked = filtered.rows;
   // Cached ranks are shared by suggestions, pagination and sorting requests.
   ranked = [...ranked].sort((a, b) => {
     const price = a.entry.row.price - b.entry.row.price;
@@ -2066,9 +2547,11 @@ async function searchSnapshot(
       b.score - a.score ||
       Number(b.entry.row.in_stock) - Number(a.entry.row.in_stock) ||
       productNames.compare(a.entry.row.name, b.entry.row.name) ||
-      a.entry.row.id.localeCompare(b.entry.row.id)
+      a.entry.row.id.localeCompare(b.entry.row.id) ||
+      (a.entry.row.variant_id || '').localeCompare(b.entry.row.variant_id || '')
     );
   });
+  ranked = uniqueProducts(ranked);
   const key = createHash('sha256')
     .update(
       JSON.stringify([
@@ -2078,6 +2561,10 @@ async function searchSnapshot(
         input.department,
         input.sort,
         input.literal,
+        input.facets,
+        input.stock,
+        input.min,
+        input.max,
         ...(staff ? [staff.contributorId ?? 'staff'] : [])
       ])
     )
@@ -2087,9 +2574,20 @@ async function searchSnapshot(
     size = input.mode === 'results' ? 24 : 6;
   const selected = ranked.slice(offset, offset + size).map((v) => v.entry.row.id);
   // Similar products relax exactly one explicit condition. Never silently relax codes or words.
-  const alternatives: Array<{ id: string; reason: string; score: number }> = [];
+  const relaxations: NonNullable<CatalogSearchResponse['relaxations']> = [];
+  const alternatives: Array<{
+    id: string;
+    variantId?: string | undefined;
+    reason: string;
+    score: number;
+  }> = [];
   const includedIds = new Set(ranked.map((result) => result.entry.row.id));
-  if (raw && !parsed.model && parsed.conditions.length) {
+  if (
+    raw &&
+    !parsed.model &&
+    parsed.conditions.length &&
+    (input.compact !== 'yes' || !ranked.length)
+  ) {
     for (let i = 0; i < parsed.conditions.length; i++) {
       if (
         departments.some((d) => d === normalize(parsed.conditions[i]!.label)) ||
@@ -2098,11 +2596,18 @@ async function searchSnapshot(
       )
         continue;
       const relaxed = { ...parsed, tests: parsed.tests.filter((_, j) => j !== i) };
-      for (const result of find(relaxed, effective)) {
+      const broader = uniqueProducts(
+        applyResultFilters(find(relaxed, effective), facets, { ...input, mode: 'suggestions' }).rows
+      );
+      const condition = parsed.conditions[i]!;
+      if (!ranked.length && broader.length && condition.query.length >= 2)
+        relaxations.push({ label: condition.label, query: condition.query, count: broader.length });
+      for (const result of broader) {
         if (includedIds.has(result.entry.row.id)) continue;
         includedIds.add(result.entry.row.id);
         alternatives.push({
           id: result.entry.row.id,
+          variantId: result.entry.row.variant_id,
           reason: `Ne ispunjava uslov: ${parsed.conditions[i]!.label}`,
           score: result.score
         });
@@ -2112,24 +2617,33 @@ async function searchSnapshot(
   alternatives.sort((a, b) => b.score - a.score);
   const nearby = alternatives.slice(0, 6);
   const ids = [...new Set([...selected, ...nearby.map((a) => a.id)])];
+  const variantIds = [
+    ...ranked.slice(offset, offset + size).map((v) => v.entry.row.variant_id),
+    ...nearby.map((v) => v.variantId)
+  ].filter((id): id is string => Boolean(id));
   const cards = ids.length
     ? (
         await new CatalogRepository(pool).listPublicProducts(
           { organizationId },
-          { productIds: ids, limit: ids.length, hiddenWatches: staff }
+          {
+            productIds: ids,
+            variantIds,
+            limit: ids.length,
+            hiddenWatches: staff,
+            thumbnailOnly: input.compact === 'yes'
+          }
         )
       ).items
     : [];
   const byId = new Map(cards.map((card) => [card.productId, card]));
   const ordered = (keys: string[]) => keys.flatMap((id) => (byId.has(id) ? [byId.get(id)!] : []));
-  const groups = suggestions(
-    facets,
-    raw ? ranked.map((v) => v.entry) : scope,
-    canonical(effective)
-  );
+  const groups = parsed.model
+    ? { brands: [], collections: [], attributes: [] }
+    : suggestions(facets, raw ? ranked.map((v) => v.entry) : scope, canonical(effective));
   return {
     query: input.q,
     normalizedQuery: canonical(effective),
+    revision: data.revision,
     recognized: parsed.labels,
     conditions: parsed.conditions.map(({ id, label, query }) => ({ id, label, query })),
     appliedCorrection,
@@ -2151,6 +2665,9 @@ async function searchSnapshot(
           : 'products',
     groups,
     items: ordered(selected),
+    filterGroups: filtered.groups,
+    availableCount: filtered.availableCount,
+    relaxations,
     total: ranked.length,
     departments: departments.map((d) => ({
       id: d,

@@ -135,7 +135,7 @@ import {
   invalidateCatalogSearch,
   searchPublicCatalog,
   publicSearchQuerySchema,
-  type CatalogSearchResponse
+  searchResponseBody
 } from './catalog-search.js';
 import {
   workforceSummary,
@@ -401,7 +401,7 @@ export class PublicCatalogController {
     @Req() request: Request,
     @Query() query: Record<string, string | undefined>,
     @Res({ passthrough: true }) response: Response
-  ): Promise<CatalogSearchResponse> {
+  ) {
     const started = performance.now();
     const timings: string[] = [];
     const result = await searchPublicCatalog(
@@ -416,7 +416,7 @@ export class PublicCatalogController {
       [`search;dur=${(performance.now() - started).toFixed(1)}`, ...timings].join(', ')
     );
     response.setHeader('Cache-Control', 'private, no-store');
-    return result;
+    return searchResponseBody(result, query.compact === 'yes');
   }
 
   @Get('exchange-rates')
@@ -816,11 +816,18 @@ export class PublicCatalogController {
     @Req() request: Request,
     @Param('slug') slug: string,
     @Res({ passthrough: true }) response: Response,
-    @Query('realtime') realtime?: string
+    @Query('realtime') realtime?: string,
+    @Query('variant') variant?: string
   ) {
     const ctx = this.publicContext(request);
     const normalizedSlug = parseWithSchema(slugSchema, slug);
     const repository = new CatalogRepository(this.database.pool);
+    if (variant) {
+      const id = parseWithSchema(uuidSchema, variant);
+      const product = await repository.getPublicProductBySlug(ctx, normalizedSlug, undefined, id);
+      if (!product) throw new NotFoundException('Product variant not found');
+      return product;
+    }
     const load = async () => {
       const product = await repository.getPublicProductBySlug(ctx, normalizedSlug);
       if (product) return product;
@@ -2033,7 +2040,7 @@ export class StaffCatalogController {
     @Req() request: Request,
     @Query() query: Record<string, string | undefined>,
     @Res({ passthrough: true }) response: Response
-  ): Promise<CatalogSearchResponse> {
+  ) {
     const started = performance.now();
     const ctx = resolveRequestContext(request);
     requirePermission(ctx, 'catalog.read');
@@ -2050,14 +2057,15 @@ export class StaffCatalogController {
       'Server-Timing',
       [`search;dur=${(performance.now() - started).toFixed(1)}`, ...timings].join(', ')
     );
-    return result;
+    return searchResponseBody(result, query.compact === 'yes');
   }
 
   @Get('staff/catalog/products/:slug')
   async staffCatalogWatch(
     @Req() request: Request,
     @Param('slug') slug: string,
-    @Res({ passthrough: true }) response: Response
+    @Res({ passthrough: true }) response: Response,
+    @Query('variant') variant?: string
   ) {
     const ctx = resolveRequestContext(request);
     requirePermission(ctx, 'catalog.read');
@@ -2065,7 +2073,8 @@ export class StaffCatalogController {
     const product = await new CatalogRepository(this.database.pool).getPublicProductBySlug(
       ctx,
       parseWithSchema(slugSchema, slug),
-      { contributorId: this.isCatalogContributor(ctx) ? ctx.userId : undefined }
+      { contributorId: this.isCatalogContributor(ctx) ? ctx.userId : undefined },
+      variant ? parseWithSchema(uuidSchema, variant) : undefined
     );
     if (!product) throw new NotFoundException('Product not found');
     return product;

@@ -85,6 +85,8 @@ export class CatalogRepository {
       limit: number;
       sort?: string | undefined;
       productIds?: string[] | undefined;
+      variantIds?: string[] | undefined;
+      thumbnailOnly?: boolean | undefined;
       relatedTo?: string | undefined;
       includeHidden?: boolean | undefined;
       hiddenWatches?: { contributorId?: string | undefined } | undefined;
@@ -195,6 +197,7 @@ export class CatalogRepository {
     }
     params.push(INTERNAL_CATALOG_ATTRIBUTE_KEYS);
     const internalAttributesParam = params.length;
+    const selectedVariants = filters.variantIds?.length ? params.push(filters.variantIds) : null;
 
     const result = await this.client.query<PublicProductRow>(
       `SELECT p.id AS product_id, v.id AS variant_id, p.name, p.slug,
@@ -221,6 +224,7 @@ export class CatalogRepository {
          FROM product_variants pv
          WHERE pv.product_id = p.id AND pv.organization_id = p.organization_id
            AND pv.deleted_at IS NULL AND ((pv.active AND pv.published)${filters.hiddenWatches ? ' OR NOT (p.active AND p.published)' : ''})
+           ${selectedVariants ? `AND pv.id=ANY($${selectedVariants}::uuid[])` : ''}
          ORDER BY (pv.active AND pv.published) DESC, pv.current_price_amount ${orderDirection}, pv.id
          LIMIT 1
        ) v ON true
@@ -243,7 +247,13 @@ export class CatalogRepository {
          WHERE ib.organization_id = p.organization_id AND ib.variant_id = v.id
        ) inv ON true
        LEFT JOIN LATERAL (
-         SELECT
+         ${filters.thumbnailOnly ? `SELECT '[]'::jsonb AS items, ma.public_url AS primary_image_url,
+           coalesce((SELECT md.public_url FROM media_derivatives md
+             WHERE md.media_asset_id=ma.id AND md.mime_type=ma.mime_type
+             ORDER BY md.width ASC LIMIT 1), ma.public_url) AS thumbnail_url
+         FROM product_media pm JOIN media_assets ma ON ma.id=pm.media_asset_id AND ma.status='ready'
+         WHERE pm.organization_id=p.organization_id AND pm.product_id=p.id
+         ORDER BY pm.is_primary DESC,pm.position ASC,pm.id LIMIT 1` : `SELECT
            jsonb_agg(
              jsonb_build_object(
                'linkId', pm.id,
@@ -269,7 +279,7 @@ export class CatalogRepository {
            FROM media_derivatives md
            WHERE md.media_asset_id = pm.media_asset_id AND md.mime_type = ma.mime_type
          ) thumb ON true
-         WHERE pm.organization_id = p.organization_id AND pm.product_id = p.id
+         WHERE pm.organization_id = p.organization_id AND pm.product_id = p.id`}
        ) media ON true
        WHERE ${where.join(' AND ')}
        ORDER BY ${orderDate} DESC, p.id DESC
@@ -296,8 +306,10 @@ export class CatalogRepository {
   async getPublicProductBySlug(
     ctx: Pick<RequestContext, 'organizationId'>,
     slug: string,
-    hiddenWatches?: { contributorId?: string | undefined }
+    hiddenWatches?: { contributorId?: string | undefined },
+    variantId?: string
   ) {
+    const variantParam = hiddenWatches ? '$5' : '$4';
     const result = await this.client.query(
       `SELECT p.id, p.name, p.slug, p.description, p.brand_id, p.primary_category_id,
               p.active, p.published, p.version, p.created_at, p.updated_at,
@@ -330,6 +342,7 @@ export class CatalogRepository {
          FROM product_variants pv
          WHERE pv.product_id = p.id AND pv.organization_id = p.organization_id
            AND pv.deleted_at IS NULL AND ((pv.active AND pv.published)${hiddenWatches ? ' OR NOT (p.active AND p.published)' : ''})
+           ${variantId ? `AND pv.id=${variantParam}::uuid` : ''}
          ORDER BY (pv.active AND pv.published) DESC, pv.current_price_amount, pv.id
          LIMIT 1
        ) v ON true
@@ -354,6 +367,7 @@ export class CatalogRepository {
           AND inventory_variant.active
           AND inventory_variant.published
          WHERE ib.organization_id = p.organization_id
+           ${variantId ? 'AND ib.variant_id=v.id' : ''}
        ) inventory ON true
        LEFT JOIN LATERAL (
          SELECT jsonb_agg(
@@ -362,7 +376,7 @@ export class CatalogRepository {
              '{attributes}',
              COALESCE(pv.attributes, '{}'::jsonb) - $3::text[]
            )
-           ORDER BY pv.current_price_amount
+           ORDER BY (pv.id=v.id) DESC,pv.current_price_amount,pv.id
          ) AS items
          FROM product_variants pv
          WHERE pv.product_id = p.id AND pv.organization_id = p.organization_id
@@ -404,12 +418,14 @@ export class CatalogRepository {
              ? "(d.slug='satovi' AND ($4::uuid IS NULL OR p.created_by_user_id=$4))"
              : "(p.published AND (p.active OR d.slug='satovi'))"
          }
+         ${variantId ? 'AND v.id IS NOT NULL' : ''}
        LIMIT 1`,
       [
         ctx.organizationId,
         slug,
         INTERNAL_CATALOG_ATTRIBUTE_KEYS,
-        ...(hiddenWatches ? [hiddenWatches.contributorId ?? null] : [])
+        ...(hiddenWatches ? [hiddenWatches.contributorId ?? null] : []),
+        ...(variantId ? [variantId] : [])
       ]
     );
     const product = result.rows[0] as Record<string, unknown> | undefined;
