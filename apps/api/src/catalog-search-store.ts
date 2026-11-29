@@ -1,4 +1,4 @@
-import type { Pool, PoolClient } from 'pg';
+import { DatabaseError, type Pool, type PoolClient } from 'pg';
 import { recordSearchTiming } from './catalog-search-metrics.js';
 import type { Logger } from '@daja/observability';
 import type { Entry, SearchRow } from './catalog-search.js';
@@ -110,7 +110,7 @@ async function indexBatch(pool: Pool, prepare: (row: SearchRow) => Entry) {
       SELECT $1,(e->'row'->>'id')::uuid,(e->'row'->>'variant_id')::uuid,e,
         concat_ws(' ', e->>'name',e->>'brand',e->>'category',e->>'features',e->>'specs',e->>'description',
           (SELECT string_agg(value,' ') FROM jsonb_array_elements_text(e->'codes'))),
-        regexp_replace(lower(e->'row'->>'sku'),'[^a-z0-9]','','g'),
+        regexp_replace(lower(coalesce(e->'row'->>'sku','')),'[^a-z0-9]','','g'),
         regexp_replace(lower(coalesce(e->'row'->>'mpn','')),'[^a-z0-9]','','g'),
         regexp_replace(lower(e->'row'->>'name'),'[^a-z0-9]','','g')
       FROM jsonb_array_elements($2::jsonb) AS item(e)
@@ -153,6 +153,7 @@ export function startSearchIndexer(
   let stopped = false;
   let warmOnStartup = true;
   let lastLagReport = 0;
+  let retryDelayMs = 2000;
   let timer: ReturnType<typeof setTimeout>;
   async function run() {
     let delay = 750;
@@ -174,9 +175,15 @@ export function startSearchIndexer(
         for (const row of ready.rows) await warm(pool, row.organization_id);
         warmOnStartup = false;
       }
+      retryDelayMs = 2000;
     } catch (error) {
-      logger.warn({ err: error }, 'Search index batch deferred');
-      delay = 2000;
+      delay = retryDelayMs;
+      retryDelayMs = Math.min(retryDelayMs * 2, 60_000);
+      logger.warn({
+        err: error,
+        retryDelayMs: delay,
+        ...(error instanceof DatabaseError && { table: error.table, column: error.column })
+      }, 'Search index batch deferred');
     } finally {
       if (!stopped) {
         timer = setTimeout(() => void run(), delay);

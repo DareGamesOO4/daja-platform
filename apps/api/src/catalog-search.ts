@@ -1271,10 +1271,7 @@ function searchFacets(entries: Entry[], facets: Facet[]) {
   return scoped;
 }
 const parsedQueries = new WeakMap<Facet[], Map<string, Parsed>>();
-const parserIndexes = new WeakMap<
-  Facet[],
-  { alternatives: RegExp; aliases: Array<{ alias: string; pattern: RegExp; matching: Facet[] }> }
->();
+const parserIndexes = new WeakMap<Facet[], Array<[string, Facet[]]>>();
 function parserIndex(facets: Facet[]) {
   let cached = parserIndexes.get(facets);
   if (cached) return cached;
@@ -1290,22 +1287,7 @@ function parserIndex(facets: Facet[]) {
   if (traits) for (const alias of traits.aliases.keys()) {
     if (!byAlias.has(alias)) byAlias.set(alias, []);
   }
-  const aliases = [...byAlias.keys()].sort((a, b) => b.length - a.length);
-  const atom = `(?:${[...aliases, ...colors, 'muski', 'zenski', 'unisex'].map(escapePattern).join('|')})`;
-  cached = {
-    alternatives: new RegExp(
-      `\\b(${atom}(?:\\s+ili\\s+${atom})+)(?:\\s+(narukvica|brojcanik|kuciste))?\\b`,
-      'g'
-    ),
-    aliases: aliases.map((alias) => ({
-      alias,
-      pattern: new RegExp(
-        `(?<![a-z0-9])(?:(bez|nije)\\s+)?${escapePattern(alias)}(?![a-z0-9])`,
-        'g'
-      ),
-      matching: byAlias.get(alias)!
-    }))
-  };
+  cached = [...byAlias].sort(([a], [b]) => b.length - a.length);
   parserIndexes.set(facets, cached);
   return cached;
 }
@@ -1462,8 +1444,14 @@ function parseUncachedQuery(query: string, facets: Facet[], custom: SearchSynony
   // Group adjacent alternatives into one OR condition, rather than requiring both brands/colors.
   const index = parserIndex(facets);
   const traits = traitsByFacets.get(facets)?.aliases;
-  {
-    text = text.replace(index.alternatives, (match, choices: string, part: string | undefined) => {
+  if (/\sili\s/.test(text)) {
+    // Keep the regular expression independent of the size of the catalog.
+    const present = index.filter(([alias]) => text.includes(alias)).map(([alias]) => alias);
+    const atom = `(?:${[...present, ...colors, 'muski', 'zenski', 'unisex'].map(escapePattern).join('|')})`;
+    const alternatives = new RegExp(
+      `\\b(${atom}(?:\\s+ili\\s+${atom})+)(?:\\s+(narukvica|brojcanik|kuciste))?\\b`, 'g'
+    );
+    text = text.replace(alternatives, (match, choices: string, part: string | undefined) => {
       const list = choices.split(/\s+ili\s+/);
       return add(
         match,
@@ -1520,8 +1508,9 @@ function parseUncachedQuery(query: string, facets: Facet[], custom: SearchSynony
         negative ? undefined : { color }
       )
   );
-  for (const { alias, pattern, matching } of index.aliases) {
+  for (const [alias, matching] of index) {
     if (!text.includes(alias)) continue;
+    const pattern = new RegExp(`(?<![a-z0-9])(?:(bez|nije)\\s+)?${escapePattern(alias)}(?![a-z0-9])`, 'g');
     text = text.replace(pattern, (match, negative: string | undefined) => {
       // A department noun is a scope, even when a configured facet has the same label.
       if (!negative && (departments as readonly string[]).includes(alias)) return match;
@@ -1629,31 +1618,26 @@ interface RankedEntry {
   entry: Entry;
   score: number;
 }
-// Token postings support two-letter prefixes and longer substring queries. Entries
-// shared between incremental snapshots retain their already prepared grams.
-const gramsForEntry = new WeakMap<Entry, Set<string>>();
+// The posting lists retain the searchable fragments. The per-variant set is
+// needed only while inserting or removing that variant from the index.
 const postingsForScope = new WeakMap<Entry[], Map<string, Entry[]>>();
 function entryGrams(entry: Entry) {
-  let grams = gramsForEntry.get(entry);
-  if (!grams) {
-    grams = new Set();
-    for (const word of [
-      ...entry.codes,
-      entry.name,
-      entry.brand,
-      entry.category,
-      entry.specs,
-      entry.features,
-      entry.description
-    ]
-      .join(' ')
-      .split(/\s+/)) {
-      for (let i = 0; i + 1 < word.length; i++) {
-        grams.add(word.slice(i, i + 2));
-        if (i + 2 < word.length) grams.add(word.slice(i, i + 3));
-      }
+  const grams = new Set<string>();
+  for (const word of [
+    ...entry.codes,
+    entry.name,
+    entry.brand,
+    entry.category,
+    entry.specs,
+    entry.features,
+    entry.description
+  ]
+    .join(' ')
+    .split(/\s+/)) {
+    for (let i = 0; i + 1 < word.length; i++) {
+      grams.add(word.slice(i, i + 2));
+      if (i + 2 < word.length) grams.add(word.slice(i, i + 3));
     }
-    gramsForEntry.set(entry, grams);
   }
   return grams;
 }
