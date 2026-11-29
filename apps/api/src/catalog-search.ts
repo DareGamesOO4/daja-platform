@@ -2,6 +2,7 @@ import { readSearchChanges, searchIndexState, searchSourceRows } from './catalog
 import { setImmediate as yieldToRequests } from 'node:timers/promises';
 import { recordSearchTiming } from './catalog-search-metrics.js';
 import { HttpException } from '@nestjs/common';
+import { buildTraitIndex, traitWordAliases, type SearchTrait } from './catalog-search-traits.js';
 import { SearchWordIndex } from './catalog-search-prediction.js';
 import { scalarText } from './scalar-text.js';
 import { watchSeries } from './catalog-landings.js';
@@ -26,6 +27,7 @@ export const publicSearchQuerySchema = z.object({
   mode: z.enum(['suggestions', 'results']).default('suggestions'),
   department: z.enum(departments).optional(),
   preferDepartment: z.enum(departments).optional(),
+  language: z.enum(['sr', 'en']).default('sr'),
   sort: z.enum(['relevance', 'price_asc', 'price_desc']).default('relevance'),
   cursor: z.string().max(1000).optional(),
   phase: z.enum(['instant', 'assist']).optional(),
@@ -429,6 +431,7 @@ Object.assign(synonyms, {
   uskoro: 'uskoro',
   datumom: 'datum'
 });
+Object.assign(synonyms, traitWordAliases);
 const phrases: Record<string, string> = {
   'daniel klajn': 'daniel klein',
   'q&q': 'q q',
@@ -498,6 +501,8 @@ function prepareQuery(query: string, custom: SearchSynonym[] = defaultSearchSyno
         ? word
         : (synonyms[word] ?? word)
     )
+    .replace(/\b(narukvica|kuciste)\s+(?:od|from|made of)\s+/g, '$1 ')
+    .replace(/\b([a-z]+)[-–](?=[a-z]+\b)/g, '$1 ')
     .replace(/\s+/g, ' ')
     .trim();
 }
@@ -1068,10 +1073,11 @@ export async function warmPublicSearch(pool: Pool, org: string) {
   if (!data) return;
   keywordPostings(data.entries);
   conditionIndex(data.entries);
-  predictionWords(data.facets);
+  const facets = searchFacets(data.entries, data.facets);
+  predictionWords(facets);
   for (const { label } of catalogColorIndex(data.entries).phrases) {
     await yieldToRequests();
-    phraseAvailable(label, data.entries, data.facets, data.synonyms);
+    phraseAvailable(label, data.entries, facets, data.synonyms);
   }
 }
 
@@ -1082,6 +1088,7 @@ function amount(value: string): number {
   return Number(numeric) * multiplier * 100;
 }
 interface IndexedCondition {
+  trait?: SearchTrait;
   color?: string;
   department?: string;
   gender?: string;
@@ -1181,6 +1188,26 @@ function colorMatch(row: SearchRow, color: string, part?: string) {
   const value = palette(row);
   return part ? value.parts.get(part)?.has(color) === true : value.all.has(color);
 }
+type TraitIndex = ReturnType<typeof buildTraitIndex>;
+const variantTraits = new WeakMap<Entry[], TraitIndex>();
+const traitsByFacets = new WeakMap<Facet[], TraitIndex>();
+const scopedFacets = new WeakMap<Entry[], WeakMap<Facet[], Facet[]>>();
+function searchFacets(entries: Entry[], facets: Facet[]) {
+  let bySettings = scopedFacets.get(entries);
+  if (!bySettings) scopedFacets.set(entries, bySettings = new WeakMap());
+  let scoped = bySettings.get(facets);
+  if (!scoped) {
+    scoped = facets.slice();
+    let index = variantTraits.get(entries);
+    if (!index) {
+      index = buildTraitIndex(entries, value => normalize(prepareQuery(value)));
+      variantTraits.set(entries, index);
+    }
+    traitsByFacets.set(scoped, index);
+    bySettings.set(facets, scoped);
+  }
+  return scoped;
+}
 const parsedQueries = new WeakMap<Facet[], Map<string, Parsed>>();
 const parserIndexes = new WeakMap<
   Facet[],
@@ -1197,6 +1224,10 @@ function parserIndex(facets: Facet[]) {
       matching.push(facet);
       byAlias.set(alias, matching);
     }
+  const traits = traitsByFacets.get(facets);
+  if (traits) for (const alias of traits.aliases.keys()) {
+    if (!byAlias.has(alias)) byAlias.set(alias, []);
+  }
   const aliases = [...byAlias.keys()].sort((a, b) => b.length - a.length);
   const atom = `(?:${[...aliases, ...colors, 'muski', 'zenski', 'unisex'].map(escapePattern).join('|')})`;
   cached = {
@@ -1345,39 +1376,6 @@ function parseUncachedQuery(query: string, facets: Facet[], custom: SearchSynony
       booleanAttribute(row, /^datum$|^date$/, mode === 'sa')
     )
   );
-  text = text.replace(/\b(?:rucno navijanje|mehanicki)\b/g, (match) =>
-    add(
-      match,
-      match === 'mehanicki' ? 'Mehanički (ručni ili automatski)' : 'Ručno navijanje',
-      (row) =>
-        Object.entries(publicAttributes(row.attributes)).some(
-          ([key, value]) =>
-            /tip.*mehaniz|movement.*type/.test(normalize(key)) &&
-            (/rucn|manual|hand|mehanick/.test(canonical(value)) ||
-              (match === 'mehanicki' && /automat/.test(canonical(value))))
-        )
-    )
-  );
-  text = text.replace(/\b(?:nerdjajuci\s+)?celik\b/g, (match) =>
-    add(match, 'Nerđajući čelik', (row) =>
-      Object.entries(publicAttributes(row.attributes)).some(
-        ([key, value]) =>
-          /materijal|narukvic|kucist|material/.test(normalize(key)) &&
-          !/boja|color/.test(normalize(key)) &&
-          /celik|stainless|steel/.test(canonical(value))
-      )
-    )
-  );
-  text = text.replace(/\bmetal\b/g, (match) =>
-    add(match, 'Metalna narukvica / kućište', (row) =>
-      Object.entries(publicAttributes(row.attributes)).some(
-        ([key, value]) =>
-          /materijal|narukvic|kucist|material/.test(normalize(key)) &&
-          !/boja|color/.test(normalize(key)) &&
-          /metal|celik|titan|mesing|steel/.test(canonical(value))
-      )
-    )
-  );
   text = text.replace(/\bdvobojni\b/g, (match) =>
     add(match, 'Dvobojni', (row) =>
       Object.entries(publicAttributes(row.attributes)).some(([key, value]) => {
@@ -1401,6 +1399,7 @@ function parseUncachedQuery(query: string, facets: Facet[], custom: SearchSynony
   );
   // Group adjacent alternatives into one OR condition, rather than requiring both brands/colors.
   const index = parserIndex(facets);
+  const traits = traitsByFacets.get(facets)?.aliases;
   {
     text = text.replace(index.alternatives, (match, choices: string, part: string | undefined) => {
       const list = choices.split(/\s+ili\s+/);
@@ -1423,7 +1422,7 @@ function parseUncachedQuery(query: string, facets: Facet[], custom: SearchSynony
               ? colorMatch(row, alias, part)
               : ['muski', 'zenski', 'unisex'].includes(alias)
                 ? canonical(row.gender) === alias || canonical(row.gender) === 'unisex'
-                : facets.some((f) => f.aliases.includes(alias) && optionMatches(row, f))
+                : traits?.get(alias)?.rows.has(row) ?? facets.some((f) => f.aliases.includes(alias) && optionMatches(row, f))
           )
       );
     });
@@ -1464,6 +1463,9 @@ function parseUncachedQuery(query: string, facets: Facet[], custom: SearchSynony
     text = text.replace(pattern, (match, negative: string | undefined) => {
       // A department noun is a scope, even when a configured facet has the same label.
       if (!negative && (departments as readonly string[]).includes(alias)) return match;
+      const trait = traits?.get(alias);
+      if (trait) return add(match, negative ? 'Bez: ' + trait.label : trait.label,
+        row => negative ? !trait.rows.has(row) : trait.rows.has(row), negative ? undefined : { trait });
       const facet = matching[0];
       const label =
         facet && /^(da|ne|yes|no|true|false|0|1)$/i.test(facet.option.label)
@@ -1476,6 +1478,11 @@ function parseUncachedQuery(query: string, facets: Facet[], custom: SearchSynony
       );
     });
   }
+  const requestedKinds = new Set(conditions.flatMap(c => c.index?.trait ? [c.index.trait.kind] : []));
+  if (requestedKinds.has('brand')) text = text.replace(/\b(?:brend|brand|marka|marke)\b/g, ' ');
+  if (requestedKinds.has('collection')) text = text.replace(/\b(?:kolekcija|serija|collection|series)\b/g, ' ');
+  if (requestedKinds.has('movement')) text = text.replace(/\b(?:tip|mehanizam|movement|kalibar|calib(?:er|re))\b/g, ' ');
+  if (requestedKinds.has('material')) text = text.replace(/\b(?:materijal|material|made of)\b/g, ' ');
   let terms = normalize(text).split(/\s+/).filter(Boolean);
   for (const department of departments) {
     if (terms.includes(department)) {
@@ -1699,6 +1706,12 @@ function priceBoundary(entries: Entry[], price: number, inclusiveEnd: boolean) {
 }
 function* conditionCandidates(entries: Entry[], parsed: Parsed): Generator<Entry> {
   const filters = parsed.conditions.flatMap(c => c.index ? [c.index] : []);
+  const traits = filters.flatMap(filter => filter.trait ? [filter.trait] : []);
+  if (traits.length) {
+    const smallest = traits.reduce((a, b) => a.rows.size <= b.rows.size ? a : b);
+    yield* smallest.rows.values();
+    return;
+  }
   const colorFilters = filters.flatMap(filter => filter.color ? [filter.color] : []);
   if (colorFilters.length) {
     const index = catalogColorIndex(entries);
@@ -2259,6 +2272,9 @@ function predictionWords(facets: Facet[]) {
   for (const facet of facets) {
     for (const alias of facet.aliases) if (/^[a-z]{3,30}$/.test(alias)) concepts.add(canonical(alias));
   }
+  for (const alias of traitsByFacets.get(facets)?.aliases.keys() ?? []) {
+    for (const word of alias.split(' ')) concepts.add(word);
+  }
   for (const concept of concepts) index.add(concept, concept);
   for (const [alias, target] of Object.entries(synonyms)) if (concepts.has(target)) index.add(alias, target);
   wordIndexes.set(facets, index);
@@ -2300,15 +2316,70 @@ export async function publicSearchPhrases(pool: Pool, organizationId: string) {
   if (!prepared || prepared.snapshot.expires <= Date.now()) return empty;
   const data = prepared.snapshot;
   const cache = phraseCaches.get(data.entries);
-  if (!cache || cache.facets !== data.facets || cache.synonyms !== data.synonyms) return empty;
+  if (!cache || cache.facets !== searchFacets(data.entries, data.facets) || cache.synonyms !== data.synonyms) return empty;
   const state = await searchIndexState(pool, organizationId);
   if (!state?.ready || state.pending || state.revision !== prepared.revision || state.settings_revision !== prepared.settings) return empty;
   const available = catalogColorIndex(data.entries).phrases.filter(({ label }) => cache.available.get(label))
     .map(({ label, key, department }) => ({ label, key, department }));
-  return { phrases: available, cacheUntil: Math.min(data.expires, state.next_due ?? Infinity, Date.now() + 30_000) };
+  const traits = traitsByFacets.get(cache.facets)!;
+  return { phrases: [...available, ...traits.previews, ...traits.phrases.slice(0, 320)], cacheUntil: Math.min(data.expires, state.next_due ?? Infinity, Date.now() + 30_000) };
 }
 
-function suggestedSearches(raw: string, effective: string, entries: Entry[], ranked: readonly RankedEntry[], facets: Facet[], synonyms: SearchSynonym[], preferred: string) {
+// Build each compound suggestion on a matching variant and parse the finished query
+// again. In particular, a numeric ceiling cannot be lost when appending a series.
+function traitSuggestions(base: string, raw: string, parsed: Parsed, ranked: readonly RankedEntry[],
+  facets: Facet[], custom: SearchSynonym[], language: 'en' | 'sr') {
+  const index = traitsByFacets.get(facets);
+  const result: string[] = [];
+  const selected = parsed.conditions.flatMap(c => c.index?.trait ? [c.index.trait] : []);
+  if (!index || !selected.length || !ranked.length || parsed.model) return result;
+  const used = new Set(selected);
+  const seen = new Set([normalize(raw)]);
+  const termLabel = (t: SearchTrait) => language === 'en' ? t.english : t.label;
+  const first = ranked[0]!.entry;
+  function offer(label: string, entry: Entry) {
+    const key = normalize(label);
+    if (result.length === 3 || label.length > 120 || seen.has(key)) return;
+    const next = parseQuery(label, facets, custom);
+    if (!parsed.conditions.every(c => next.labels.includes(c.label)) ||
+        !parsed.terms.every(term => next.terms.includes(term)) || !phrasePredicate(label, next)(entry)) return;
+    seen.add(key);
+    result.push(label[0]!.toLocaleUpperCase(language) + label.slice(1));
+  }
+  offer(base, first);
+  const watch = first.row.department === 'satovi';
+  const hasPrice = parsed.conditions.some(c => c.index?.max !== undefined || c.index?.min !== undefined);
+  if (watch && !hasPrice && used.size >= 2) {
+    const cheapest = ranked.reduce((a, b) => a.entry.row.price <= b.entry.row.price ? a : b).entry;
+    const ceiling = Math.ceil(cheapest.row.price / 500_000) * 5000;
+    if (ceiling > 0) offer(base + (language === 'en' ? ' under ' : ' do ') + ceiling + ' RSD', cheapest);
+  }
+  // Prefer a named series, then the movement or material already present on the row.
+  const kinds = ['collection', 'brand', 'movement', 'material'] as const;
+  for (const kind of kinds) {
+    if (selected.some(t => t.kind === kind)) continue;
+    for (const { entry } of ranked.slice(0, 24)) {
+      for (const trait of index.facts.get(entry.row) ?? []) {
+        if (trait.kind !== kind || used.has(trait)) continue;
+        if (departments.some(department => department === canonical(trait.label))) continue;
+        if (index.aliases.get(normalize(prepareQuery(trait.label))) !== trait) continue;
+        used.add(trait);
+        const label = termLabel(trait);
+        // Preserve a trailing price expression, including the shopper's own ceiling.
+        const bound = /\s+(?:do|ispod|od|preko|under|below|over|above|from|izme(?:đ|dj)u|between)\s+\d.*$/iu.exec(base);
+        const withoutPrice = bound ? base.slice(0, bound.index) : base;
+        const extended = kind === 'brand' && selected.some(t => t.kind === 'collection')
+          ? label + ' ' + withoutPrice : withoutPrice + ' ' + label;
+        const next = extended + (bound?.[0] ?? '');
+        offer(next, entry);
+        if (result.length === 3) return result;
+      }
+    }
+  }
+  return result;
+}
+
+function suggestedSearches(raw: string, effective: string, entries: Entry[], ranked: readonly RankedEntry[], facets: Facet[], synonyms: SearchSynonym[], preferred: string, language: 'sr' | 'en') {
   const prefix = normalize(raw).replace(/^(?:(?:trazim|zelim|treba mi|molim vas|i am looking for|i want|looking for)\s+)+/, '')
     .replace(/\bsat(?=\s)/g, 'satovi');
   const result: string[] = [];
@@ -2324,12 +2395,24 @@ function suggestedSearches(raw: string, effective: string, entries: Entry[], ran
       seen.add(key);
     }
   }
+  // Very short or ambiguous prefixes still get meaningful choices, without silently
+  // applying one brand or series to the product list.
+  if (!searchIdentifier(raw)) {
+    for (const phrase of traitsByFacets.get(facets)?.phrases ?? []) {
+      if ((!phrase.language || phrase.language === language) && (' ' + phrase.key).includes(' ' + prefix))
+        offer(phrase.label, undefined, true);
+      if (result.length === 3) return result;
+    }
+  }
   const natural = normalize(effective).replace(/^(?:(?:trazim|zelim|treba mi|molim vas|i am looking for|i want|looking for)\s+)+/, '');
   const words = natural.split(' ');
   const reorderable = words.every(word => colors.has(word) || Object.hasOwn(adjectiveForms, word) ||
     (departments as readonly string[]).includes(word) || ['brojcanik', 'kuciste', 'narukvica'].includes(word));
   const choices = searchIdentifier(raw) ? normalizedStorefrontPhrases : catalogColorIndex(entries).phrases;
+  // Once a price is specific, a longer number is a different budget.
+  const bound = /\b(?:do|od|under|over|below|above)\s+(\d{3,})$/.exec(prefix);
   const phrases = choices.flatMap(phrase => {
+    if (bound && !phrase.meaning.split(' ').includes(bound[1]!)) return [];
     const rawMatch = (' ' + phrase.key).includes(' ' + prefix);
     const semantic = natural.length >= 2 && ((' ' + phrase.meaning).includes(' ' + natural) ||
       (reorderable && words.every(word => (' ' + phrase.meaning + ' ').includes(' ' + word + ' '))));
@@ -2832,6 +2915,7 @@ async function searchSnapshot(
         ? data.facets.filter((f) => f.department === input.department)
         : data.facets
     };
+    scoped.facets = searchFacets(scoped.entries, scoped.facets);
     departmentsCache.set(scopeKey, scoped);
   }
   const { entries: scope, facets } = scoped;
@@ -2857,6 +2941,7 @@ async function searchSnapshot(
     return { effective, parsed, ranked: query ? find(parsed, effective) : [] };
   }
   let { effective, parsed, ranked } = directMatches(raw, code);
+  let completedInput = raw;
   let appliedCorrection: CatalogSearchResponse['appliedCorrection'] = null;
   if (input.literal !== 'yes' && !code && !parsed.model && parsed.terms.length) {
     const words = predictionWords(facets);
@@ -2880,13 +2965,19 @@ async function searchSnapshot(
         effective = candidate;
         parsed = next;
         ranked = matches;
+        completedInput = raw.replace(/[\p{L}]+/gu, word => {
+          const target = replacements.get(normalize(word));
+          if (!target) return word;
+          const trait = traitsByFacets.get(facets)?.aliases.get(target);
+          return trait ? (input.language === 'en' ? trait.english : trait.label) : displayValue(target);
+        });
         if (misspelling) appliedCorrection = { original: raw, query: candidate, label: displaySearchQuery(candidate, facets) };
       }
     }
   }
   const searchable = parsed.terms.length > 0 || parsed.conditions.length > 0 || Boolean(parsed.model);
   const exactEmpty = Boolean(raw && searchable && !ranked.length);
-  const assist = exactEmpty && !instant;
+  const assist = exactEmpty && !instant && parsed.terms.length > 0;
   const fixes = assist ? await wordCorrections(raw, scope, facets, data.synonyms, disconnected) : [];
   const corrected: Array<{ label: string; query: string }> = [];
   if (assist) {
@@ -3006,6 +3097,7 @@ async function searchSnapshot(
   }> = [];
   if (
     !instant && raw &&
+    !parsed.conditions.some(condition => condition.index?.trait) &&
     parsed.conditions.length &&
     (input.compact !== 'yes' || !ranked.length)
   ) {
@@ -3051,7 +3143,39 @@ async function searchSnapshot(
     ? { brands: [], collections: [], attributes: [] }
     : suggestions(facets, raw ? ranked.map(v => v.entry) : scope, canonical(effective));
   const intent = parsed.model ? 'products' : groups.brands.length ? 'brands' : groups.collections.length ? 'collections' : 'products';
-  const querySuggestions = raw && input.mode === 'suggestions' ? suggestedSearches(raw, effective, scope, ranked, facets, data.synonyms, preferred) : [];
+  let querySuggestions: string[] = [];
+  if (raw && input.mode === 'suggestions') {
+    // With an unfinished price, predict the rest of the query. The product list
+    // still uses the actual number the shopper typed.
+    const pendingPrice = /\s+(?:do|ispod|under|below)(?:\s+(\d{1,2}))?$/iu.exec(raw.trim());
+    if (pendingPrice && (!pendingPrice[1] || !ranked.length) && input.literal !== 'yes') {
+      const base = raw.slice(0, pendingPrice.index);
+      const prior = directMatches(base);
+      if (prior.parsed.conditions.some(c => c.index?.trait)) {
+        const candidates = applyResultFilters(prior.ranked, facets, input).rows;
+        if (candidates.length) {
+          const cheapest = candidates.reduce((a, b) => a.entry.row.price <= b.entry.row.price ? a : b);
+          for (const ceiling of [5000, 10000, 15000, 20000, 25000, 30000, 50000, 100000, 200000]) {
+            if (ceiling * 100 < cheapest.entry.row.price || !String(ceiling).startsWith(pendingPrice[1] ?? '')) continue;
+            const label = base + (input.language === 'en' ? ' under ' : ' do ') + ceiling + ' RSD';
+            if (label.length <= 120 && phrasePredicate(label, parseQuery(label, facets, data.synonyms))(cheapest.entry))
+              querySuggestions.push(label);
+            if (querySuggestions.length === 3) break;
+          }
+        }
+      }
+    } else {
+      querySuggestions = traitSuggestions(completedInput, raw, parsed, ranked, facets, data.synonyms, input.language);
+    }
+    if (querySuggestions.length < 3) {
+      const existing = suggestedSearches(raw, effective, scope, ranked, facets, data.synonyms, preferred, input.language);
+      const seen = new Set(querySuggestions.map(normalize));
+      for (const label of existing) {
+        if (!seen.has(normalize(label))) querySuggestions.push(label);
+        if (querySuggestions.length === 3) break;
+      }
+    }
+  }
   const corrections = corrected.slice(0, 3);
   const buildCompletions = (limit: number) => raw && !parsed.model && input.mode === 'suggestions'
     ? completionQueries(effective, parsed, filtered.rows, facets, limit) : [];
@@ -3088,7 +3212,8 @@ async function searchSnapshot(
   const byId = new Map(cards.map((card) => [card.productId, card]));
   const ordered = (keys: string[]) => keys.flatMap((id) => (byId.has(id) ? [byId.get(id)!] : []));
   return {
-    needsAssistance: instant && Boolean(raw && !ranked.length && (exactEmpty || parsed.conditions.length)),
+    needsAssistance: instant && Boolean(raw && !ranked.length && (parsed.terms.length ||
+      (parsed.conditions.length && !parsed.conditions.some(condition => condition.index?.trait)))),
     query: input.q,
     normalizedQuery: canonical(effective),
     revision: data.revision,
