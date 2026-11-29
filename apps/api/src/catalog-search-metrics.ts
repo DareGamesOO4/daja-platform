@@ -1,4 +1,5 @@
 import { createHistogram } from 'node:perf_hooks';
+import { getHeapStatistics } from 'node:v8';
 import type { Logger } from '@daja/observability';
 
 // Fixed series per API process. Histograms keep counts without retaining requests.
@@ -19,6 +20,14 @@ export function recordSearchTiming(metric: keyof typeof histograms, ms: number) 
 
 export function startSearchMetrics(logger: Logger) {
   function report() {
+    if (Object.values(histograms).some(histogram => histogram.count > 0)) {
+      const { heapUsed, rss } = process.memoryUsage();
+      logger.info({
+        heapUsedBytes: heapUsed,
+        heapLimitBytes: getHeapStatistics().heap_size_limit,
+        residentBytes: rss
+      }, 'API process memory during catalog search activity');
+    }
     for (const [metric, histogram] of Object.entries(histograms)) {
       if (!histogram.count) continue;
       logger.info(

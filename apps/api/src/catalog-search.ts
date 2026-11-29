@@ -173,6 +173,11 @@ interface SnapshotSlot {
   invalidated?: boolean;
 }
 const snapshots = new Map<string, SnapshotSlot>();
+// A scope holds a whole catalog. Keep room for the shop and active staff searches.
+const maxCatalogScopes = 3;
+function snapshotKey(organizationId: string, staff?: { contributorId?: string | undefined }) {
+  return staff ? `${organizationId}:${staff.contributorId ?? 'staff'}` : organizationId;
+}
 export function invalidateCatalogSearch(organizationId: string) {
   for (const prepared of preparedCatalogs.values()) {
     if (prepared.organizationId === organizationId) {
@@ -561,7 +566,9 @@ function publicAttributes(attributes: Record<string, unknown>) {
   if (!attributes) return {};
   let result = attributeCache.get(attributes);
   if (!result) {
-    result = Object.fromEntries(Object.entries(attributes).filter(([key]) => !internal(key)));
+    result = Object.keys(attributes).some(internal)
+      ? Object.fromEntries(Object.entries(attributes).filter(([key]) => !internal(key)))
+      : attributes;
     attributeCache.set(attributes, result);
   }
   return result;
@@ -572,6 +579,7 @@ function publicFeatures(features: SearchRow['features']) {
   );
 }
 const sourceCache = new WeakMap<SearchRow, Map<string, string[]>>();
+const emptyFilterValues: string[] = [];
 const normalizedAttributes = new WeakMap<SearchRow, Map<string, unknown>>();
 function values(row: SearchRow, source: string): string[] {
   let cached = sourceCache.get(row);
@@ -582,8 +590,9 @@ function values(row: SearchRow, source: string): string[] {
   const known = cached.get(source);
   if (known) return known;
   const result = readValues(row, source);
-  cached.set(source, result);
-  return result;
+  const cachedValues = result.length ? result : emptyFilterValues;
+  cached.set(source, cachedValues);
+  return cachedValues;
 }
 function readValues(row: SearchRow, source: string): string[] {
   if (source.startsWith('feature:'))
@@ -699,10 +708,10 @@ async function snapshot(
   staff?: { contributorId?: string | undefined },
   timings?: string[]
 ): Promise<Snapshot> {
-  const cacheKey = staff ? `${organizationId}:${staff.contributorId ?? 'staff'}` : organizationId;
+  const cacheKey = snapshotKey(organizationId, staff);
   let slot = snapshots.get(cacheKey);
   if (!slot) {
-    if (snapshots.size >= 20) snapshots.delete(snapshots.keys().next().value!);
+    if (snapshots.size >= maxCatalogScopes) snapshots.delete(snapshots.keys().next().value!);
     slot = {};
     snapshots.set(cacheKey, slot);
   }
@@ -813,8 +822,9 @@ async function loadSnapshot(
   }
   timings?.push(`snapshot_db;dur=${(performance.now() - databaseStarted).toFixed(1)}`);
   const indexStarted = performance.now();
-  const facets = buildSearchFacets(configs.rows, products.rows);
   const entries = products.rows.map(prepareSearchEntry);
+  products.rows = [];
+  const facets = buildSearchFacets(configs.rows, entries.map(entry => entry.row));
   timings?.push(`snapshot_index;dur=${(performance.now() - indexStarted).toFixed(1)}`);
   const boundary = priceBoundary.rows[0]?.at?.getTime() ?? Infinity;
   const preparedAt = Date.now();
@@ -830,8 +840,10 @@ async function loadSnapshot(
 }
 
 export function prepareSearchEntry(row: SearchRow): Entry {
+  const description = row.description;
   row = {
     ...row,
+    description: null,
     attributes: publicAttributes(row.attributes),
     features: publicFeatures(row.features)
   };
@@ -848,7 +860,7 @@ export function prepareSearchEntry(row: SearchRow): Entry {
     specs: canonical(
       [
         ...watchSeries(row),
-        ...Object.entries(publicAttributes(row.attributes)).flatMap(([key, value]) => {
+        ...Object.entries(row.attributes).flatMap(([key, value]) => {
           const items = (Array.isArray(value) ? value : [value]).filter(
             (item: unknown): item is string | number | boolean =>
               typeof item === 'string' || typeof item === 'number' || typeof item === 'boolean'
@@ -861,12 +873,12 @@ export function prepareSearchEntry(row: SearchRow): Entry {
       ].join(' ')
     ),
     features: canonical(
-      publicFeatures(row.features)
+      row.features
         .map((feature) => `${feature.title} ${feature.subtitle ?? ''}`)
         .join(' ')
     ),
     description: canonical(
-      String(row.description ?? '')
+      String(description ?? '')
         .replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, ' ')
         .replace(/<style\b[^>]*>[\s\S]*?<\/style>/gi, ' ')
         .replace(/<[^>]+>|&(?:[a-z]+|#\d+);/gi, ' ')
@@ -1039,13 +1051,18 @@ async function loadIndexedSnapshot(
       await client.query('COMMIT');
       return null;
     }
-    const changes = await readSearchChanges(client, org, previous?.revision);
+    const changes = await readSearchChanges(client, org, previous?.revision, staff);
     const changed = new Set(changes.map((item) => item.product_id));
     const pending = [
       ...new Set(changes.filter((item) => item.pending).map((item) => item.product_id))
     ];
     const fresh = (await searchSourceRows(client, org, pending)).map(prepareSearchEntry);
-    const updated = changes.flatMap((item) => (item.document ? [item.document] : [])).concat(fresh);
+    const updated = changes.flatMap((item) => {
+      if (!item.document) return [];
+      // Older persisted documents also contain the unprocessed HTML.
+      item.document.row.description = null;
+      return [item.document];
+    }).concat(fresh);
     const before = previous?.snapshot.entries ?? [];
     const removed = before.filter((entry) => changed.has(entry.row.id));
     const added = updated.filter(
@@ -1101,7 +1118,6 @@ async function loadIndexedSnapshot(
       synonyms = settings.rows[0]?.synonyms ?? [];
     }
     await client.query('COMMIT');
-    if (before !== entries) updateKeywordPostings(before, entries, removed, added);
     const next: Snapshot = {
       entries,
       facets,
@@ -1112,7 +1128,8 @@ async function loadIndexedSnapshot(
     };
     // A reader seeing unprocessed changes must never advance the reusable revision.
     if (!current.pending && preparedCatalogs.get(key) === previous) {
-      if (preparedCatalogs.size >= 20 && !previous)
+      snapshots.delete(snapshotKey(org, staff));
+      if (preparedCatalogs.size >= maxCatalogScopes && !previous)
         preparedCatalogs.delete(preparedCatalogs.keys().next().value!);
       preparedCatalogs.set(key, {
         organizationId: org,
@@ -1133,7 +1150,10 @@ async function loadIndexedSnapshot(
 export async function warmPublicSearch(pool: Pool, org: string) {
   const data = await indexedSnapshot(pool, org);
   if (!data) return;
-  keywordPostings(data.entries);
+  for (let i = 0; i < data.entries.length; i++) {
+    keywordSignature(data.entries[i]!);
+    if (i % 128 === 127) await yieldToRequests();
+  }
   conditionIndex(data.entries);
   const facets = searchFacets(data.entries, data.facets);
   predictionWords(facets);
@@ -1618,72 +1638,34 @@ interface RankedEntry {
   entry: Entry;
   score: number;
 }
-// The posting lists retain the searchable fragments. The per-variant set is
-// needed only while inserting or removing that variant from the index.
-const postingsForScope = new WeakMap<Entry[], Map<string, Entry[]>>();
-function entryGrams(entry: Entry) {
-  const grams = new Set<string>();
-  for (const word of [
-    ...entry.codes,
-    entry.name,
-    entry.brand,
-    entry.category,
-    entry.specs,
-    entry.features,
-    entry.description
-  ]
-    .join(' ')
-    .split(/\s+/)) {
-    for (let i = 0; i + 1 < word.length; i++) {
-      grams.add(word.slice(i, i + 2));
-      if (i + 2 < word.length) grams.add(word.slice(i, i + 3));
-    }
-  }
-  return grams;
-}
-function keywordPostings(entries: Entry[]) {
-  const existing = postingsForScope.get(entries);
-  if (existing) return existing;
-  const postings = new Map<string, Entry[]>();
-  for (const entry of entries) {
-    for (const gram of entryGrams(entry)) {
-      const bucket = postings.get(gram);
-      if (bucket) bucket.push(entry);
-      else postings.set(gram, [entry]);
-    }
-  }
-  postingsForScope.set(entries, postings);
-  return postings;
+// Store a fixed-size signature per variant. Collisions only add candidates:
+// keywordScore still checks the original fields before returning a match.
+const signatureWords = 64;
+const keywordSignatures = new WeakMap<Entry, Uint32Array>();
+
+function gramBit(first: number, second: number, third: number) {
+  return ((first * 31 + second) * 31 + third) & (signatureWords * 32 - 1);
 }
 
-// Share unchanged posting lists with readers using the previous revision.
-function updateKeywordPostings(
-  before: Entry[],
-  entries: Entry[],
-  removed: Entry[],
-  added: Entry[]
-) {
-  const previous = postingsForScope.get(before);
-  if (!previous || added.length + removed.length > entries.length / 4) return;
-  const removedSet = new Set(removed);
-  const changes = new Map<string, Entry[]>();
-  for (const entry of removed)
-    for (const gram of entryGrams(entry)) if (!changes.has(gram)) changes.set(gram, []);
-  for (const entry of added)
-    for (const gram of entryGrams(entry)) {
-      const bucket = changes.get(gram);
-      if (bucket) bucket.push(entry);
-      else changes.set(gram, [entry]);
+function keywordSignature(entry: Entry) {
+  const cached = keywordSignatures.get(entry);
+  if (cached) return cached;
+  const signature = new Uint32Array(signatureWords);
+  for (const field of [...entry.codes, entry.name, entry.brand, entry.category,
+    entry.specs, entry.features, entry.description]) {
+    for (let i = 1; i < field.length; i++) {
+      const first = field.charCodeAt(i - 1);
+      const second = field.charCodeAt(i);
+      const pair = gramBit(first, second, 0);
+      signature[pair >>> 5] = signature[pair >>> 5]! | (1 << (pair & 31));
+      if (i + 1 < field.length) {
+        const triple = gramBit(first, second, field.charCodeAt(i + 1));
+        signature[triple >>> 5] = signature[triple >>> 5]! | (1 << (triple & 31));
+      }
     }
-  const next = new Map(previous);
-  for (const [gram, additions] of changes) {
-    const bucket = (previous.get(gram) || [])
-      .filter((entry) => !removedSet.has(entry))
-      .concat(additions);
-    if (bucket.length) next.set(gram, bucket);
-    else next.delete(gram);
   }
-  postingsForScope.set(entries, next);
+  keywordSignatures.set(entry, signature);
+  return signature;
 }
 
 const keywordMatches = new WeakMap<Entry[], Map<string, RankedEntry[]>>();
@@ -1696,16 +1678,18 @@ function matchKeyword(entries: Entry[], term: string, code: string): RankedEntry
   const known = cache.get(term);
   if (known) return known;
   const rows: RankedEntry[] = [];
-  let candidates = entries;
-  if (term.length >= 2 && entries.length >= 32) {
-    const postings = keywordPostings(entries);
-    const size = Math.min(3, term.length);
-    for (let i = 0; i <= term.length - size; i++) {
-      const bucket = postings.get(term.slice(i, i + size)) || [];
-      if (bucket.length < candidates.length) candidates = bucket;
+  const bits: number[] = [];
+  if (code === term && entries.length >= 32) {
+    if (term.length === 2) bits.push(gramBit(term.charCodeAt(0), term.charCodeAt(1), 0));
+    for (let i = 2; i < term.length; i++) {
+      bits.push(gramBit(term.charCodeAt(i - 2), term.charCodeAt(i - 1), term.charCodeAt(i)));
     }
   }
-  for (const entry of candidates) {
+  for (const entry of entries) {
+    if (bits.length) {
+      const signature = keywordSignature(entry);
+      if (bits.some(bit => !(signature[bit >>> 5]! & (1 << (bit & 31))))) continue;
+    }
     const score = keywordScore(entry, term, code);
     if (score) rows.push({ entry, score });
   }

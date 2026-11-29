@@ -55,13 +55,17 @@ export async function searchSourceRows(db: Reader, org: string, ids: string[]) {
   return result.rows;
 }
 
-export async function readSearchChanges(db: Reader, org: string, previous?: string) {
+export async function readSearchChanges(
+  db: Reader, org: string, previous?: string, staff?: { contributorId?: string | undefined }
+) {
   const result = await db.query<{ product_id: string; document: Entry | null; pending: boolean }>(
     `SELECT w.product_id,d.document,coalesce(w.due_at<=now(),false) AS pending
      FROM catalog_search_work w LEFT JOIN catalog_search_documents d ON d.organization_id=w.organization_id
        AND d.product_id=w.product_id AND (w.due_at IS NULL OR w.due_at>now())
+       AND ((d.document->'row'->>'visible')::boolean OR
+         ($3::boolean AND ($4::text IS NULL OR d.document->'row'->>'owner_id'=$4)))
      WHERE w.organization_id=$1 AND ($2::bigint IS NULL OR w.revision>$2 OR w.due_at<=now())`,
-    [org, previous ?? null]
+    [org, previous ?? null, Boolean(staff), staff?.contributorId ?? null]
   );
   return result.rows;
 }

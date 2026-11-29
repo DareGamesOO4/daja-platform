@@ -109,6 +109,7 @@ const numeric = (value: unknown) => {
   return match ? { number: Number(match[1]), unit: match[2]!.trim().toLowerCase() } : null;
 };
 const productValues = new WeakMap<Product, Map<string, string[]>>();
+const emptyFilterValues: string[] = [];
 const attributeIndexes = new WeakMap<Product, Map<string, unknown>>();
 const optionResults = new WeakMap<Product, WeakMap<Option, boolean>>();
 function values(product: Product, source: string): string[] {
@@ -120,8 +121,9 @@ function values(product: Product, source: string): string[] {
   const known = cached.get(source);
   if (known) return known;
   const result = readValues(product, source);
-  cached.set(source, result);
-  return result;
+  const values = result.length ? result : emptyFilterValues;
+  cached.set(source, values);
+  return values;
 }
 function readValues(product: Product, source: string): string[] {
   if (source.startsWith('feature:'))
@@ -322,8 +324,12 @@ function indexedOptionMatches(data: Snapshot, product: Product, option: Option):
           }
         sources.set(condition.source, posting);
       }
-      for (const value of condition.values)
-        for (const entry of posting.get(value) || []) members.add(entry);
+      if (option.conditions.length === 1 && condition.values.length === 1) {
+        members = posting.get(condition.values[0]!) ?? members;
+      } else {
+        for (const value of condition.values)
+          for (const entry of posting.get(value) || []) members.add(entry);
+      }
     }
     options.set(option, members);
   }
