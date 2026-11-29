@@ -4,12 +4,14 @@ import type { Request } from 'express';
 import { z } from 'zod';
 import type { AppConfig } from '@daja/config';
 import type { Database, DbClient } from '@daja/database';
-import { requirePermission, PermissionDeniedError, ValidationFailedError } from '@daja/security';
-import { AuthRepository } from '@daja/database';
+import type { Logger } from '@daja/observability';
+import { AppError, requirePermission, PermissionDeniedError, ValidationFailedError } from '@daja/security';
+import { AuthRepository, TransactionManager } from '@daja/database';
 import { parseWithSchema, uuidSchema } from '@daja/validation';
 import { requireScopedPermission } from './access-policy.js';
-import { CONFIG, DATABASE } from './tokens.js';
+import { CONFIG, DATABASE, LOGGER } from './tokens.js';
 import { resolveRequestContext } from './runtime/request-context.js';
+import { contractBody } from './runtime/api-contract.js';
 import type { RequestContext } from '@daja/shared';
 
 const createSchema = z.object({
@@ -26,6 +28,10 @@ const mobileScopeSchema = z.object({
   zoneId: uuidSchema.optional(),
   binId: uuidSchema.optional()
 });
+const mobileReserveBatchSchema = z.object({
+  includePermit: z.boolean(),
+  locationIds: z.array(uuidSchema).max(10)
+}).strict();
 const uploadSchema = z
   .object({
     countSessionId: z.string().uuid(),
@@ -63,7 +69,8 @@ function hash(value: unknown): string {
 export class OfflineInventoryController {
   constructor(
     @Inject(DATABASE) private readonly database: Database,
-    @Inject(CONFIG) private readonly config: AppConfig
+    @Inject(CONFIG) private readonly config: AppConfig,
+    @Inject(LOGGER) private readonly logger: Logger
   ) {}
 
   @Get('mobile-baseline')
@@ -85,14 +92,12 @@ export class OfflineInventoryController {
   }
 
   @Post('mobile-reserve/batch')
+  @contractBody(mobileReserveBatchSchema)
   async mobileReserveBatch(@Req() request: Request, @Body() body: unknown) {
     const ctx = resolveRequestContext(request);
     requirePermission(ctx, 'sync.read');
     if (!ctx.deviceId) throw new PermissionDeniedError('offline.identity');
-    const input = parseWithSchema(z.object({
-      includePermit: z.boolean(),
-      locationIds: z.array(uuidSchema).max(10)
-    }).strict(), body);
+    const input = parseWithSchema(mobileReserveBatchSchema, body);
     const makeReserve = this.mobileReserveSigner(ctx);
     const locations = [];
     for (const locationId of new Set(input.locationIds)) {
@@ -319,80 +324,88 @@ export class OfflineInventoryController {
     );
     return { revoked: true };
   }
-  @Post('counts/upload') async upload(@Req() request: Request, @Body() body: unknown) {
+  @Post('counts/upload')
+  @contractBody(uploadSchema)
+  async upload(@Req() request: Request, @Body() body: unknown) {
     const ctx = resolveRequestContext(request);
     requirePermission(ctx, 'sync.write');
     const input = parseWithSchema(uploadSchema, body);
-    const pkg = await this.database.pool.query<{
-      baseline_server_revision: string;
-      location_id: string;
-    }>(
-      "SELECT baseline_server_revision,location_id FROM offline_inventory_packages WHERE organization_id=$1 AND id=$2 AND created_by=$3 AND package->'authorizationLease'->>'deviceId'=$4 AND revoked_at IS NULL AND expires_at>now()",
-      [ctx.organizationId, input.packageId, ctx.userId, ctx.deviceId ?? '']
-    );
-    if (
-      !pkg.rows[0] ||
-      Number(pkg.rows[0].baseline_server_revision) !== input.baselineServerRevision
-    )
-      throw new PermissionDeniedError('offline.package');
-    requireScopedPermission(ctx, ['rfid_counts.sync'], pkg.rows[0].location_id);
-    const existing = await this.database.pool.query<{
-      reconciliation: unknown;
-      package_id: string;
-    }>(
-      'SELECT reconciliation,package_id FROM standalone_count_evidence WHERE organization_id=$1 AND idempotency_key=$2',
-      [ctx.organizationId, input.idempotencyKey]
-    );
-    if (existing.rows[0]) {
-      if (existing.rows[0].package_id !== input.packageId)
-        throw new PermissionDeniedError('offline.idempotency');
-      return existing.rows[0].reconciliation;
-    }
-    const changes = await this.database.pool.query<{
-      epc: string;
-      payload: Record<string, unknown>;
-      revision: string;
-    }>(
-      "SELECT upper(payload->>'epc') AS epc, payload, revision FROM server_sync_events WHERE organization_id=$1 AND revision>$2 AND payload ? 'epc' AND (location_id IS NULL OR location_id=$3)",
-      [ctx.organizationId, input.baselineServerRevision, pkg.rows[0].location_id]
-    );
-    const byEpc = new Map(changes.rows.filter((row) => row.epc).map((row) => [row.epc, row]));
-    const concurrent = input.observations
-      .filter((item) => byEpc.has(item.epc.toUpperCase()))
-      .map((item) => ({
-        epc: item.epc,
-        reason: 'CONCURRENT_CHANGE_SINCE_PACKAGE',
-        currentState: byEpc.get(item.epc.toUpperCase())?.payload
-      }));
-    const safeEpcs = input.observations
-      .filter((item) => !byEpc.has(item.epc.toUpperCase()))
-      .map((item) => item.epc);
-    const result = {
-      countSessionId: input.countSessionId,
-      status:
-        concurrent.length === 0
-          ? 'RECONCILED'
-          : safeEpcs.length === 0
-            ? 'NEEDS_REVIEW'
-            : 'PARTIALLY_RECONCILED',
-      safeEpcs,
-      concurrent,
-      serverRevision: changes.rows.reduce(
-        (max, row) => Math.max(max, Number(row.revision)),
-        input.baselineServerRevision
-      )
-    };
-    await this.database.pool.query(
-      'INSERT INTO standalone_count_evidence (organization_id,count_session_id,package_id,idempotency_key,evidence,reconciliation) VALUES ($1,$2,$3,$4,$5::jsonb,$6::jsonb)',
-      [
-        ctx.organizationId,
-        input.countSessionId,
-        input.packageId,
-        input.idempotencyKey,
-        JSON.stringify(input),
-        JSON.stringify(result)
-      ]
-    );
-    return result;
+    return new TransactionManager(this.database.pool, this.logger).run(async client => {
+      const pkg = (await client.query<{
+        baseline_server_revision: string;
+        location_id: string;
+        active: boolean;
+      }>(
+        `SELECT baseline_server_revision, location_id, expires_at > clock_timestamp() AS active
+         FROM offline_inventory_packages
+         WHERE organization_id=$1 AND id=$2 AND created_by=$3
+           AND package->'authorizationLease'->>'deviceId'=$4 AND revoked_at IS NULL FOR UPDATE`,
+        [ctx.organizationId, input.packageId, ctx.userId, ctx.deviceId ?? '']
+      )).rows[0];
+      if (!pkg || Number(pkg.baseline_server_revision) !== input.baselineServerRevision)
+        throw new PermissionDeniedError('offline.package');
+      requireScopedPermission(ctx, ['rfid_counts.sync'], pkg.location_id);
+
+      const identity = [ctx.organizationId, input.countSessionId, input.packageId, input.idempotencyKey];
+      const evidence = JSON.stringify(input);
+      const replay = async () => {
+        const { rows } = await client.query<{ matches: boolean; reconciliation: unknown }>(
+          `SELECT (count_session_id=$2 AND package_id=$3 AND idempotency_key=$4
+                    AND (evidence #- '{summary,status}') = ($5::jsonb #- '{summary,status}')) AS matches,
+                  reconciliation
+           FROM standalone_count_evidence WHERE organization_id=$1 AND (count_session_id=$2 OR idempotency_key=$4)`,
+          [...identity, evidence]
+        );
+        if (!rows.length) return null;
+        // summary.status is local transport state and can change after acknowledgement.
+        if (rows.length !== 1 || !rows[0]?.matches)
+          throw new AppError('OFFLINE_COUNT_EVIDENCE_CONFLICT', 'Offline count evidence differs from the saved submission.', 409);
+        return rows[0];
+      };
+      const previous = await replay();
+      if (previous) return previous.reconciliation;
+      if (!pkg.active) throw new PermissionDeniedError('offline.package');
+
+      const snapshot = (await client.query<{
+        latest: { epc: string; payload: Record<string, unknown> }[];
+        watermark: string;
+      }>(
+        `WITH changes AS (
+           SELECT upper(payload->>'epc') AS epc, payload, revision FROM server_sync_events
+           WHERE organization_id=$1 AND revision>$2 AND payload ? 'epc'
+             AND (location_id IS NULL OR location_id=$3)
+         ), latest AS (
+           SELECT DISTINCT ON (epc) epc, payload FROM changes WHERE epc = ANY($4::text[])
+           ORDER BY epc, revision DESC
+         )
+         SELECT COALESCE((SELECT jsonb_agg(latest) FROM latest), '[]') AS latest,
+                COALESCE((SELECT max(revision) FROM changes), $2) AS watermark`,
+        [ctx.organizationId, input.baselineServerRevision, pkg.location_id,
+          input.observations.map(item => item.epc.toUpperCase())]
+      )).rows[0]!;
+      const byEpc = new Map(snapshot.latest.map(row => [row.epc, row.payload]));
+      const concurrent = input.observations
+        .filter(item => byEpc.has(item.epc.toUpperCase()))
+        .map(item => ({ epc: item.epc, reason: 'CONCURRENT_CHANGE_SINCE_PACKAGE',
+          currentState: byEpc.get(item.epc.toUpperCase()) }));
+      const safeEpcs = input.observations.filter(item => !byEpc.has(item.epc.toUpperCase())).map(item => item.epc);
+      const result = {
+        countSessionId: input.countSessionId,
+        status: !concurrent.length ? 'RECONCILED' : !safeEpcs.length ? 'NEEDS_REVIEW' : 'PARTIALLY_RECONCILED',
+        safeEpcs,
+        concurrent,
+        serverRevision: Number(snapshot.watermark)
+      };
+      const inserted = await client.query(
+        `INSERT INTO standalone_count_evidence
+           (organization_id,count_session_id,package_id,idempotency_key,evidence,reconciliation)
+         VALUES ($1,$2,$3,$4,$5::jsonb,$6::jsonb) ON CONFLICT DO NOTHING`,
+        [...identity, evidence, JSON.stringify(result)]
+      );
+      if (inserted.rowCount === 1) return result;
+      const committed = await replay();
+      if (!committed) throw new Error('Offline count conflict has no committed evidence');
+      return committed.reconciliation;
+    });
   }
 }

@@ -40,6 +40,7 @@ import { PrivacyService } from './privacy.service.js';
 import { CatalogDeliveryService } from './catalog-delivery.service.js';
 import { CONFIG, DATABASE, LOGGER } from './tokens.js';
 import { resolveRequestContext } from './runtime/request-context.js';
+import { contractBody } from './runtime/api-contract.js';
 import { RealtimeGateway } from './realtime.gateway.js';
 import { importRemoteImage } from './remote-media.service.js';
 import { PromotionsService, KOD_DOBRODOSLICE } from './promotions.service.js';
@@ -90,6 +91,7 @@ const passwordResetSchema = z.object({
     .regex(/^(?=.*[A-Z])(?=.*\d).+$/, 'Lozinka mora imati veliko slovo i broj.')
 });
 const emailVerificationTokenSchema = z.string().trim().min(32).max(256);
+const emailVerificationBodySchema = z.object({ token: emailVerificationTokenSchema });
 const adminSessionSchema = z.object({ deviceId: z.string().uuid() });
 
 const addressSchema = z.object({
@@ -176,8 +178,51 @@ const productAlertUnsubscribeSchema = z.object({
 });
 
 const statusSchema = z.object({
-  status: z.string().trim().min(1).max(80)
+  status: z.string().trim().min(1).max(80),
+  expectedVersion: z.union([z.number().int().min(1).max(Number.MAX_SAFE_INTEGER),
+    z.string().regex(/^[1-9]\d{0,18}$/)]).transform(String).optional()
 });
+
+const orderPageSchema = z.object({
+  limit: z.coerce.number().int().min(1).max(100).default(50),
+  cursor: z.string().regex(/^[A-Za-z0-9_-]{1,512}$/).optional()
+});
+const adminOrderPageSchema = orderPageSchema.extend({
+  orderNumber: z.string().trim().min(1).max(80).transform(value => value.toUpperCase()).optional(),
+  status: z.string().trim().min(1).max(80).optional()
+});
+const orderCursorSchema = z.object({
+  createdAt: z.string().regex(/^(?!0000)\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{6}Z$/)
+    .refine(value => {
+      const date = new Date(value);
+      return Number.isFinite(date.getTime()) && date.toISOString().slice(0, 19) === value.slice(0, 19);
+    }),
+  id: uuidSchema,
+  scope: z.string().length(64)
+});
+
+function orderPageInput(
+  query: z.infer<typeof adminOrderPageSchema>,
+  scopeParts: string[]
+) {
+  const { cursor, ...filters } = query;
+  const scope = createHash('sha256')
+    .update(JSON.stringify([...scopeParts, filters.orderNumber ?? null, filters.status ?? null]))
+    .digest('hex');
+  let boundary: z.infer<typeof orderCursorSchema> | undefined;
+  if (cursor) {
+    try {
+      const decoded = orderCursorSchema.parse(JSON.parse(Buffer.from(cursor, 'base64url').toString('utf8')));
+      if (decoded.scope === scope) boundary = decoded;
+    } catch { /* A malformed cursor follows the same error path as a mismatched one. */ }
+    if (!boundary) throw new ValidationFailedError('Invalid order cursor');
+  }
+  return {
+    options: { ...filters, cursor: boundary },
+    encode: (next: { createdAt: string; id: string } | null) =>
+      next ? Buffer.from(JSON.stringify({ ...next, scope })).toString('base64url') : null
+  };
+}
 
 const promotionSchema = z.object({
   code: z.string().trim().min(1).max(80),
@@ -294,10 +339,20 @@ export class CustomerAuthController {
   }
 
   @Get('email/verify')
+  @Throttle({ default: { limit: 15, ttl: 60_000 } })
   async confirmEmailVerification(@Query('token') token: unknown) {
-    const confirmed = await this.auth.confirmEmailVerification(
-      parseWithSchema(emailVerificationTokenSchema, token)
-    );
+    return this.verifyEmailToken(parseWithSchema(emailVerificationTokenSchema, token));
+  }
+
+  @Post('email/verify')
+  @contractBody(emailVerificationBodySchema)
+  @Throttle({ default: { limit: 15, ttl: 60_000 } })
+  async confirmEmailVerificationPost(@Body() body: unknown) {
+    return this.verifyEmailToken(parseWithSchema(emailVerificationBodySchema, body).token);
+  }
+
+  private async verifyEmailToken(token: string) {
+    const confirmed = await this.auth.confirmEmailVerification(token);
     this.realtime.publishCustomerEmailVerified({
       organizationId: confirmed.organizationId,
       customerId: confirmed.customerId
@@ -655,6 +710,8 @@ export class StorefrontOrdersController {
   @Post('orders')
   @Throttle(storefrontOrderThrottle)
   async createOrder(@Req() request: Request, @Body() body: unknown) {
+    this.logger.info({ event: 'checkout.legacy_submission', requestId: request.headers['x-request-id'] },
+      'Checkout used the legacy order endpoint');
     const token = bearerToken(request);
     const customer = token
       ? await this.auth.authenticateAccessToken(token).catch(() => null)
@@ -669,6 +726,7 @@ export class StorefrontOrdersController {
   }
 
   @Post('orders/attempt')
+  @contractBody(orderSchema)
   @Throttle(storefrontOrderThrottle)
   async createOrderAttempt(@Req() request: Request, @Body() body: unknown) {
     const credentials = checkoutCredentials(request);
@@ -700,6 +758,8 @@ export class StorefrontOrdersController {
       return { order, guest: !customer, created: true };
     });
     if (result.created) this.publishOrderCreated(organizationId, result.order);
+    this.logger.info({ event: 'checkout.attempt', outcome: result.created ? 'created' : 'replayed',
+      requestId: request.headers['x-request-id'] }, 'Checkout attempt completed');
     return this.orderReceipt(result.order, organizationId, result.guest);
   }
 
@@ -888,6 +948,16 @@ export class StorefrontOrdersController {
     });
   }
 
+  @Get('orders/me/page')
+  async myOrderPage(@Req() request: Request, @Query() query: unknown) {
+    const customer = await this.auth.requireCustomer(bearerToken(request));
+    const page = orderPageInput(parseWithSchema(orderPageSchema, query),
+      ['customer', customer.organizationId, customer.customerId]);
+    const result = await new StorefrontRepository(this.database.pool)
+      .listCustomerOrderPage(customer.organizationId, customer.customerId, page.options);
+    return { items: result.items, nextCursor: page.encode(result.next) };
+  }
+
   @Get('orders/:id')
   async getOrder(@Req() request: Request, @Param('id') id: string) {
     const customer = await this.auth.requireCustomer(bearerToken(request));
@@ -907,6 +977,15 @@ export class StorefrontOrdersController {
     const ctx = resolveRequestContext(request);
     requirePermission(ctx, 'orders.read');
     return new StorefrontRepository(this.database.pool).listAdminOrders(ctx.organizationId);
+  }
+
+  @Get('admin/orders/page')
+  async adminOrderPage(@Req() request: Request, @Query() query: unknown) {
+    const ctx = resolveRequestContext(request);
+    requirePermission(ctx, 'orders.read');
+    const page = orderPageInput(parseWithSchema(adminOrderPageSchema, query), ['admin', ctx.organizationId]);
+    const result = await new StorefrontRepository(this.database.pool).listAdminOrderPage(ctx.organizationId, page.options);
+    return { items: result.items, nextCursor: page.encode(result.next) };
   }
 
   @Get('admin/emails')
@@ -964,21 +1043,27 @@ export class StorefrontOrdersController {
   }
 
   @Patch('admin/orders/:id/status')
+  @contractBody(statusSchema)
   async updateStatus(@Req() request: Request, @Param('id') id: string, @Body() body: unknown) {
     const ctx = resolveRequestContext(request);
     requirePermission(ctx, 'orders.write');
     const input = parseWithSchema(statusSchema, body);
+    if (input.expectedVersion === undefined) this.logger.info(
+      { event: 'orders.status_legacy_submission', requestId: ctx.requestId },
+      'Order status request omitted its version'
+    );
     const order = await new TransactionManager(this.database.pool, this.logger).run(async client => {
       const updated = await new StorefrontRepository(client).updateOrderStatus({
-      organizationId: ctx.organizationId,
-      orderIdOrDisplayId: id,
-      status: input.status,
-      userId: ctx.userId
+        organizationId: ctx.organizationId,
+        orderIdOrDisplayId: id,
+        status: input.status,
+        expectedVersion: input.expectedVersion,
+        userId: ctx.userId
       });
       if (updated.statusChanged) await this.orderEmail.sendStatusUpdate(updated, client);
       return updated;
     });
-    this.realtime.publish({
+    if (order.statusChanged) this.realtime.publish({
       organizationId: ctx.organizationId,
       event: 'orders.updated',
       payload: { orderId: order.id, status: order.status }

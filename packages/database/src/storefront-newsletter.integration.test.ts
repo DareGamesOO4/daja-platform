@@ -36,10 +36,10 @@ describe('storefront email subscriptions and verification', () => {
     expect(subscription.active).toBe(true);
     await expect(
       repository.subscribeNewsletter({ organizationId, email: 'customer@example.com' })
-    ).rejects.toMatchObject({ code: ERROR_CODES.resourceConflict });
+    ).rejects.toMatchObject({ code: ERROR_CODES.conflict });
   });
 
-  it('verifies a customer email with a single-use, valid token', async () => {
+  it('returns the same verified account when a valid token is repeated', async () => {
     const repository = new StorefrontRepository(database.pool);
     const customer = await repository.createPasswordCustomer({
       organizationId,
@@ -59,8 +59,10 @@ describe('storefront email subscriptions and verification', () => {
       customerId: customer.customerId,
       organizationId
     });
-    await expect(repository.confirmCustomerEmailVerification('valid-token-hash')).rejects.toMatchObject({
-      code: ERROR_CODES.validationFailed
+    await expect(repository.confirmCustomerEmailVerification('valid-token-hash')).resolves.toMatchObject({
+      email: 'customer@example.com',
+      customerId: customer.customerId,
+      organizationId
     });
   });
 

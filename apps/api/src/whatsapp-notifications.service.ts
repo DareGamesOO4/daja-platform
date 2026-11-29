@@ -358,16 +358,18 @@ export class WhatsAppNotificationsService implements OnModuleInit, OnModuleDestr
       if (change.field !== 'messages' || value.metadata?.phone_number_id !== this.config.WHATSAPP_PHONE_NUMBER_ID) continue;
       for (const status of value.statuses ?? []) {
         if (!['sent','delivered','read','failed'].includes(status.status)) continue;
-        // Persist first: a callback may arrive before the send response is saved.
-        await this.db.pool.query(`INSERT INTO whatsapp_delivery_statuses(provider_id,state,error_code) VALUES($1,$2,$3)
-          ON CONFLICT(provider_id) DO UPDATE SET state=EXCLUDED.state,error_code=EXCLUDED.error_code,updated_at=now()
-          WHERE (whatsapp_delivery_statuses.state='sent' AND EXCLUDED.state IN ('delivered','read','failed'))
-            OR (whatsapp_delivery_statuses.state='delivered' AND EXCLUDED.state='read')`,
-          [status.id, status.status, status.errors?.[0]?.code?.toString() ?? null]);
-        await this.db.pool.query(`UPDATE whatsapp_deliveries d SET state=s.state,error_code=s.error_code,updated_at=now()
-          FROM whatsapp_delivery_statuses s WHERE d.provider_id=s.provider_id AND s.provider_id=$1 AND
-          (d.state IN ('accepted','unknown') OR (d.state='sent' AND s.state IN ('delivered','read','failed')) OR (d.state='delivered' AND s.state='read'))`, [status.id]);
-        if (status.status === 'delivered' || status.status === 'read') await this.activateDeliveredCoupon(this.db.pool, status.id);
+        await this.transaction(async client => {
+          // A callback may arrive before the send response is saved.
+          await client.query(`INSERT INTO whatsapp_delivery_statuses(provider_id,state,error_code) VALUES($1,$2,$3)
+            ON CONFLICT(provider_id) DO UPDATE SET state=EXCLUDED.state,error_code=EXCLUDED.error_code,updated_at=now()
+            WHERE (whatsapp_delivery_statuses.state='sent' AND EXCLUDED.state IN ('delivered','read','failed'))
+              OR (whatsapp_delivery_statuses.state='delivered' AND EXCLUDED.state='read')`,
+            [status.id, status.status, status.errors?.[0]?.code?.toString() ?? null]);
+          await client.query(`UPDATE whatsapp_deliveries d SET state=s.state,error_code=s.error_code,updated_at=now()
+            FROM whatsapp_delivery_statuses s WHERE d.provider_id=s.provider_id AND s.provider_id=$1 AND
+            (d.state IN ('accepted','unknown') OR (d.state='sent' AND s.state IN ('delivered','read','failed')) OR (d.state='delivered' AND s.state='read'))`, [status.id]);
+          if (status.status === 'delivered' || status.status === 'read') await this.activateDeliveredCoupon(client, status.id);
+        });
       }
       for (const message of value.messages ?? []) await this.transaction(async client => {
         const phone = '+' + message.from;
@@ -476,7 +478,14 @@ export class WhatsAppNotificationsService implements OnModuleInit, OnModuleDestr
       COALESCE(d.delivery_language,s.language) AS language,d.state,d.error_code AS "errorCode",d.created_at AS "createdAt"
       FROM whatsapp_deliveries d JOIN whatsapp_subscriptions s ON s.id=d.subscription_id
       WHERE s.organization_id=$1 ORDER BY d.created_at DESC LIMIT 30`, [organizationId]);
-    return { available: this.available(), subscriptions: subscriptions.rows, deliveries: deliveries.rows };
+    const queue = await this.db.pool.query<{ oldestPendingAt: Date | null; failed: number; unknown: number }>(`SELECT
+      min(d.created_at) FILTER (WHERE d.state IN ('queued','sending')) AS "oldestPendingAt",
+      count(*) FILTER (WHERE d.state='failed')::int AS failed,
+      count(*) FILTER (WHERE d.state='unknown')::int AS unknown
+      FROM whatsapp_deliveries d JOIN whatsapp_subscriptions s ON s.id=d.subscription_id
+      WHERE s.organization_id=$1`, [organizationId]);
+    return { available: this.available(), subscriptions: subscriptions.rows, deliveries: deliveries.rows,
+      queue: queue.rows[0] };
   }
 
   async unsubscribeFromSupport(organizationId: string, phone: string, scope: 'all' | 'prices' | 'newsletter', staffId: string) {

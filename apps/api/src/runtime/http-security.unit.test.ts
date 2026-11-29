@@ -15,6 +15,8 @@ import { loadConfig } from '@daja/config';
 import { createLogger } from '@daja/observability';
 import { configureApiApp } from './configure-app.js';
 import { resolveRequestContext } from './request-context.js';
+import { BrowserSessionInterceptor } from './browser-session.js';
+import { SharedRateStorage } from './shared-rate-storage.js';
 
 @Controller('security-probe')
 class SecurityProbeController {
@@ -42,7 +44,11 @@ describe('production HTTP security configuration without external services', () 
       LOG_LEVEL: 'silent'
     });
     const module = await Test.createTestingModule({
-      controllers: [SecurityProbeController]
+      controllers: [SecurityProbeController],
+      providers: [
+        { provide: SharedRateStorage, useValue: { window: async () => ({ allowed: true }) } },
+        { provide: BrowserSessionInterceptor, useValue: { intercept: (_: unknown, next: { handle: () => unknown }) => next.handle() } }
+      ]
     }).compile();
     app = module.createNestApplication();
     configureApiApp(app, config, createLogger(config, 'http-security-test'));

@@ -39,7 +39,8 @@ describe('OperationalSyncProjector RFID terminal state', () => {
         organizationId: 'organization-id',
         userId: 'user-id',
         roles: [],
-        permissions: ['sync.write']
+        permissions: ['sync.write'],
+        isOwner: true
       },
       {
         eventId: 'event-id',
@@ -111,7 +112,8 @@ describe('OperationalSyncProjector RFID terminal state', () => {
         userId: 'user-id',
         deviceId: 'desktop-id',
         roles: [],
-        permissions: ['rfid_counts.sync']
+        permissions: ['rfid_counts.create', 'rfid_counts.sync'],
+        scopedGrants: [{ permission: 'rfid_counts.create', scope: 'all_locations' }]
       },
       {
         eventId: 'event-id',
@@ -158,6 +160,7 @@ describe('OperationalSyncProjector RFID terminal state', () => {
     const roleId = '22222222-2222-4222-8222-222222222222';
     const query = vi
       .fn()
+      .mockResolvedValueOnce({ rows: [{ id: 'organization-id' }], rowCount: 1 })
       .mockResolvedValueOnce({ rows: [], rowCount: 1 })
       .mockResolvedValueOnce({
         rows: [
@@ -192,7 +195,8 @@ describe('OperationalSyncProjector RFID terminal state', () => {
         organizationId: 'organization-id',
         userId: 'user-id',
         roles: [],
-        permissions: ['roles.create']
+        permissions: ['roles.create'],
+        scopedGrants: [{ permission: 'roles.create', scope: 'all_locations' }]
       },
       {
         eventId: 'event-id',

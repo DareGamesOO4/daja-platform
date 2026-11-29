@@ -330,6 +330,9 @@ export class PublicCatalogController {
       (!input.params || input.params === 'sort=newest') &&
       (!pathname || ['/catalog', '/muski-satovi', '/zenski-satovi', '/naocare', '/baterije', '/daljinski'].includes(pathname) || watchLanding);
     const cached = bypassCatalogCache(request) ? undefined : this.brandCache.get(organizationId, input);
+    const loadPage = () => publicCatalogPage(this.database.pool, organizationId, input, false,
+      metrics => this.logger.info({ event: 'catalog.page', requestId: request.headers['x-request-id'],
+        ...metrics, rssBytes: process.memoryUsage.rss() }, 'Catalog page prepared'));
     if (this.config.PUBLIC_CATALOG_CACHE_V2 && admitted) {
       if (cached) {
         const entry = catalogEntry(cached.value, Date.now());
@@ -338,9 +341,9 @@ export class PublicCatalogController {
         return replyCatalog(request, response, entry, 'prewarmed', started);
       }
       return publicCatalogResponse(true, request, response, `${organizationId}:page:${JSON.stringify(input)}`,
-        () => publicCatalogPage(this.database.pool, organizationId, input));
+        loadPage);
     }
-    const result = cached?.value ?? await publicCatalogPage(this.database.pool, organizationId, input);
+    const result = cached?.value ?? await loadPage();
     response.setHeader('Server-Timing', `catalog;dur=${(performance.now() - started).toFixed(1)}, catalog_cache;desc="${cached ? 'hit' : 'miss'}"`);
     return result;
   }

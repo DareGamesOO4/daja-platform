@@ -183,10 +183,15 @@ async function loadSnapshot(pool: Pool, organizationId: string, department: stri
   return { products: derived.products, brands, configuration, nodes: leaves(configuration.filters), selections: new Map(), orders: new Map(),
     version: createHash('sha256').update(JSON.stringify(configuration)).digest('hex') };
 }
-function snapshot(pool: Pool, organizationId: string, department: string, includeHidden = false) {
+function snapshot(pool: Pool, organizationId: string, department: string, includeHidden = false,
+  observe?: (cache: 'warm' | 'cold') => void) {
   const key = `${organizationId}:${department}:${includeHidden ? 'admin' : 'public'}`;
   const cached = snapshots.get(key);
-  if (cached && cached.pool === pool && cached.expires > Date.now()) return cached.promise;
+  if (cached && cached.pool === pool && cached.expires > Date.now()) {
+    observe?.('warm');
+    return cached.promise;
+  }
+  observe?.('cold');
   const entry = { pool, expires: Date.now() + SNAPSHOT_TTL, promise: loadSnapshot(pool,organizationId,department,includeHidden) };
   snapshots.set(key, entry);
   while (snapshots.size > 40) snapshots.delete(snapshots.keys().next().value!);
@@ -285,8 +290,14 @@ function catalogPageMetadata(data: Snapshot, total: number, requestedPage: numbe
 type CachedBrandPage = ReturnType<typeof catalogPageMetadata> & { items: Awaited<ReturnType<typeof cards>> };
 type CachedBrandPages = Map<number, CachedBrandPage>;
 
-export async function publicCatalogPage(pool: Pool, organizationId: string, input: Query, includeHidden = false) {
-  const data = await snapshot(pool, organizationId, input.department, includeHidden);
+export async function publicCatalogPage(pool: Pool, organizationId: string, input: Query,
+  includeHidden = false, observe?: (data: {
+    cache: 'warm' | 'cold'; snapshotMs: number; cardQueryMs: number; productCount: number;
+  }) => void) {
+  const started = performance.now();
+  let cache: 'warm' | 'cold' = 'cold';
+  const data = await snapshot(pool, organizationId, input.department, includeHidden, value => { cache = value; });
+  const snapshotMs = performance.now() - started;
   const rawParams = new URLSearchParams(input.params);
   const params = input.pathname ? publicListingParams(rawParams, data.configuration, input.pathname) : rawParams;
   const { filtered, facets } = planCatalogPage(data, params, input.fixedGender, includeHidden, input.prepareOnly !== '1');
@@ -297,7 +308,9 @@ export async function publicCatalogPage(pool: Pool, organizationId: string, inpu
     : undefined;
   const productIds = filtered.slice((page-1)*perPage,page*perPage).map(product => product.id);
   // Planning resolves membership/order only. No card, gallery or stock query.
+  const cardQueryStarted = performance.now();
   const items = input.prepareOnly === '1' ? [] : await cards(pool,organizationId,productIds,includeHidden);
+  observe?.({ cache, snapshotMs, cardQueryMs: performance.now() - cardQueryStarted, productCount: data.products.length });
   return { ...metadata, items, ...(input.pathname ? { pathname: input.pathname } : {}),
     ...(input.configurationVersion === data.version ? {} : {configuration:data.configuration}),
     ...(input.prepareOnly === '1' ? {productIds} : {}),...(hiddenCount === undefined ? {} : {hiddenCount})};

@@ -1,6 +1,7 @@
 import { Body, Controller, Get, Headers, Inject, Post, Req } from '@nestjs/common';
 import type { Request } from 'express';
 import { Throttle } from '@nestjs/throttler';
+import { contractBody } from './runtime/api-contract.js';
 import { z } from 'zod';
 import { AuthenticationRequiredError, ValidationFailedError } from '@daja/security';
 import { requirePermission } from '@daja/security';
@@ -100,6 +101,7 @@ export class AuthController {
   }
 
   @Post('login')
+  @contractBody(loginSchema)
   @Throttle({ default: { limit: 10, ttl: 60_000 } })
   async login(
     @Body() body: unknown,
@@ -140,6 +142,7 @@ export class AuthController {
   }
 
   @Post('refresh')
+  @contractBody(refreshSchema)
   async refresh(@Body() body: unknown) {
     const result = await this.authService.refresh(parseBody(refreshSchema, body));
     return {

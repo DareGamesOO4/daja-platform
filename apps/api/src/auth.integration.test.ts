@@ -75,7 +75,7 @@ describe('staff authentication', () => {
       .expect(200)
       .expect((response) => {
         expect(response.body.data.permissions).toContain('realtime.read');
-        expect(response.body.data.permissions).toContain('sync.view');
+        expect(response.body.data.permissions).toContain('sync.read');
       });
 
     await request(server)
@@ -118,10 +118,11 @@ async function seedStaffUser(app: INestApplication, database: Database): Promise
     `INSERT INTO role_permissions (role_id, permission_id)
      SELECT '00000000-0000-4000-8000-000000000904', id
      FROM permissions
-     WHERE id IN ('realtime.read', 'sync.view', 'sync.create', 'sync.update', 'admin.users')`
+     WHERE id IN ('realtime.read', 'sync.read', 'sync.write', 'admin.users')`
   );
   await database.pool.query(
-    `INSERT INTO user_roles (user_id, role_id)
-     VALUES ('00000000-0000-4000-8000-000000000902', '00000000-0000-4000-8000-000000000904')`
+    `INSERT INTO user_role_assignments (organization_id, user_id, role_id, scope)
+     VALUES ('00000000-0000-4000-8000-000000000901', '00000000-0000-4000-8000-000000000902',
+             '00000000-0000-4000-8000-000000000904', 'all_locations')`
   );
 }

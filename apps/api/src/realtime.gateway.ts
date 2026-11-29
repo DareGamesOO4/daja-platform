@@ -146,7 +146,8 @@ export class RealtimeGateway {
             stringValue(socket.handshake.query.locationId)
         });
         const catalogContributor = !ctx.isOwner && ctx.roles.includes('Unosilac kataloga');
-        if (!ctx.permissions.includes('realtime.read') && !catalogContributor) {
+        const canReadOrders = ctx.permissions.includes('orders.read');
+        if (!ctx.permissions.includes('realtime.read') && !catalogContributor && !canReadOrders) {
           deny(socket);
           return;
         }
@@ -160,7 +161,8 @@ export class RealtimeGateway {
           const current = await this.authService.authenticateAccessToken(token, {
             ...(ctx.locationId ? { locationId: ctx.locationId } : {})
           });
-          return current.policyVersion === ctx.policyVersion;
+          return current.policyVersion === ctx.policyVersion &&
+            current.permissions.includes('orders.read') === canReadOrders;
         });
         // Catalog contributors need taxonomy invalidations, but must not
         // receive the organization-wide order and inventory events.
@@ -171,6 +173,7 @@ export class RealtimeGateway {
         if (ctx.locationId && socket.data.canReadOrganization) {
           void socket.join(locationRoom(ctx.organizationId, ctx.locationId));
         }
+        if (canReadOrders) void socket.join(orderRoom(ctx.organizationId));
         return;
       } catch {
         try {
@@ -228,6 +231,7 @@ export class RealtimeGateway {
     socket.data.deviceId = stringValue(socket.handshake.auth.deviceId) ?? stringValue(socket.handshake.query.deviceId);
     socket.data.canReadOrganization = true;
     void socket.join(orgRoom(organizationId));
+    if (permissions.includes('orders.read')) void socket.join(orderRoom(organizationId));
     if (locationId) {
       void socket.join(locationRoom(organizationId, locationId));
     }
@@ -298,6 +302,10 @@ export class RealtimeGateway {
       data: sanitizePayload(input.event, input.payload),
       serverTime: new Date().toISOString()
     };
+    if (input.event === 'orders.created' || input.event === 'orders.updated') {
+      this.server.to(orderRoom(input.organizationId)).emit(input.event, envelope);
+      return;
+    }
     const target = input.locationId
       ? this.server.to(locationRoom(input.organizationId, input.locationId))
       : this.server.to(orgRoom(input.organizationId));
@@ -370,6 +378,10 @@ function sanitizePayload(event: RealtimeEvent, payload: Record<string, unknown>)
 
 function orgRoom(organizationId: string): string {
   return `org:${organizationId}`;
+}
+
+function orderRoom(organizationId: string): string {
+  return `org:${organizationId}:orders`;
 }
 
 function taxonomyRoom(organizationId: string): string {

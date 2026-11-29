@@ -24,6 +24,7 @@ import { OperationalSyncProjector } from './operational-sync-projector.js';
 import { RealtimeGateway } from './realtime.gateway.js';
 import { CatalogDeliveryService } from './catalog-delivery.service.js';
 import { authorizeSyncEvent } from './sync-authorization.js';
+import { contractBody } from './runtime/api-contract.js';
 import { object, preparePriceEdit, preserveUneditedItemFields, priceFields, samePrice, type PricePlan, type PriceValue } from './sync-price-conflicts.js';
 import { asPriceFields, chosenPriceFields, compareConflict, getConflictReview, listConflictReviews } from './sync-conflict-review.js';
 
@@ -81,6 +82,7 @@ export class SyncController {
   ) {}
 
   @Post('push')
+  @contractBody(syncPushSchema)
   async push(@Req() request: Request, @Body() body: unknown) {
     const ctx = resolveRequestContext(request);
     requirePermission(ctx, 'sync.write');
@@ -119,6 +121,15 @@ export class SyncController {
         specificationOptionsChanged: projector.hasSpecificationOptionChanges(results)
       };
     });
+    const submittedAt = Date.now();
+    const oldestChangeAgeMs = input.events.reduce((age, event) => {
+      const timestamp = event.clientTimestamp ? Date.parse(event.clientTimestamp) : NaN;
+      return Number.isFinite(timestamp) ? Math.max(age, submittedAt - timestamp) : age;
+    }, 0);
+    this.logger.info({ event: 'sync.push', requestId: ctx.requestId,
+      events: input.events.length, oldestChangeAgeMs,
+      conflicts: result.results.filter(item => item.status === 'conflict').length },
+    'RFID sync batch committed');
     await this.cleanupRelocatedMedia(result.staleMediaKeys);
     // A desktop-originated catalog change bypasses the staff catalog HTTP
     // controller, so invalidate its public cache and notify open storefronts

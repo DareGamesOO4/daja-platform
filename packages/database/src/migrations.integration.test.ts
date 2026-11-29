@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import pg from 'pg';
-import { migrate, migrationStatus, MigrationLockError } from './migrations.js';
+import { readMigrations, migrate, migrationStatus, MigrationLockError } from './migrations.js';
 import { createTestDatabase, resetDatabase } from '../test/helpers.js';
 import type { Database } from './pool.js';
 
@@ -21,7 +21,7 @@ describe('migrations', () => {
     await resetDatabase(database.pool);
     const status = await migrate(database.pool);
     expect(status.every((row) => row.applied)).toBe(true);
-    expect(status.map((row) => row.version)).toEqual(['001', '002', '003', '004', '005']);
+    expect(status.map(row => row.version)).toEqual((await readMigrations()).map(file => file.version));
   });
 
   it('does not rerun already applied migrations', async () => {

@@ -59,8 +59,32 @@ jobs:
       - run: npm run test:unit
       - run: npm run test:integration
       - run: npm run build
-      - run: npm run openapi:check
       - run: npm run check:no-demo
       - run: npm run security:deps
       - run: docker build -f apps/api/Dockerfile -t daja-api:ci .
       - run: docker build -f apps/worker/Dockerfile -t daja-worker:ci .
+  api-contract:
+    runs-on: ubuntu-latest
+    env:
+      NODE_ENV: test
+      PORT: 3000
+      DATABASE_URL: postgres://daja_app:daja_app_password@localhost:5432/daja_platform
+      REDIS_URL: redis://localhost:6379
+      API_PUBLIC_BASE_URL: http://localhost:3000
+      CORS_ALLOWED_ORIGINS: http://localhost:3000
+      LOG_LEVEL: silent
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npm run build:packages
+      - run: npm --workspace @daja/api run build
+      - run: npm run openapi:check
+      - run: npm run openapi:compatibility -- "$DAJA_API_BASE_COMMIT"
+        env:
+          DAJA_API_BASE_COMMIT: ${{ github.event.pull_request.base.sha || github.event.before }}

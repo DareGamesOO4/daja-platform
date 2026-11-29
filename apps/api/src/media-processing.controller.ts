@@ -135,6 +135,10 @@ export class MediaProcessingController {
           ON r.alert_id=al.id AND r.user_id=$2 WHERE al.organization_id=$1
           AND (r.seen_event_key IS DISTINCT FROM al.event_key)) AS unread,
         (SELECT count(*)::int FROM media_derivative_jobs j WHERE j.organization_id=$1 AND j.paused_at IS NULL AND j.attempts<8) AS pending,
+        (SELECT min(j.created_at) FROM media_derivative_jobs j
+          WHERE j.organization_id=$1 AND j.paused_at IS NULL AND j.attempts<8) AS "oldestPendingAt",
+        (SELECT count(*)::int FROM media_derivative_jobs j
+          WHERE j.organization_id=$1 AND (j.paused_at IS NOT NULL OR j.attempts>=8)) AS "requiresReview",
         (SELECT count(*)::int FROM media_derivative_jobs j WHERE j.organization_id=$1 AND j.lease_until>now()) AS processing`,
       [ctx.organizationId, ctx.userId]
     );

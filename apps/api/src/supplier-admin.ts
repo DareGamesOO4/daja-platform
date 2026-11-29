@@ -261,15 +261,22 @@ export async function supplierStatistics(
   return { items: rows.rows, health: health.rows[0], startedAt: started.rows[0].startedAt, hours };
 }
 export async function supplierTimeline(pool: pg.Pool, organizationId: string, minutes: number) {
-  const result = await pool.query(
+  const result = await pool.query<{
+    id: string; productId: string; providerCode: string; queuePosition: number | null;
+    nextCheckAt: Date | null; status: string; productName: string;
+  }>(
     `SELECT links.*,product.name AS "productName" FROM (${STATE_SELECT} WHERE l.organization_id=$1) links JOIN products product ON product.id=links."productId" WHERE product.organization_id=$1 AND product.deleted_at IS NULL
     AND "checksEnabled" AND NOT removed AND status NOT IN ('paused','disabled') AND NOT EXISTS(SELECT 1 FROM supplier_check_leases lease WHERE lease.link_id=links.id AND lease.expires_at>now()) AND "nextCheckAt"<date_trunc('minute',now())+make_interval(mins=>$2)
     ORDER BY "nextCheckAt",id`,
     [organizationId, minutes]
   );
+  const now = new Date();
+  const overdue = result.rows.filter(row => row.nextCheckAt && row.nextCheckAt < now);
   return {
-    now: new Date().toISOString(),
+    now: now.toISOString(),
     minutes,
+    overdue: overdue.length,
+    oldestOverdueAt: overdue[0]?.nextCheckAt ?? null,
     items: result.rows.map(
       ({ id, productId, providerCode, queuePosition, nextCheckAt, status, productName }) => ({
         id,

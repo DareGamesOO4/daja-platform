@@ -4,7 +4,7 @@ import type { NextFunction, Request, Response } from 'express';
 import helmet from 'helmet';
 import { ValidationPipe, type INestApplication } from '@nestjs/common';
 import type { AbstractHttpAdapter } from '@nestjs/core';
-import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
+import { SwaggerModule } from '@nestjs/swagger';
 import type { AppConfig } from '@daja/config';
 import type { Logger } from '@daja/observability';
 import { createRequestId } from '@daja/shared';
@@ -15,32 +15,17 @@ import { admissionMiddleware } from './abuse-protection.js';
 import { SharedRateStorage } from './shared-rate-storage.js';
 import { edgeIngress } from './edge-ingress.js';
 import { BrowserSessionInterceptor, browserSessionMiddleware } from './browser-session.js';
+import { createApiDocument } from './api-contract.js';
+
+export function configureApiPrefix(app: INestApplication): void {
+  app.setGlobalPrefix('api/v1', { exclude: ['/health/live', '/health/ready'] });
+}
 
 export function configureApiApp(app: INestApplication, config: AppConfig, logger: Logger): void {
   // Trust only the configured number of proxies, not an arbitrary forwarded
   // chain. Render terminates public requests before they reach Express.
   const adapter = app.getHttpAdapter() as AbstractHttpAdapter;
   adapter.getInstance<{ set(name: string, value: number): void }>().set('trust proxy', config.TRUST_PROXY_HOPS);
-  app.use(helmet());
-  app.use(edgeIngress(config));
-  // Capacitor Android serves the mobile UI from these local origins. Keep
-  // them enabled in code so a Render environment update cannot strand the
-  // Reader Station with a browser-level "Failed to fetch" error.
-  const corsOrigins = allowedCorsOrigins(config.CORS_ALLOWED_ORIGINS, config.NODE_ENV);
-  app.enableCors({
-    origin: corsOrigins,
-    credentials: true,
-    exposedHeaders: ['Retry-After', 'X-RateLimit-Limit', 'X-RateLimit-Burst', 'X-RateLimit-Remaining', 'X-RateLimit-Reset']
-  });
-  // Must precede body parsing and AuthMiddleware (which queries PostgreSQL).
-  app.use(admissionMiddleware(app.get(SharedRateStorage)));
-  // Meta signs the original bytes. Parse only this exact callback as a Buffer.
-  app.use('/api/v1/whatsapp/webhook', raw({ type: 'application/json', limit: '1mb' }));
-  // A bounded bulk plan can contain many individual descriptions. Other routes retain 1 MB.
-  app.use('/api/v1/admin/catalog/jobs', json({ limit: '8mb' }));
-  app.use(json({ limit: '1mb' }));
-  app.use(urlencoded({ extended: false, limit: '1mb' }));
-  app.use(browserSessionMiddleware(config));
   app.use((req: Request & { id?: string }, res: Response, next: NextFunction) => {
     // APIs may return customer data, staff records or signed download URLs.
     // Public handlers can explicitly opt into caching when appropriate.
@@ -55,6 +40,7 @@ export function configureApiApp(app: INestApplication, config: AppConfig, logger
         ? req.headers['x-request-id']
         : createRequestId();
     req.id = requestId;
+    req.headers['x-request-id'] = requestId;
     res.setHeader('x-request-id', requestId);
     res.on('finish', () => {
       logger.info(
@@ -65,6 +51,8 @@ export function configureApiApp(app: INestApplication, config: AppConfig, logger
           route: (req.route as { path?: string } | undefined)?.path || '[unmatched]',
           method: req.method,
           statusCode: res.statusCode,
+          responseBytes: Number(res.getHeader('Content-Length')) || undefined,
+          serverTiming: res.getHeader('Server-Timing'),
           durationMs: performance.now() - startedAt
         },
         'HTTP request completed'
@@ -73,7 +61,24 @@ export function configureApiApp(app: INestApplication, config: AppConfig, logger
     next();
   });
 
-  app.setGlobalPrefix('api/v1', { exclude: ['/health/live', '/health/ready'] });
+  app.use(helmet());
+  app.use(edgeIngress(config));
+  const corsOrigins = allowedCorsOrigins(config.CORS_ALLOWED_ORIGINS, config.NODE_ENV);
+  app.enableCors({
+    origin: corsOrigins,
+    credentials: true,
+    exposedHeaders: ['X-Request-Id', 'Location', 'Retry-After', 'X-RateLimit-Limit', 'X-RateLimit-Burst',
+      'X-RateLimit-Remaining', 'X-RateLimit-Reset']
+  });
+  // Admission control precedes body parsing and AuthMiddleware.
+  app.use(admissionMiddleware(app.get(SharedRateStorage)));
+  // Meta signs the original bytes. Parse only this exact callback as a Buffer.
+  app.use('/api/v1/whatsapp/webhook', raw({ type: 'application/json', limit: '1mb' }));
+  app.use('/api/v1/admin/catalog/jobs', json({ limit: '8mb' }));
+  app.use(json({ limit: '1mb' }));
+  app.use(urlencoded({ extended: false, limit: '1mb' }));
+  app.use(browserSessionMiddleware(config));
+  configureApiPrefix(app);
   app.useGlobalPipes(
     new ValidationPipe({
       transform: true,
@@ -85,10 +90,7 @@ export function configureApiApp(app: INestApplication, config: AppConfig, logger
   app.useGlobalInterceptors(new EnvelopeInterceptor(), app.get(BrowserSessionInterceptor));
 
   if (config.NODE_ENV !== 'production') {
-    const document = SwaggerModule.createDocument(
-      app,
-      new DocumentBuilder().setTitle('DAJA Platform API').setVersion('1.0').build()
-    );
+    const document = createApiDocument(app);
     SwaggerModule.setup('/api/v1/docs', app, document);
   }
 }

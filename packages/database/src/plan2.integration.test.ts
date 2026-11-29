@@ -38,6 +38,7 @@ describe('plan 2 domain acceptance', () => {
     const product = await catalog.createProduct(ctx, {
       name: 'Casio A130',
       slug: 'casio-a130',
+      departmentId: await testDepartment(database),
       published: true
     });
     const variant = await catalog.createVariant(ctx, product.id, {
@@ -194,7 +195,8 @@ async function seedPublishedVariant(database: Database) {
   const product = await catalog.createProduct(ctx, {
     name: `Product ${randomUUID()}`,
     slug: `product-${randomUUID().slice(0, 8)}`,
-    published: true
+    published: true,
+    departmentId: await testDepartment(database)
   });
   const variant = await catalog.createVariant(ctx, product.id, {
     sku: `SKU-${randomUUID().slice(0, 8)}`,
@@ -203,4 +205,13 @@ async function seedPublishedVariant(database: Database) {
     published: true
   });
   return { product, variant };
+}
+
+async function testDepartment(database: Database) {
+  const { rows: [department] } = await database.query<{ id: string }>(
+    `INSERT INTO departments (organization_id, name, slug) VALUES ($1, 'Test watches', 'test-watches')
+     ON CONFLICT (organization_id, slug) DO UPDATE SET name=excluded.name RETURNING id`,
+    [ctx.organizationId]
+  );
+  return department!.id;
 }

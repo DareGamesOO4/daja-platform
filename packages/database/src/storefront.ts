@@ -1,12 +1,23 @@
 import type pg from 'pg';
 import type { QueryResultRow } from 'pg';
 import {
+  AppError,
   InvalidCredentialsError,
   InvalidTokenError,
   ResourceConflictError,
   ResourceNotFoundError,
   ValidationFailedError
 } from '@daja/security';
+
+interface OrderPageOptions {
+  limit: number;
+  cursor?: { createdAt: string; id: string } | undefined;
+  orderNumber?: string | undefined;
+  status?: string | undefined;
+}
+
+type OrderPageRow = OrderRow & { cursor_created_at: string };
+const orderCursorColumn = `to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"')`;
 
 export interface CustomerPrincipal {
   customerId: string;
@@ -1123,22 +1134,52 @@ export class StorefrontRepository {
     const result = await this.client.query<OrderRow>(
       `SELECT * FROM orders
        WHERE ${where.join(' AND ')}
-       ORDER BY created_at DESC
+       ORDER BY created_at DESC, id DESC
        LIMIT 100`,
       params
     );
     return result.rows.map(serializeOrder);
   }
 
+  async listCustomerOrderPage(organizationId: string, customerId: string, page: OrderPageOptions) {
+    const { rows } = await this.client.query<OrderPageRow>(
+      `SELECT *, ${orderCursorColumn} AS cursor_created_at FROM orders
+       WHERE organization_id = $1 AND customer_id = $2 AND deleted_at IS NULL
+         AND ($3::timestamptz IS NULL OR (created_at, id) < ($3::timestamptz, $4::uuid))
+       ORDER BY created_at DESC, id DESC LIMIT $5`,
+      [organizationId, customerId, page.cursor?.createdAt ?? null, page.cursor?.id ?? null, page.limit + 1]
+    );
+    return {
+      items: rows.slice(0, page.limit).map(serializeOrder),
+      next: pageBoundary(rows, page.limit)
+    };
+  }
+
   async listAdminOrders(organizationId: string) {
-    const result = await this.client.query<OrderRow & {
+    return (await this.queryAdminOrders(organizationId)).map(serializeAdminOrder);
+  }
+
+  async listAdminOrderPage(organizationId: string, page: OrderPageOptions) {
+    const rows = await this.queryAdminOrders(organizationId, page);
+    return {
+      items: rows.slice(0, page.limit).map(serializeAdminOrder),
+      next: pageBoundary(rows, page.limit)
+    };
+  }
+
+  private async queryAdminOrders(organizationId: string, page?: OrderPageOptions) {
+    const result = await this.client.query<OrderPageRow & {
       email_deliveries: unknown[];
       supplier_checks: unknown[];
       status_changed_at: Date | null;
     }>(
       `WITH recent AS (
-         SELECT * FROM orders WHERE organization_id = $1 AND deleted_at IS NULL
-         ORDER BY created_at DESC LIMIT 200
+         SELECT *, ${orderCursorColumn} AS cursor_created_at FROM orders
+         WHERE organization_id = $1 AND deleted_at IS NULL
+           AND ($2::timestamptz IS NULL OR (created_at, id) < ($2::timestamptz, $3::uuid))
+           AND ($4::text IS NULL OR upper(display_id) = $4)
+           AND ($5::text IS NULL OR status = $5)
+         ORDER BY created_at DESC, id DESC LIMIT $6
        )
        SELECT o.*, status_change.created_at AS status_changed_at,
          COALESCE(emails.deliveries, '[]'::jsonb) AS email_deliveries,
@@ -1181,11 +1222,11 @@ export class StorefrontRepository {
            AND lease.generation = c.generation AND lease.started_at >= c.requested_at AND lease.expires_at > now()
          WHERE c.order_id = o.id
        ) suppliers ON true
-       ORDER BY o.created_at DESC`,
-      [organizationId]
+       ORDER BY o.created_at DESC, o.id DESC`,
+      [organizationId, page?.cursor?.createdAt ?? null, page?.cursor?.id ?? null,
+        page?.orderNumber ?? null, page?.status ?? null, page ? page.limit + 1 : 200]
     );
-    return result.rows.map(row => ({ ...serializeOrder(row), emailDeliveries: row.email_deliveries,
-      supplierChecks: row.supplier_checks, statusChangedAt: row.status_changed_at }));
+    return result.rows;
   }
 
   async getOrder(input: { organizationId: string; orderIdOrDisplayId: string; customerId?: string; guestOnly?: boolean }) {
@@ -1204,6 +1245,7 @@ export class StorefrontRepository {
     organizationId: string;
     orderIdOrDisplayId: string;
     status: string;
+    expectedVersion?: string | undefined;
     userId?: string;
   }) {
     const current = await this.client.query<OrderRow>(
@@ -1212,6 +1254,12 @@ export class StorefrontRepository {
       [input.organizationId, input.orderIdOrDisplayId]
     );
     const previous = requireRow(current);
+    if (input.expectedVersion !== undefined && String(previous.version) !== input.expectedVersion) {
+      throw new AppError('ORDER_VERSION_CONFLICT', 'Order status changed', 409, {
+        currentVersion: previous.version,
+        currentStatus: previous.status
+      });
+    }
     if (previous.status === input.status) return { ...serializeOrder(previous), statusChanged: false };
     const order = await this.client.query<OrderRow>(
       `UPDATE orders
@@ -2009,6 +2057,20 @@ function serializeAddress(row: AddressRow) {
     createdAt: row.created_at,
     updatedAt: row.updated_at
   };
+}
+
+function pageBoundary(rows: OrderPageRow[], limit: number) {
+  const last = rows.length > limit ? rows[limit - 1] : undefined;
+  return last ? { createdAt: last.cursor_created_at, id: last.id } : null;
+}
+
+function serializeAdminOrder(row: OrderRow & {
+  email_deliveries: unknown[];
+  supplier_checks: unknown[];
+  status_changed_at: Date | null;
+}) {
+  return { ...serializeOrder(row), emailDeliveries: row.email_deliveries,
+    supplierChecks: row.supplier_checks, statusChangedAt: row.status_changed_at };
 }
 
 function serializeOrder(row: OrderRow) {
