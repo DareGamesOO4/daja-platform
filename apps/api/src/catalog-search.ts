@@ -174,6 +174,13 @@ interface SnapshotSlot {
 }
 const snapshots = new Map<string, SnapshotSlot>();
 export function invalidateCatalogSearch(organizationId: string) {
+  for (const prepared of preparedCatalogs.values()) {
+    if (prepared.organizationId === organizationId) {
+      searchResults.delete(prepared.snapshot);
+      searchSuggestions.delete(prepared.snapshot);
+      resultMatches.delete(prepared.snapshot);
+    }
+  }
   for (const [key, slot] of snapshots) {
     if (key === organizationId || key.startsWith(`${organizationId}:`)) {
       slot.invalidated = true;
@@ -181,10 +188,13 @@ export function invalidateCatalogSearch(organizationId: string) {
     }
   }
 }
-const searchResults = new WeakMap<
-  Snapshot,
-  Map<string, { expires: number; promise: Promise<CatalogSearchResponse>; waiters: Set<() => boolean> }>
->();
+const RESULT_PAGE_TTL = 5 * 60_000;
+const SUGGESTION_TTL = 4_000;
+type SearchResponseCache = Map<string, {
+  expires: number; promise: Promise<CatalogSearchResponse>; waiters: Set<() => boolean>
+}>;
+const searchResults = new WeakMap<Snapshot, SearchResponseCache>();
+const searchSuggestions = new WeakMap<Snapshot, SearchResponseCache>();
 const scopes = new WeakMap<Snapshot, Map<string, { entries: Entry[]; facets: Facet[]; resultFacets: Facet[] }>>();
 
 const cyrillic: Record<string, string> = {
@@ -958,7 +968,7 @@ async function modelSnapshot(
         entries.map((e) => e.row)
       ),
       synonyms: [],
-      expires: Math.min(Date.now() + 4000, state.next_due ?? Infinity),
+      expires: Math.min(Date.now() + (input.mode === 'results' ? RESULT_PAGE_TTL : SUGGESTION_TTL), state.next_due ?? Infinity),
       refreshAfter: Infinity
     };
   } catch (err) {
@@ -970,11 +980,13 @@ async function modelSnapshot(
 }
 
 interface PreparedCatalog {
+  organizationId: string;
   revision: string;
   settings: string;
   snapshot: Snapshot;
 }
 const preparedCatalogs = new Map<string, PreparedCatalog>();
+const preparingCatalogs = new Map<string, Promise<Snapshot | null>>();
 
 async function indexedSnapshot(
   pool: Pool,
@@ -990,9 +1002,35 @@ async function indexedSnapshot(
     previous?.revision === state.revision &&
     previous.settings === state.settings_revision &&
     previous.snapshot.expires > Date.now()
-  )
+  ) {
+    const boundary = state.next_due ?? Infinity;
+    if (boundary < previous.snapshot.expires) {
+      previous.snapshot.expires = boundary;
+      searchResults.delete(previous.snapshot);
+      searchSuggestions.delete(previous.snapshot);
+    }
     return previous.snapshot;
+  }
 
+  // Typing and opening results can both arrive while a new revision loads.
+  // Only share a read already identified as the same settled revision and scope.
+  if (state.pending) return loadIndexedSnapshot(pool, org, key, previous, staff);
+  const revisionKey = JSON.stringify([key, state.revision, state.settings_revision, state.next_due]);
+  const running = preparingCatalogs.get(revisionKey);
+  if (running) return running;
+  const pending = loadIndexedSnapshot(pool, org, key, previous, staff);
+  preparingCatalogs.set(revisionKey, pending);
+  try {
+    return await pending;
+  } finally {
+    preparingCatalogs.delete(revisionKey);
+  }
+}
+
+async function loadIndexedSnapshot(
+  pool: Pool, org: string, key: string, previous: PreparedCatalog | undefined,
+  staff?: { contributorId?: string | undefined }
+): Promise<Snapshot | null> {
   const client = await pool.connect();
   try {
     await client.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');
@@ -1077,6 +1115,7 @@ async function indexedSnapshot(
       if (preparedCatalogs.size >= 20 && !previous)
         preparedCatalogs.delete(preparedCatalogs.keys().next().value!);
       preparedCatalogs.set(key, {
+        organizationId: org,
         revision: current.revision,
         settings: current.settings_revision,
         snapshot: next
@@ -2720,10 +2759,12 @@ export async function searchPublicCatalog(
   }
   timings?.push(`snapshot;dur=${(performance.now() - started).toFixed(1)}`);
   started = performance.now();
-  let cached = searchResults.get(data);
+  const results = input.mode === 'results';
+  const responses = results ? searchResults : searchSuggestions;
+  let cached = responses.get(data);
   if (!cached) {
     cached = new Map();
-    searchResults.set(data, cached);
+    responses.set(data, cached);
   }
   const { seed: _seed, ...searchInput } = input;
   const key = JSON.stringify(searchInput);
@@ -2738,26 +2779,29 @@ export async function searchPublicCatalog(
   const waiters = new Set([callerClosed]);
   const check = disconnected && input.mode === 'suggestions' && input.compact === 'yes'
     ? () => [...waiters].every(closed => closed()) : undefined;
+  const ttl = results ? RESULT_PAGE_TTL : SUGGESTION_TTL;
+  const snapshotUsed = data;
+  const promise = searchSnapshot(pool, organizationId, input, data, staff, check);
   const entry = {
     waiters,
-    expires: Math.min(data.expires, Date.now() + 4000),
-    promise: searchSnapshot(pool, organizationId, input, data, staff, check)
+    // A slow card query is still shared while it is in flight.
+    expires: snapshotUsed.expires,
+    promise: promise.then(result => {
+      const cards = [...result.items, ...result.similar.map(item => item.product), ...result.recommendations];
+      let expires = Math.min(snapshotUsed.expires, Date.now() + ttl);
+      for (const card of cards) for (const time of [card.saleValidUntil, card.nextSaleStartsAt]) {
+        const boundary = Date.parse(time ?? '');
+        if (Number.isFinite(boundary)) expires = Math.min(expires, boundary);
+      }
+      entry.expires = expires;
+      result.cacheUntil = expires;
+      return result;
+    })
   };
   cached.set(key, entry);
-  while (cached.size > 64) cached.delete(cached.keys().next().value!);
+  while (cached.size > (results ? 16 : 64)) cached.delete(cached.keys().next().value!);
   try {
     const result = await entry.promise;
-    const cards = [
-      ...result.items,
-      ...result.similar.map((item) => item.product),
-      ...result.recommendations
-    ];
-    for (const card of cards)
-      for (const time of [card.saleValidUntil, card.nextSaleStartsAt]) {
-        const expiry = Date.parse(time ?? '');
-        if (Number.isFinite(expiry)) entry.expires = Math.min(entry.expires, expiry);
-      }
-    result.cacheUntil = Math.min(entry.expires, Date.now() + 4000);
     timings?.push(`match;dur=${(performance.now() - started).toFixed(1)}`);
     return result;
   } catch (error) {
@@ -2948,14 +2992,51 @@ export function searchResponseBody(data: CatalogSearchResponse, compact: boolean
   const similar = data.similar.slice(0, remaining - items.length).map(item => ({ ...item, product: card(item.product) }));
   return { ...data, ...rows, items, similar, recommendations: [], filterGroups: undefined };
 }
+type SearchHit = { id: string; variantId?: string | undefined };
+interface SearchMatches {
+  response: Omit<CatalogSearchResponse, 'items' | 'similar' | 'nextCursor'>;
+  hits: SearchHit[];
+  similar: Array<SearchHit & { reason: string }>;
+  cursorKey: string;
+  suggestionSlots?: number | undefined;
+}
+
+// A snapshot belongs to a single organization and visibility scope. Replacing
+// the snapshot after an index or settings change also replaces its rankings.
+const resultMatches = new WeakMap<Snapshot, Map<string, Promise<SearchMatches>>>();
 async function searchSnapshot(
-  pool: Pool,
-  organizationId: string,
-  input: SearchQuery,
-  data: Snapshot,
-  staff?: { contributorId?: string | undefined },
-  disconnected?: () => boolean
+  pool: Pool, organizationId: string, input: SearchQuery, data: Snapshot,
+  staff?: { contributorId?: string | undefined }, disconnected?: () => boolean
 ): Promise<CatalogSearchResponse> {
+  let matches: SearchMatches;
+  if (input.mode === 'results') {
+    let cache = resultMatches.get(data);
+    if (!cache) resultMatches.set(data, cache = new Map());
+    const { page: _page, cursor: _cursor, seed: _seed, ...criteria } = input;
+    const key = JSON.stringify(criteria);
+    let pending = cache.get(key);
+    if (!pending) {
+      pending = matchSearch(organizationId, input, data, staff);
+      cache.set(key, pending);
+      if (cache.size > 32) cache.delete(cache.keys().next().value!);
+    }
+    try {
+      matches = await pending;
+    } catch (error) {
+      if (cache.get(key) === pending) cache.delete(key);
+      throw error;
+    }
+  } else {
+    matches = await matchSearch(organizationId, input, data, staff, disconnected);
+  }
+  if (disconnected) await checkSearchConnection(disconnected);
+  return loadSearchCards(pool, organizationId, input, matches, staff);
+}
+
+async function matchSearch(
+  organizationId: string, input: SearchQuery, data: Snapshot,
+  staff?: { contributorId?: string | undefined }, disconnected?: () => boolean
+): Promise<SearchMatches> {
   if (disconnected) await checkSearchConnection(disconnected);
   const matchingStarted = performance.now();
   const instant = input.phase === 'instant' && input.mode === 'suggestions' && input.compact === 'yes';
@@ -3140,10 +3221,6 @@ async function searchSnapshot(
     )
     .digest('hex')
     .slice(0, 24);
-  const numbered = input.mode === 'results' && input.page !== undefined;
-  const size = numbered ? 32 : input.mode === 'results' ? 24 : 6;
-  const page = Math.min(input.page ?? 1, Math.max(1, Math.ceil(ranked.length / size)));
-  const offset = numbered ? (page - 1) * size : input.mode === 'results' ? cursorOffset(input.cursor, key) : 0;
   // Similar products relax exactly one explicit condition. Never silently relax codes or words.
   const relaxations: NonNullable<CatalogSearchResponse['relaxations']> = [];
   const alternatives: Array<{
@@ -3240,15 +3317,63 @@ async function searchSnapshot(
     ? compactRows({ intent, groups, querySuggestions, corrections, relaxations }, ranked.length > 0, buildCompletions)
     : undefined;
   const completions = layout?.completions ?? buildCompletions(5);
-  const visible = ranked.slice(offset, offset + (layout?.remaining ?? size));
-  const selected = visible.map(v => v.entry.row.id);
-  const nearby = alternatives.slice(0, layout ? layout.remaining - selected.length : 6);
+  const hits = input.mode === 'results' ? ranked : ranked.slice(0, layout?.remaining ?? 6);
   recordSearchTiming('suggestionBuild', performance.now() - suggestionsStarted);
-  if (disconnected) await checkSearchConnection(disconnected);
+  return {
+    hits: hits.map(({ entry }) => ({ id: entry.row.id, variantId: entry.row.variant_id })),
+    similar: alternatives.slice(0, 6),
+    cursorKey: key,
+    suggestionSlots: layout?.remaining,
+    response: {
+      needsAssistance: instant && Boolean(raw && !ranked.length && (parsed.terms.length ||
+        (parsed.conditions.length && !parsed.conditions.some(condition => condition.index?.trait)))),
+      query: input.q,
+      normalizedQuery: canonical(effective),
+      revision: data.revision,
+      recognized: parsed.labels,
+      conditions: parsed.conditions.map(({ id, label, query }) => ({ id, label, query })),
+      appliedCorrection,
+      completions,
+      intent,
+      groups,
+      querySuggestions,
+      filterGroups: filtered.groups,
+      ...(input.mode === 'results' && { priceCeiling: filtered.priceCeiling ?? 0 }),
+      availableCount: filtered.availableCount,
+      filterRelaxations: filtered.filterRelaxations ?? [],
+      relaxations,
+      total: ranked.length,
+      departments: departments.map((d) => ({
+        id: d,
+        count: ranked.filter((v) => v.entry.row.department === d).length
+      })),
+      corrections,
+      recommendations: [],
+      message:
+        raw && !ranked.length
+          ? parsed.model
+            ? 'Nemamo taj model ili oznaka nije tačno ukucana.'
+            : 'Nema rezultata koji ispunjavaju sve uslove.'
+          : null,
+    }
+  };
+}
+
+async function loadSearchCards(
+  pool: Pool, organizationId: string, input: SearchQuery, matches: SearchMatches,
+  staff?: { contributorId?: string | undefined }
+): Promise<CatalogSearchResponse> {
+  const numbered = input.mode === 'results' && input.page !== undefined;
+  const size = numbered ? 32 : input.mode === 'results' ? 24 : 6;
+  const page = Math.min(input.page ?? 1, Math.max(1, Math.ceil(matches.response.total / size)));
+  const offset = numbered ? (page - 1) * size : input.mode === 'results' ? cursorOffset(input.cursor, matches.cursorKey) : 0;
+  const visible = matches.hits.slice(offset, offset + (matches.suggestionSlots ?? size));
+  const selected = visible.map(hit => hit.id);
+  const nearby = matches.similar.slice(0, matches.suggestionSlots === undefined ? 6 : matches.suggestionSlots - selected.length);
   const cardsStarted = performance.now();
   const ids = [...new Set([...selected, ...nearby.map((a) => a.id)])];
   const variantIds = [
-    ...visible.map((v) => v.entry.row.variant_id),
+    ...visible.map(v => v.variantId),
     ...nearby.map((v) => v.variantId)
   ].filter((id): id is string => Boolean(id));
   const cards = ids.length
@@ -3269,44 +3394,12 @@ async function searchSnapshot(
   const byId = new Map(cards.map((card) => [card.productId, card]));
   const ordered = (keys: string[]) => keys.flatMap((id) => (byId.has(id) ? [byId.get(id)!] : []));
   return {
-    needsAssistance: instant && Boolean(raw && !ranked.length && (parsed.terms.length ||
-      (parsed.conditions.length && !parsed.conditions.some(condition => condition.index?.trait)))),
-    query: input.q,
-    normalizedQuery: canonical(effective),
-    revision: data.revision,
-    recognized: parsed.labels,
-    conditions: parsed.conditions.map(({ id, label, query }) => ({ id, label, query })),
-    appliedCorrection,
-    completions,
-    similar: nearby.flatMap((a) =>
-      byId.has(a.id) ? [{ product: byId.get(a.id)!, reason: a.reason }] : []
-    ),
-    intent,
-    groups,
-    items: ordered(selected),
-    querySuggestions,
-    filterGroups: filtered.groups,
-    ...(input.mode === 'results' && { priceCeiling: filtered.priceCeiling ?? 0 }),
+    ...matches.response,
     ...(numbered && { page, perPage: size }),
-    availableCount: filtered.availableCount,
-    filterRelaxations: filtered.filterRelaxations ?? [],
-    relaxations,
-    total: ranked.length,
-    departments: departments.map((d) => ({
-      id: d,
-      count: ranked.filter((v) => v.entry.row.department === d).length
-    })),
-    corrections,
-    recommendations: [],
-    message:
-      raw && !ranked.length
-        ? parsed.model
-          ? 'Nemamo taj model ili oznaka nije tačno ukucana.'
-          : 'Nema rezultata koji ispunjavaju sve uslove.'
-        : null,
-    nextCursor:
-      offset + size < ranked.length
-        ? Buffer.from(JSON.stringify({ key, offset: offset + size })).toString('base64url')
-        : null
+    items: ordered(selected),
+    similar: nearby.flatMap(hit => byId.has(hit.id) ? [{ product: byId.get(hit.id)!, reason: hit.reason }] : []),
+    nextCursor: offset + size < matches.response.total
+      ? Buffer.from(JSON.stringify({ key: matches.cursorKey, offset: offset + size })).toString('base64url')
+      : null
   };
 }
