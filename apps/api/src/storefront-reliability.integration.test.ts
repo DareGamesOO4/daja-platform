@@ -177,18 +177,18 @@ describe('storefront and desktop write reliability', () => {
     await api
       .post('/api/v1/orders/attempt')
       .set(headers)
-      .send({ ...body, note: 'Different request' })
+      .send({ ...body, customer: { ...body.customer, email: 'other@example.test' } })
       .expect(409);
     const counts = (
       await db.query(
         `SELECT
       (SELECT count(*)::int FROM orders WHERE organization_id=$1) AS orders,
-      (SELECT count(*)::int FROM email_deliveries
-       WHERE organization_id=$1 AND tag='order-confirmation' AND deduplication_key LIKE $2) AS confirmations`,
-        [organizationId, `order-created:${first.body.data.docId}:customer:%`]
+      (SELECT array_agg(recipient ORDER BY recipient) FROM email_deliveries
+       WHERE organization_id=$1 AND tag='order-confirmation') AS recipients`,
+        [organizationId]
       )
     ).rows[0];
-    expect(counts).toEqual({ orders: 1, confirmations: 1 });
+    expect(counts).toEqual({ orders: 1, recipients: [body.customer.email] });
   });
 
   it('rejects a stale admin update and paginates equal-time orders without losing records', async () => {
@@ -215,11 +215,11 @@ describe('storefront and desktop write reliability', () => {
     const id = results.find((result) => result.status === 200)!.body.data.docId;
     const history = await db.query('SELECT id FROM order_status_history WHERE order_id=$1', [id]);
     const emails = await db.query(
-      'SELECT id FROM email_deliveries WHERE deduplication_key LIKE $1',
+      'SELECT recipient FROM email_deliveries WHERE deduplication_key LIKE $1',
       [`order-status:${id}:%`]
     );
     expect(history.rowCount).toBe(1);
-    expect(emails.rowCount).toBe(1);
+    expect(emails.rows).toEqual([{ recipient: 'status@example.test' }]);
     const first = await api
       .get('/api/v1/admin/orders/page')
       .set(staffHeaders)
