@@ -1,3 +1,4 @@
+import { scalarText } from './scalar-text.js';
 import { watchSeries } from './catalog-landings.js';
 import { createHash } from 'node:crypto';
 import type { SearchSynonym } from './catalog-search-settings.js';
@@ -9,7 +10,12 @@ import { initializeCatalogFilters } from './catalog-filters-defaults.js';
 import { automaticFilterOptions } from './catalog-filter-options.js';
 
 const departments = ['satovi', 'daljinski', 'baterije', 'naocare'] as const;
-const routes: Record<string, string> = { satovi: '/catalog', daljinski: '/daljinski', baterije: '/baterije', naocare: '/naocare' };
+const routes: Record<string, string> = {
+  satovi: '/catalog',
+  daljinski: '/daljinski',
+  baterije: '/baterije',
+  naocare: '/naocare'
+};
 export const publicSearchQuerySchema = z.object({
   q: z.string().trim().max(120).default(''),
   mode: z.enum(['suggestions', 'results']).default('suggestions'),
@@ -17,34 +23,70 @@ export const publicSearchQuerySchema = z.object({
   sort: z.enum(['relevance', 'price_asc', 'price_desc']).default('relevance'),
   cursor: z.string().max(1000).optional(),
   seed: z.string().max(80).default('catalog'),
-  literal: z.enum(['yes','no']).default('no')
+  literal: z.enum(['yes', 'no']).default('no')
 });
 type SearchQuery = z.infer<typeof publicSearchQuerySchema>;
 interface SearchRow {
-  id: string; name: string; slug: string; sku: string | null; mpn: string | null;
-  brand: string | null; category: string | null; department: string; gender: string | null;
-  description: string | null; attributes: Record<string, unknown>;
+  id: string;
+  name: string;
+  slug: string;
+  sku: string | null;
+  mpn: string | null;
+  brand: string | null;
+  category: string | null;
+  department: string;
+  gender: string | null;
+  description: string | null;
+  attributes: Record<string, unknown>;
   features: Array<{ title: string; subtitle?: string }>;
-  price: number; in_stock: boolean;
+  price: number;
+  in_stock: boolean;
 }
-interface Condition { source: string; values: string[] }
-interface Option { id: string; label: string; visible: boolean; conditions: Condition[] }
+interface Condition {
+  source: string;
+  values: string[];
+}
+interface Option {
+  id: string;
+  label: string;
+  visible: boolean;
+  conditions: Condition[];
+}
 interface Node {
-  id: string; title: string; visible: boolean; mode: string; style: string;
-  sources: string[]; options: Option[]; children: Node[];
-  autoAddOptions?: boolean; unit?: string;
+  id: string;
+  title: string;
+  visible: boolean;
+  mode: string;
+  style: string;
+  sources: string[];
+  options: Option[];
+  children: Node[];
+  autoAddOptions?: boolean;
+  unit?: string;
 }
-interface Facet { department: string; node: Node; option: Option; aliases: string[]; kind: 'brands' | 'collections' | 'attributes' }
-export interface Suggestion { id: string; label: string; detail: string; href: string; count: number }
+interface Facet {
+  department: string;
+  node: Node;
+  option: Option;
+  aliases: string[];
+  kind: 'brands' | 'collections' | 'attributes';
+}
+export interface Suggestion {
+  id: string;
+  label: string;
+  detail: string;
+  href: string;
+  count: number;
+}
 export interface CatalogSearchResponse {
   cacheUntil?: number;
   query: string;
   normalizedQuery: string;
   recognized: string[];
-  conditions: Array<{id:string;label:string;query:string}>;
-  appliedCorrection: {query:string;label:string;original:string} | null;
-  completions: Array<{label:string;query:string;count:number}>;
-  similar: Array<{product:PublicProductCard;reason:string}>;
+  conditions: Array<{ id: string; label: string; query: string }>;
+  appliedCorrection: { query: string; label: string; original: string } | null;
+  completions: Array<{ label: string; query: string; count: number }>;
+  similar: Array<{ product: PublicProductCard; reason: string }>;
   intent: 'products' | 'brands' | 'collections';
   groups: Record<'brands' | 'collections' | 'attributes', Suggestion[]>;
   items: PublicProductCard[];
@@ -55,9 +97,28 @@ export interface CatalogSearchResponse {
   message: string | null;
   nextCursor: string | null;
 }
-interface Entry { row: SearchRow; codes: string[]; name: string; brand: string; category: string; specs: string; features: string; description: string }
-interface Snapshot { entries: Entry[]; facets: Facet[]; synonyms: SearchSynonym[]; expires: number; refreshAfter: number }
-interface SnapshotSlot { current?: Snapshot; pending?: Promise<Snapshot>; invalidated?: boolean }
+interface Entry {
+  row: SearchRow;
+  codes: string[];
+  name: string;
+  brand: string;
+  category: string;
+  specs: string;
+  features: string;
+  description: string;
+}
+interface Snapshot {
+  entries: Entry[];
+  facets: Facet[];
+  synonyms: SearchSynonym[];
+  expires: number;
+  refreshAfter: number;
+}
+interface SnapshotSlot {
+  current?: Snapshot;
+  pending?: Promise<Snapshot>;
+  invalidated?: boolean;
+}
 const snapshots = new Map<string, SnapshotSlot>();
 export function invalidateCatalogSearch(organizationId: string) {
   for (const [key, slot] of snapshots) {
@@ -67,96 +128,405 @@ export function invalidateCatalogSearch(organizationId: string) {
     }
   }
 }
-const searchResults = new WeakMap<Snapshot, Map<string, { expires: number; promise: Promise<CatalogSearchResponse> }>>();
+const searchResults = new WeakMap<
+  Snapshot,
+  Map<string, { expires: number; promise: Promise<CatalogSearchResponse> }>
+>();
 const scopes = new WeakMap<Snapshot, Map<string, { entries: Entry[]; facets: Facet[] }>>();
 
-const cyrillic: Record<string, string> = { а: 'a', б: 'b', в: 'v', г: 'g', д: 'd', ђ: 'dj', е: 'e', ж: 'z', з: 'z', и: 'i', ј: 'j', к: 'k', л: 'l', љ: 'lj', м: 'm', н: 'n', њ: 'nj', о: 'o', п: 'p', р: 'r', с: 's', т: 't', ћ: 'c', у: 'u', ф: 'f', х: 'h', ц: 'c', ч: 'c', џ: 'dz', ш: 's' };
+const cyrillic: Record<string, string> = {
+  а: 'a',
+  б: 'b',
+  в: 'v',
+  г: 'g',
+  д: 'd',
+  ђ: 'dj',
+  е: 'e',
+  ж: 'z',
+  з: 'z',
+  и: 'i',
+  ј: 'j',
+  к: 'k',
+  л: 'l',
+  љ: 'lj',
+  м: 'm',
+  н: 'n',
+  њ: 'nj',
+  о: 'o',
+  п: 'p',
+  р: 'r',
+  с: 's',
+  т: 't',
+  ћ: 'c',
+  у: 'u',
+  ф: 'f',
+  х: 'h',
+  ц: 'c',
+  ч: 'c',
+  џ: 'dz',
+  ш: 's'
+};
 const synonyms: Record<string, string> = {
-  muski: 'muski', muska: 'muski', muske: 'muski', muskarce: 'muski', men: 'muski', male: 'muski',
-  zenski: 'zenski', zenska: 'zenski', zenske: 'zenski', zene: 'zenski', women: 'zenski', female: 'zenski',
-  automatik: 'automatski', automatic: 'automatski', automatska: 'automatski', automatsko: 'automatski', automatika: 'automatski',
-  quartz: 'kvarc', kvarcni: 'kvarc', kvarcna: 'kvarc', kvarcno: 'kvarc',
-  srebrni: 'srebrna', srebrno: 'srebrna', srebrne: 'srebrna', silver: 'srebrna',
-  zlatni: 'zlatna', zlatno: 'zlatna', zlatne: 'zlatna', gold: 'zlatna',
-  crni: 'crna', crno: 'crna', crne: 'crna', black: 'crna',
-  beli: 'bela', belo: 'bela', bele: 'bela', white: 'bela',
-  plavi: 'plava', plavo: 'plava', plave: 'plava', blue: 'plava',
-  zeleni: 'zelena', zeleno: 'zelena', zelene: 'zelena', green: 'zelena',
-  crveni: 'crvena', crveno: 'crvena', crvene: 'crvena', red: 'crvena',
-  braon: 'braon', brown: 'braon', sivi: 'siva', sivo: 'siva', sive: 'siva', gray: 'siva', grey: 'siva',
-  kozna: 'koza', kozni: 'koza', kozno: 'koza', leather: 'koza', silikonska: 'silikon', silikonski: 'silikon', silicone: 'silikon',
-  hronograf: 'hronograf', chronograph: 'hronograf', datum: 'datum', date: 'datum',
-  sat: 'satovi', satove: 'satovi', satova: 'satovi', watch: 'satovi', watches: 'satovi',
-  daljinski: 'daljinski', daljinske: 'daljinski', naocare: 'naocare', baterija: 'baterije', battery: 'baterije'
+  muski: 'muski',
+  muska: 'muski',
+  muske: 'muski',
+  muskarce: 'muski',
+  men: 'muski',
+  male: 'muski',
+  zenski: 'zenski',
+  zenska: 'zenski',
+  zenske: 'zenski',
+  zene: 'zenski',
+  women: 'zenski',
+  female: 'zenski',
+  automatik: 'automatski',
+  automatic: 'automatski',
+  automatska: 'automatski',
+  automatsko: 'automatski',
+  automatika: 'automatski',
+  quartz: 'kvarc',
+  kvarcni: 'kvarc',
+  kvarcna: 'kvarc',
+  kvarcno: 'kvarc',
+  srebrni: 'srebrna',
+  srebrno: 'srebrna',
+  srebrne: 'srebrna',
+  silver: 'srebrna',
+  zlatni: 'zlatna',
+  zlatno: 'zlatna',
+  zlatne: 'zlatna',
+  gold: 'zlatna',
+  crni: 'crna',
+  crno: 'crna',
+  crne: 'crna',
+  black: 'crna',
+  beli: 'bela',
+  belo: 'bela',
+  bele: 'bela',
+  white: 'bela',
+  plavi: 'plava',
+  plavo: 'plava',
+  plave: 'plava',
+  blue: 'plava',
+  zeleni: 'zelena',
+  zeleno: 'zelena',
+  zelene: 'zelena',
+  green: 'zelena',
+  crveni: 'crvena',
+  crveno: 'crvena',
+  crvene: 'crvena',
+  red: 'crvena',
+  braon: 'braon',
+  brown: 'braon',
+  sivi: 'siva',
+  sivo: 'siva',
+  sive: 'siva',
+  gray: 'siva',
+  grey: 'siva',
+  kozna: 'koza',
+  kozni: 'koza',
+  kozno: 'koza',
+  leather: 'koza',
+  silikonska: 'silikon',
+  silikonski: 'silikon',
+  silicone: 'silikon',
+  hronograf: 'hronograf',
+  chronograph: 'hronograf',
+  datum: 'datum',
+  date: 'datum',
+  sat: 'satovi',
+  satove: 'satovi',
+  satova: 'satovi',
+  watch: 'satovi',
+  watches: 'satovi',
+  daljinski: 'daljinski',
+  daljinske: 'daljinski',
+  naocare: 'naocare',
+  baterija: 'baterije',
+  battery: 'baterije'
 };
 Object.assign(synonyms, {
-  srebran:'srebrna', zlatan:'zlatna', crn:'crna', beo:'bela', plav:'plava', zelen:'zelena', crven:'crvena',
-  mens:'muski', man:'muski', muskim:'muski', muskog:'muski', muskom:'muski', muskarca:'muski',
-  womens:'zenski', woman:'zenski', ladies:'zenski', lady:'zenski', zenskim:'zenski', zenskog:'zenski', zenskom:'zenski', zenu:'zenski',
-  srebrnim:'srebrna', srebrnog:'srebrna', srebrnom:'srebrna', srebrnu:'srebrna',
-  zlatnim:'zlatna', zlatnog:'zlatna', zlatnom:'zlatna', zlatnu:'zlatna',
-  crnim:'crna', crnog:'crna', crnom:'crna', crnu:'crna', belim:'bela', belog:'bela', belom:'bela', belu:'bela',
-  plavim:'plava', plavog:'plava', plavom:'plava', plavu:'plava', zelenim:'zelena', zelenog:'zelena', zelenom:'zelena', zelenu:'zelena',
-  crvenim:'crvena', crvenog:'crvena', crvenom:'crvena', crvenu:'crvena',
-  purple:'ljubicasta', violet:'ljubicasta', orange:'narandzasta', beige:'bez', cream:'krem', burgundy:'bordo', pink:'roze', rose:'roze', yellow:'zuta',
-  strap:'narukvica', bracelet:'narukvica', band:'narukvica', kais:'narukvica', kaisem:'narukvica', kaisa:'narukvica', narukvicom:'narukvica', narukvice:'narukvica',
-  dial:'brojcanik', brojcanikom:'brojcanik', brojcanika:'brojcanik', case:'kuciste', kucistem:'kuciste', kucista:'kuciste',
-  koznim:'koza', koznoj:'koza', koznu:'koza', koznom:'koza', guma:'silikon', gumeni:'silikon', gumena:'silikon', rubber:'silikon', silikonskim:'silikon',
-  metalni:'metal', metalna:'metal', metalnim:'metal', metalnom:'metal', steel:'celik', stainless:'nerdjajuci',
-  sapphire:'safirno', safir:'safirno', mineral:'mineralno', glass:'staklo',
-  rectangular:'pravougaoni', pravougaoni:'pravougaoni', pravougaona:'pravougaoni', pravougaono:'pravougaoni', square:'kvadratni', kvadratna:'kvadratni', round:'okrugao', okrugli:'okrugao', okrugla:'okrugao',
-  elegant:'elegantni', elegantan:'elegantni', elegantna:'elegantni', dress:'elegantni', sport:'sportski', sports:'sportski', sporty:'sportski', casual:'svakodnevni', everyday:'svakodnevni',
-  automatic:'automatski', automatskim:'automatski', automatskog:'automatski', mehanicki:'mehanicki', mechanical:'mehanicki',
-  datuma:'datum', day:'dan', weekday:'dan_u_nedelji', crown:'krunica', hands:'analogni', kazaljke:'analogni', kazaljkama:'analogni', numbers:'brojevi',
-  remote:'daljinski', remotes:'daljinski', batteries:'baterije', glasses:'naocare', sunglasses:'naocare',
-  under:'do', below:'do', over:'preko', above:'preko', from:'od', between:'izmedju', to:'do', and:'i', or:'ili', without:'bez', not:'nije', with:'sa',
-  bicolor:'dvobojni', dvobojna:'dvobojni', dvobojno:'dvobojni',
-  danielklein:'daniel klein', klajn:'klein', dk:'daniel klein', qandq:'q q',
-  uskoro:'uskoro', datumom:'datum'
+  srebran: 'srebrna',
+  zlatan: 'zlatna',
+  crn: 'crna',
+  beo: 'bela',
+  plav: 'plava',
+  zelen: 'zelena',
+  crven: 'crvena',
+  mens: 'muski',
+  man: 'muski',
+  muskim: 'muski',
+  muskog: 'muski',
+  muskom: 'muski',
+  muskarca: 'muski',
+  womens: 'zenski',
+  woman: 'zenski',
+  ladies: 'zenski',
+  lady: 'zenski',
+  zenskim: 'zenski',
+  zenskog: 'zenski',
+  zenskom: 'zenski',
+  zenu: 'zenski',
+  srebrnim: 'srebrna',
+  srebrnog: 'srebrna',
+  srebrnom: 'srebrna',
+  srebrnu: 'srebrna',
+  zlatnim: 'zlatna',
+  zlatnog: 'zlatna',
+  zlatnom: 'zlatna',
+  zlatnu: 'zlatna',
+  crnim: 'crna',
+  crnog: 'crna',
+  crnom: 'crna',
+  crnu: 'crna',
+  belim: 'bela',
+  belog: 'bela',
+  belom: 'bela',
+  belu: 'bela',
+  plavim: 'plava',
+  plavog: 'plava',
+  plavom: 'plava',
+  plavu: 'plava',
+  zelenim: 'zelena',
+  zelenog: 'zelena',
+  zelenom: 'zelena',
+  zelenu: 'zelena',
+  crvenim: 'crvena',
+  crvenog: 'crvena',
+  crvenom: 'crvena',
+  crvenu: 'crvena',
+  purple: 'ljubicasta',
+  violet: 'ljubicasta',
+  orange: 'narandzasta',
+  beige: 'bez',
+  cream: 'krem',
+  burgundy: 'bordo',
+  pink: 'roze',
+  rose: 'roze',
+  yellow: 'zuta',
+  strap: 'narukvica',
+  bracelet: 'narukvica',
+  band: 'narukvica',
+  kais: 'narukvica',
+  kaisem: 'narukvica',
+  kaisa: 'narukvica',
+  narukvicom: 'narukvica',
+  narukvice: 'narukvica',
+  dial: 'brojcanik',
+  brojcanikom: 'brojcanik',
+  brojcanika: 'brojcanik',
+  case: 'kuciste',
+  kucistem: 'kuciste',
+  kucista: 'kuciste',
+  koznim: 'koza',
+  koznoj: 'koza',
+  koznu: 'koza',
+  koznom: 'koza',
+  guma: 'silikon',
+  gumeni: 'silikon',
+  gumena: 'silikon',
+  rubber: 'silikon',
+  silikonskim: 'silikon',
+  metalni: 'metal',
+  metalna: 'metal',
+  metalnim: 'metal',
+  metalnom: 'metal',
+  steel: 'celik',
+  stainless: 'nerdjajuci',
+  sapphire: 'safirno',
+  safir: 'safirno',
+  mineral: 'mineralno',
+  glass: 'staklo',
+  rectangular: 'pravougaoni',
+  pravougaoni: 'pravougaoni',
+  pravougaona: 'pravougaoni',
+  pravougaono: 'pravougaoni',
+  square: 'kvadratni',
+  kvadratna: 'kvadratni',
+  round: 'okrugao',
+  okrugli: 'okrugao',
+  okrugla: 'okrugao',
+  elegant: 'elegantni',
+  elegantan: 'elegantni',
+  elegantna: 'elegantni',
+  dress: 'elegantni',
+  sport: 'sportski',
+  sports: 'sportski',
+  sporty: 'sportski',
+  casual: 'svakodnevni',
+  everyday: 'svakodnevni',
+  automatic: 'automatski',
+  automatskim: 'automatski',
+  automatskog: 'automatski',
+  mehanicki: 'mehanicki',
+  mechanical: 'mehanicki',
+  datuma: 'datum',
+  day: 'dan',
+  weekday: 'dan_u_nedelji',
+  crown: 'krunica',
+  hands: 'analogni',
+  kazaljke: 'analogni',
+  kazaljkama: 'analogni',
+  numbers: 'brojevi',
+  remote: 'daljinski',
+  remotes: 'daljinski',
+  batteries: 'baterije',
+  glasses: 'naocare',
+  sunglasses: 'naocare',
+  under: 'do',
+  below: 'do',
+  over: 'preko',
+  above: 'preko',
+  from: 'od',
+  between: 'izmedju',
+  to: 'do',
+  and: 'i',
+  or: 'ili',
+  without: 'bez',
+  not: 'nije',
+  with: 'sa',
+  bicolor: 'dvobojni',
+  dvobojna: 'dvobojni',
+  dvobojno: 'dvobojni',
+  danielklein: 'daniel klein',
+  klajn: 'klein',
+  dk: 'daniel klein',
+  qandq: 'q q',
+  uskoro: 'uskoro',
+  datumom: 'datum'
 });
-const phrases: Record<string,string> = {
-  'daniel klajn':'daniel klein', 'q&q':'q q', 'q & q':'q q', 'men’s':'muski', "men's":'muski', "women's":'zenski', 'women’s':'zenski',
-  'sat sa kazaljkama':'analogni', 'sat sa ciframa':'brojevi', 'sat sa brojevima':'brojevi',
-  'sat na navijanje':'rucno navijanje', 'hand winding':'rucno navijanje', 'manual winding':'rucno navijanje',
-  'sat bez baterije':'mehanicki', 'self winding':'automatski', 'self-winding':'automatski',
-  'stainless steel':'nerdjajuci celik', 'two tone':'dvobojni', 'two-tone':'dvobojni', 'srebrno zlatni':'dvobojni',
-  'water resistant':'vodootpornost', 'waterproof':'vodootpornost',
-  'in stock':'na stanju', 'dostupan odmah':'na stanju', 'samo dostupni':'na stanju', 'available now':'na stanju',
-  'za odelo':'elegantni', 'za svaki dan':'svakodnevni', 'sa brojevima':'brojevi',
-  'thin watch':'tanak sat', 'za muskarce':'muski', 'za zene':'zenski',
-  'muskisat':'muski sat', 'zenskisat':'zenski sat', 'crniili':'crni ili'
+const phrases: Record<string, string> = {
+  'daniel klajn': 'daniel klein',
+  'q&q': 'q q',
+  'q & q': 'q q',
+  'men’s': 'muski',
+  "men's": 'muski',
+  "women's": 'zenski',
+  'women’s': 'zenski',
+  'sat sa kazaljkama': 'analogni',
+  'sat sa ciframa': 'brojevi',
+  'sat sa brojevima': 'brojevi',
+  'sat na navijanje': 'rucno navijanje',
+  'hand winding': 'rucno navijanje',
+  'manual winding': 'rucno navijanje',
+  'sat bez baterije': 'mehanicki',
+  'self winding': 'automatski',
+  'self-winding': 'automatski',
+  'stainless steel': 'nerdjajuci celik',
+  'two tone': 'dvobojni',
+  'two-tone': 'dvobojni',
+  'srebrno zlatni': 'dvobojni',
+  'water resistant': 'vodootpornost',
+  waterproof: 'vodootpornost',
+  'in stock': 'na stanju',
+  'dostupan odmah': 'na stanju',
+  'samo dostupni': 'na stanju',
+  'available now': 'na stanju',
+  'za odelo': 'elegantni',
+  'za svaki dan': 'svakodnevni',
+  'sa brojevima': 'brojevi',
+  'thin watch': 'tanak sat',
+  'za muskarce': 'muski',
+  'za zene': 'zenski',
+  muskisat: 'muski sat',
+  zenskisat: 'zenski sat',
+  crniili: 'crni ili'
 };
-function prepareQuery(query:string,custom:SearchSynonym[]=[]):string {
-  let text=query.toLowerCase().replace(/[а-яђјљњћџ]/g,l=>cyrillic[l]??l).replace(/đ/g,'dj').normalize('NFD').replace(/[\u0300-\u036f]/g,'');
-  const replacements=[...custom.map(s=>[normalize(s.alias),normalize(s.target)] as const),...Object.entries(phrases)].sort((a,b)=>b[0].length-a[0].length);
-  const lookup=new Map(replacements);
-  if(replacements.length){
-    const pattern=replacements.map(([alias])=>escapePattern(alias).replace(/ /g,'\\s+')).join('|');
-    text=text.replace(new RegExp(`(?<![a-z0-9])(?:${pattern})(?![a-z0-9])`,'g'),match=>lookup.get(match.replace(/\s+/g,' '))??match);
+function prepareQuery(query: string, custom: SearchSynonym[] = []): string {
+  let text = query
+    .toLowerCase()
+    .replace(/[а-яђјљњћџ]/g, (l) => cyrillic[l] ?? l)
+    .replace(/đ/g, 'dj')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '');
+  const replacements = [
+    ...custom.map((s) => [normalize(s.alias), normalize(s.target)] as const),
+    ...Object.entries(phrases)
+  ].sort((a, b) => b[0].length - a[0].length);
+  const lookup = new Map(replacements);
+  if (replacements.length) {
+    const pattern = replacements
+      .map(([alias]) => escapePattern(alias).replace(/ /g, '\\s+'))
+      .join('|');
+    text = text.replace(
+      new RegExp(`(?<![a-z0-9])(?:${pattern})(?![a-z0-9])`, 'g'),
+      (match) => lookup.get(match.replace(/\s+/g, ' ')) ?? match
+    );
   }
-  return text.replace(/[a-z]+/g,(word:string,offset:number)=> /\d/.test(text[offset+word.length]||'') || (word==='dk'&&/^\s+\d/.test(text.slice(offset+word.length))) ? word : synonyms[word]??word).replace(/\s+/g,' ').trim();
+  return text
+    .replace(/[a-z]+/g, (word: string, offset: number) =>
+      /\d/.test(text[offset + word.length] || '') ||
+      (word === 'dk' && /^\s+\d/.test(text.slice(offset + word.length)))
+        ? word
+        : (synonyms[word] ?? word)
+    )
+    .replace(/\s+/g, ' ')
+    .trim();
 }
-const colors = new Set(['bela', 'crna', 'plava', 'zelena', 'crvena', 'srebrna', 'zlatna', 'braon', 'siva', 'bez', 'krem', 'bordo', 'ljubicasta', 'narandzasta', 'roze', 'zuta']);
+const colors = new Set([
+  'bela',
+  'crna',
+  'plava',
+  'zelena',
+  'crvena',
+  'srebrna',
+  'zlatna',
+  'braon',
+  'siva',
+  'bez',
+  'krem',
+  'bordo',
+  'ljubicasta',
+  'narandzasta',
+  'roze',
+  'zuta'
+]);
 function normalize(value: unknown): string {
-  return String(value ?? '').toLowerCase().replace(/[а-яђјљњћџ]/g, (letter) => cyrillic[letter] ?? letter)
-    .replace(/đ/g, 'dj').normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]+/g, ' ').trim().replace(/\s+/g, ' ');
+  return scalarText(value)
+    .toLowerCase()
+    .replace(/[а-яђјљњћџ]/g, (letter) => cyrillic[letter] ?? letter)
+    .replace(/đ/g, 'dj')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/[^a-z0-9]+/g, ' ')
+    .trim()
+    .replace(/\s+/g, ' ');
 }
-function canonical(value: unknown) { return normalize(value).split(' ').map((word) => synonyms[word] ?? word).join(' '); }
-function compact(value: unknown) { return normalize(value).replace(/ /g, ''); }
-function internal(key: string) { return key.startsWith('_') || /^(additional_?barcodes|rfid_?piece_?placements)$/i.test(key); }
+function canonical(value: unknown) {
+  return normalize(value)
+    .split(' ')
+    .map((word) => synonyms[word] ?? word)
+    .join(' ');
+}
+function compact(value: unknown) {
+  return normalize(value).replace(/ /g, '');
+}
+function internal(key: string) {
+  return key.startsWith('_') || /^(additional_?barcodes|rfid_?piece_?placements)$/i.test(key);
+}
 const attributeCache = new WeakMap<Record<string, unknown>, Record<string, unknown>>();
 function publicAttributes(attributes: Record<string, unknown>) {
   if (!attributes) return {};
   let result = attributeCache.get(attributes);
-  if (!result) { result = Object.fromEntries(Object.entries(attributes).filter(([key]) => !internal(key))); attributeCache.set(attributes, result); }
+  if (!result) {
+    result = Object.fromEntries(Object.entries(attributes).filter(([key]) => !internal(key)));
+    attributeCache.set(attributes, result);
+  }
   return result;
 }
-function publicFeatures(features: SearchRow['features']) { return (features ?? []).filter((feature) => feature.title && !internal(feature.title) && !/^rfid\b/i.test(feature.title)); }
+function publicFeatures(features: SearchRow['features']) {
+  return (features ?? []).filter(
+    (feature) => feature.title && !internal(feature.title) && !/^rfid\b/i.test(feature.title)
+  );
+}
 const sourceCache = new WeakMap<SearchRow, Map<string, string[]>>();
 const normalizedAttributes = new WeakMap<SearchRow, Map<string, unknown>>();
 function values(row: SearchRow, source: string): string[] {
   let cached = sourceCache.get(row);
-  if (!cached) { cached = new Map(); sourceCache.set(row, cached); }
+  if (!cached) {
+    cached = new Map();
+    sourceCache.set(row, cached);
+  }
   const known = cached.get(source);
   if (known) return known;
   const result = readValues(row, source);
@@ -164,10 +534,19 @@ function values(row: SearchRow, source: string): string[] {
   return result;
 }
 function readValues(row: SearchRow, source: string): string[] {
-  if (source.startsWith('feature:')) return publicFeatures(row.features).some((feature) => feature.title.trim() === source.slice(8)) ? ['Da'] : [];
+  if (source.startsWith('feature:'))
+    return publicFeatures(row.features).some((feature) => feature.title.trim() === source.slice(8))
+      ? ['Da']
+      : [];
   if (source === 'gender') {
     const gender = canonical(row.gender);
-    return gender === 'unisex' ? ['Muški', 'Ženski'] : gender === 'muski' ? ['Muški'] : gender === 'zenski' ? ['Ženski'] : [String(row.gender ?? '')];
+    return gender === 'unisex'
+      ? ['Muški', 'Ženski']
+      : gender === 'muski'
+        ? ['Muški']
+        : gender === 'zenski'
+          ? ['Ženski']
+          : [String(row.gender ?? '')];
   }
   if (source === 'price') return [String(Number(row.price) / 100)];
   if (source.startsWith('spec:')) {
@@ -187,25 +566,42 @@ function readValues(row: SearchRow, source: string): string[] {
       }
       raw = index.get(normalize(key));
     }
-    return (Array.isArray(raw) ? raw : [raw]).filter((item) => item !== null && item !== undefined && typeof item !== 'object').map(String);
+    return (Array.isArray(raw) ? raw : [raw])
+      .filter(
+        (item: unknown): item is string | number | boolean =>
+          typeof item === 'string' || typeof item === 'number' || typeof item === 'boolean'
+      )
+      .map(String);
   }
-  return [String(source === 'brand' ? row.brand ?? '' : source === 'category' ? row.category ?? '' : '')];
+  return [
+    String(
+      source === 'brand' ? (row.brand ?? '') : source === 'category' ? (row.category ?? '') : ''
+    )
+  ];
 }
 const membershipCache = new WeakMap<SearchRow, WeakMap<Facet, boolean>>();
 function optionMatches(row: SearchRow, facet: Facet) {
   if (row.department !== facet.department) return false;
   let cached = membershipCache.get(row);
-  if (!cached) { cached = new WeakMap(); membershipCache.set(row, cached); }
+  if (!cached) {
+    cached = new WeakMap();
+    membershipCache.set(row, cached);
+  }
   const known = cached.get(facet);
   if (known !== undefined) return known;
-  const result = facet.option.conditions.some((condition) => condition.values.some((value) => values(row, condition.source).includes(value)));
+  const result = facet.option.conditions.some((condition) =>
+    condition.values.some((value) => values(row, condition.source).includes(value))
+  );
   cached.set(facet, result);
   return result;
 }
 function collectFacets(department: string, nodes: Node[], result: Facet[]) {
   for (const node of nodes) {
     if (!node.visible) continue;
-    if (node.mode === 'group') { collectFacets(department, node.children ?? [], result); continue; }
+    if (node.mode === 'group') {
+      collectFacets(department, node.children ?? [], result);
+      continue;
+    }
     if (node.style === 'range') continue;
     for (const option of node.options ?? []) {
       if (!option.visible || !option.conditions.length) continue;
@@ -217,14 +613,34 @@ function collectFacets(department: string, nodes: Node[], result: Facet[]) {
           else if (/^(da|yes|true|1)$/i.test(value.trim())) aliases.push(node.title);
         }
       }
-      const kind = option.conditions.every((condition) => condition.source === 'brand') ? 'brands'
-        : option.conditions.every((condition) => condition.source === 'category') ? 'collections' : 'attributes';
-      result.push({ department, node, option, kind, aliases: [...new Set(aliases.map(canonical).filter((alias) => alias.length >= 2 && !/^(da|ne|yes|no)$/.test(alias)))] });
+      const kind = option.conditions.every((condition) => condition.source === 'brand')
+        ? 'brands'
+        : option.conditions.every((condition) => condition.source === 'category')
+          ? 'collections'
+          : 'attributes';
+      result.push({
+        department,
+        node,
+        option,
+        kind,
+        aliases: [
+          ...new Set(
+            aliases
+              .map(canonical)
+              .filter((alias) => alias.length >= 2 && !/^(da|ne|yes|no)$/.test(alias))
+          )
+        ]
+      });
     }
   }
 }
 
-async function snapshot(pool: Pool, organizationId: string, staff?: { contributorId?: string | undefined }, timings?: string[]): Promise<Snapshot> {
+async function snapshot(
+  pool: Pool,
+  organizationId: string,
+  staff?: { contributorId?: string | undefined },
+  timings?: string[]
+): Promise<Snapshot> {
   const cacheKey = staff ? `${organizationId}:${staff.contributorId ?? 'staff'}` : organizationId;
   let slot = snapshots.get(cacheKey);
   if (!slot) {
@@ -243,26 +659,41 @@ async function snapshot(pool: Pool, organizationId: string, staff?: { contributo
     }
     return current;
   }
-  const loaded = await (slot.pending ?? refreshSnapshot(slot, pool, organizationId, staff, timings));
+  const loaded = await (slot.pending ??
+    refreshSnapshot(slot, pool, organizationId, staff, timings));
   return slot.invalidated ? snapshot(pool, organizationId, staff, timings) : loaded;
 }
 
-function refreshSnapshot(slot: SnapshotSlot, pool: Pool, organizationId: string,
-  staff?: { contributorId?: string | undefined }, timings?: string[]): Promise<Snapshot> {
-  slot.pending = loadSnapshot(pool, organizationId, staff, timings).then((next) => {
-    slot.current = next;
-    return next;
-  }).finally(() => { delete slot.pending; });
+function refreshSnapshot(
+  slot: SnapshotSlot,
+  pool: Pool,
+  organizationId: string,
+  staff?: { contributorId?: string | undefined },
+  timings?: string[]
+): Promise<Snapshot> {
+  slot.pending = loadSnapshot(pool, organizationId, staff, timings)
+    .then((next) => {
+      slot.current = next;
+      return next;
+    })
+    .finally(() => {
+      delete slot.pending;
+    });
   return slot.pending;
 }
 
-async function loadSnapshot(pool: Pool, organizationId: string,
-  staff?: { contributorId?: string | undefined }, timings?: string[]): Promise<Snapshot> {
+async function loadSnapshot(
+  pool: Pool,
+  organizationId: string,
+  staff?: { contributorId?: string | undefined },
+  timings?: string[]
+): Promise<Snapshot> {
   const databaseStarted = performance.now();
   // Only lightweight searchable metadata is cached on the server. Images and
   // current public cards are loaded for the selected IDs, never for every keypress.
   const [products, initialConfigs, searchSettings, priceBoundary] = await Promise.all([
-    pool.query<SearchRow>(`SELECT p.id, p.name, p.slug, p.description, p.features,
+    pool.query<SearchRow>(
+      `SELECT p.id, p.name, p.slug, p.description, p.features,
       v.sku, v.mpn, v.gender, v.attributes, b.name AS brand, c.name AS category, d.slug AS department,
       COALESCE(sale.amount_minor, v.current_price_amount) AS price,
       EXISTS (SELECT 1 FROM inventory_balances ib WHERE ib.organization_id = p.organization_id
@@ -280,28 +711,48 @@ async function loadSnapshot(pool: Pool, organizationId: string,
       WHERE p.organization_id = $1 AND p.deleted_at IS NULL AND d.slug = ANY($2::text[])
         AND ((p.active AND p.published) OR ($3::boolean AND d.slug='satovi'
           AND ($4::uuid IS NULL OR p.created_by_user_id=$4)))`,
-      [organizationId, departments, Boolean(staff), staff?.contributorId ?? null]),
-    pool.query<{ department: string; published: { filters: Node[] } | null }>('SELECT department, published FROM catalog_filter_configurations WHERE organization_id = $1', [organizationId]),
-    pool.query<{synonyms:SearchSynonym[]}>('SELECT synonyms FROM catalog_search_settings WHERE organization_id=$1',[organizationId]),
-    pool.query<{ at: Date | null }>(`SELECT min(boundary) AS at FROM (
+      [organizationId, departments, Boolean(staff), staff?.contributorId ?? null]
+    ),
+    pool.query<{ department: string; published: { filters: Node[] } | null }>(
+      'SELECT department, published FROM catalog_filter_configurations WHERE organization_id = $1',
+      [organizationId]
+    ),
+    pool.query<{ synonyms: SearchSynonym[] }>(
+      'SELECT synonyms FROM catalog_search_settings WHERE organization_id=$1',
+      [organizationId]
+    ),
+    pool.query<{ at: Date | null }>(
+      `SELECT min(boundary) AS at FROM (
       SELECT min(valid_from) AS boundary FROM variant_prices WHERE organization_id=$1 AND price_type='sale' AND cancelled_at IS NULL AND valid_from>now()
       UNION ALL
       SELECT min(valid_until) AS boundary FROM variant_prices WHERE organization_id=$1 AND price_type='sale' AND cancelled_at IS NULL AND valid_until>now()
-    ) boundaries`, [organizationId])
+    ) boundaries`,
+      [organizationId]
+    )
   ]);
   let configs = initialConfigs;
-  const missing = departments.filter((department) => !configs.rows.some((config) => config.department === department));
+  const missing = departments.filter(
+    (department) => !configs.rows.some((config) => config.department === department)
+  );
   if (missing.length) {
     // Use the same one-time baseline as the public filters endpoint. Never
     // regenerate an existing configuration or approve a new option here.
     const client = await pool.connect();
     try {
       await client.query('BEGIN');
-      for (const department of missing) await initializeCatalogFilters(client, organizationId, department);
+      for (const department of missing)
+        await initializeCatalogFilters(client, organizationId, department);
       await client.query('COMMIT');
-    } catch (error) { await client.query('ROLLBACK'); throw error; }
-    finally { client.release(); }
-    configs = await pool.query<{ department: string; published: { filters: Node[] } | null }>('SELECT department, published FROM catalog_filter_configurations WHERE organization_id = $1', [organizationId]);
+    } catch (error) {
+      await client.query('ROLLBACK');
+      throw error;
+    } finally {
+      client.release();
+    }
+    configs = await pool.query<{ department: string; published: { filters: Node[] } | null }>(
+      'SELECT department, published FROM catalog_filter_configurations WHERE organization_id = $1',
+      [organizationId]
+    );
   }
   timings?.push(`snapshot_db;dur=${(performance.now() - databaseStarted).toFixed(1)}`);
   const indexStarted = performance.now();
@@ -309,38 +760,69 @@ async function loadSnapshot(pool: Pool, organizationId: string,
   for (const config of configs.rows) {
     const rows = products.rows.filter((row) => row.department === config.department);
     const optionsBySource = new Map<string, string[]>();
-    const filters = automaticFilterOptions(config.published?.filters ?? [], (source) => {
-      let options = optionsBySource.get(source);
-      if (!options) {
-        const distinct = new Set<string>();
-        for (const row of rows) for (const value of values(row, source)) distinct.add(value);
-        options = [...distinct];
-        optionsBySource.set(source, options);
-      }
-      return options;
-    }, config.department);
+    const filters = automaticFilterOptions(
+      config.published?.filters ?? [],
+      (source) => {
+        let options = optionsBySource.get(source);
+        if (!options) {
+          const distinct = new Set<string>();
+          for (const row of rows) for (const value of values(row, source)) distinct.add(value);
+          options = [...distinct];
+          optionsBySource.set(source, options);
+        }
+        return options;
+      },
+      config.department
+    );
     collectFacets(config.department, filters, facets);
   }
   const entries = products.rows.map((row): Entry => ({
-    row, codes: [...new Set([row.sku, row.mpn, row.name].filter(Boolean).map(compact))],
-    name: canonical(row.name), brand: canonical(row.brand), category: canonical(row.category),
+    row,
+    codes: [...new Set([row.sku, row.mpn, row.name].filter(Boolean).map(compact))],
+    name: canonical(row.name),
+    brand: canonical(row.brand),
+    category: canonical(row.category),
     // Boolean specification keys cannot imply function presence: only an
     // approved condition or an explicit feature title can establish it.
-    specs: canonical([...watchSeries(row), ...Object.entries(publicAttributes(row.attributes)).flatMap(([key, value]) => {
-      const items = (Array.isArray(value) ? value : [value]).filter((item) => item !== null && item !== undefined && typeof item !== 'object');
-      return items.length && !items.every((item) => /^(da|ne|yes|no|true|false|0|1)$/i.test(String(item).trim())) ? [key, ...items] : [];
-    })].join(' ')),
-    features: canonical(publicFeatures(row.features).map((feature) => `${feature.title} ${feature.subtitle ?? ''}`).join(' ')),
-    description: canonical(String(row.description ?? '').replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, ' ').replace(/<style\b[^>]*>[\s\S]*?<\/style>/gi, ' ').replace(/<[^>]+>|&(?:[a-z]+|#\d+);/gi, ' '))
+    specs: canonical(
+      [
+        ...watchSeries(row),
+        ...Object.entries(publicAttributes(row.attributes)).flatMap(([key, value]) => {
+          const items = (Array.isArray(value) ? value : [value]).filter(
+            (item: unknown): item is string | number | boolean =>
+              typeof item === 'string' || typeof item === 'number' || typeof item === 'boolean'
+          );
+          return items.length &&
+            !items.every((item) => /^(da|ne|yes|no|true|false|0|1)$/i.test(String(item).trim()))
+            ? [key, ...items]
+            : [];
+        })
+      ].join(' ')
+    ),
+    features: canonical(
+      publicFeatures(row.features)
+        .map((feature) => `${feature.title} ${feature.subtitle ?? ''}`)
+        .join(' ')
+    ),
+    description: canonical(
+      String(row.description ?? '')
+        .replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, ' ')
+        .replace(/<style\b[^>]*>[\s\S]*?<\/style>/gi, ' ')
+        .replace(/<[^>]+>|&(?:[a-z]+|#\d+);/gi, ' ')
+    )
   }));
   timings?.push(`snapshot_index;dur=${(performance.now() - indexStarted).toFixed(1)}`);
   const boundary = priceBoundary.rows[0]?.at?.getTime() ?? Infinity;
   const preparedAt = Date.now();
   // Catalog, inventory, price and media events invalidate this snapshot.
   // Keep the index between searches; scheduled sale boundaries still expire it.
-  return { entries, facets, synonyms: searchSettings.rows[0]?.synonyms || [],
+  return {
+    entries,
+    facets,
+    synonyms: searchSettings.rows[0]?.synonyms || [],
     expires: Math.min(preparedAt + 60_000, boundary),
-    refreshAfter: boundary > preparedAt + 60_000 ? preparedAt + 50_000 : Infinity };
+    refreshAfter: boundary > preparedAt + 60_000 ? preparedAt + 50_000 : Infinity
+  };
 }
 
 function amount(value: string): number {
@@ -349,53 +831,118 @@ function amount(value: string): number {
   numeric = numeric.replace(/[.,](?=\d{3}(?:[.,]|$))/g, '').replace(',', '.');
   return Number(numeric) * multiplier * 100;
 }
-interface SearchConstraint { id:string; label:string; test:(row:SearchRow)=>boolean; query:string }
-interface Parsed { tests: Array<(row: SearchRow) => boolean>; terms: string[]; labels: string[]; model: string; conditions:SearchConstraint[] }
-const escapePattern=(value:string)=>value.replace(/[.*+?^${}()|[\]\\]/g,'\\$&');
+interface SearchConstraint {
+  id: string;
+  label: string;
+  test: (row: SearchRow) => boolean;
+  query: string;
+}
+interface Parsed {
+  tests: Array<(row: SearchRow) => boolean>;
+  terms: string[];
+  labels: string[];
+  model: string;
+  conditions: SearchConstraint[];
+}
+const escapePattern = (value: string) => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 const rowTests = new WeakMap<SearchRow, Map<string, unknown>>();
 function cachedRowTest<T>(row: SearchRow, key: string, read: () => T): T {
   let cached = rowTests.get(row);
-  if (!cached) { cached = new Map(); rowTests.set(row, cached); }
-  if (cached.has(key)) return cached.get(key) as T;
-  const result = read(); cached.set(key, result); return result;
-}
-function numericAttribute(row:SearchRow,pattern:RegExp):number|undefined{
-  return cachedRowTest(row, `number:${pattern.source}`, () => {
-  for(const [key,value] of Object.entries(publicAttributes(row.attributes))){
-    if(!pattern.test(normalize(key)))continue;
-    for(const item of Array.isArray(value)?value:[value]){const match=String(item??'').replace(',','.').match(/^(\d+(?:\.\d+)?)\s*(?:mm)?$/i);if(match)return Number(match[1]);}
+  if (!cached) {
+    cached = new Map();
+    rowTests.set(row, cached);
   }
-  return undefined;
+  if (cached.has(key)) return cached.get(key) as T;
+  const result = read();
+  cached.set(key, result);
+  return result;
+}
+function numericAttribute(row: SearchRow, pattern: RegExp): number | undefined {
+  return cachedRowTest(row, `number:${pattern.source}`, () => {
+    for (const [key, value] of Object.entries(publicAttributes(row.attributes))) {
+      if (!pattern.test(normalize(key))) continue;
+      for (const item of Array.isArray(value) ? value : [value]) {
+        const match = String(item ?? '')
+          .replace(',', '.')
+          .match(/^(\d+(?:\.\d+)?)\s*(?:mm)?$/i);
+        if (match) return Number(match[1]);
+      }
+    }
+    return undefined;
   });
 }
-function booleanAttribute(row:SearchRow,pattern:RegExp,expected:boolean){
-  return cachedRowTest(row, `boolean:${pattern.source}:${expected}`, () => Object.entries(publicAttributes(row.attributes)).some(([key,value])=>pattern.test(normalize(key))&&(Array.isArray(value)?value:[value]).some(v=>(expected?/^(da|yes|true|1)$/i:/^(ne|no|false|0)$/i).test(String(v).trim()))));
+function booleanAttribute(row: SearchRow, pattern: RegExp, expected: boolean) {
+  return cachedRowTest(row, `boolean:${pattern.source}:${expected}`, () =>
+    Object.entries(publicAttributes(row.attributes)).some(
+      ([key, value]) =>
+        pattern.test(normalize(key)) &&
+        (Array.isArray(value) ? value : [value]).some((v) =>
+          (expected ? /^(da|yes|true|1)$/i : /^(ne|no|false|0)$/i).test(String(v).trim())
+        )
+    )
+  );
 }
-function colorMatch(row:SearchRow,color:string,part?:string){
-  const qualifier=part==='narukvica'?/narukvic|kais|strap|bracelet/:part==='brojcanik'?/brojcanik|dial/:part==='kuciste'?/kucist|case/:null;
-  return cachedRowTest(row, `color:${color}:${part || ''}`, () => Object.entries(publicAttributes(row.attributes)).some(([key,value])=>/boja|color|colour/.test(normalize(key))&&(!qualifier||qualifier.test(normalize(key)))&&canonical(Array.isArray(value)?value.join(' '):value).split(' ').includes(color)));
+function colorMatch(row: SearchRow, color: string, part?: string) {
+  const qualifier =
+    part === 'narukvica'
+      ? /narukvic|kais|strap|bracelet/
+      : part === 'brojcanik'
+        ? /brojcanik|dial/
+        : part === 'kuciste'
+          ? /kucist|case/
+          : null;
+  return cachedRowTest(row, `color:${color}:${part || ''}`, () =>
+    Object.entries(publicAttributes(row.attributes)).some(
+      ([key, value]) =>
+        /boja|color|colour/.test(normalize(key)) &&
+        (!qualifier || qualifier.test(normalize(key))) &&
+        canonical(Array.isArray(value) ? value.join(' ') : value)
+          .split(' ')
+          .includes(color)
+    )
+  );
 }
 const parsedQueries = new WeakMap<Facet[], Map<string, Parsed>>();
-const parserIndexes = new WeakMap<Facet[], { alternatives: RegExp; aliases: Array<{ alias: string; pattern: RegExp; matching: Facet[] }> }>();
+const parserIndexes = new WeakMap<
+  Facet[],
+  { alternatives: RegExp; aliases: Array<{ alias: string; pattern: RegExp; matching: Facet[] }> }
+>();
 function parserIndex(facets: Facet[]) {
   let cached = parserIndexes.get(facets);
   if (cached) return cached;
   const byAlias = new Map<string, Facet[]>();
-  for (const facet of facets) for (const alias of facet.aliases) {
-    if (colors.has(alias)) continue;
-    const matching = byAlias.get(alias) || [];
-    matching.push(facet); byAlias.set(alias, matching);
-  }
-  const aliases = [...byAlias.keys()].sort((a,b) => b.length-a.length);
-  const atom = `(?:${[...aliases,...colors,'muski','zenski','unisex'].map(escapePattern).join('|')})`;
-  cached = { alternatives: new RegExp(`\\b(${atom}(?:\\s+ili\\s+${atom})+)(?:\\s+(narukvica|brojcanik|kuciste))?\\b`, 'g'),
-    aliases: aliases.map(alias => ({ alias, pattern: new RegExp(`(?<![a-z0-9])(?:(bez|nije)\\s+)?${escapePattern(alias)}(?![a-z0-9])`, 'g'), matching: byAlias.get(alias)! })) };
+  for (const facet of facets)
+    for (const alias of facet.aliases) {
+      if (colors.has(alias)) continue;
+      const matching = byAlias.get(alias) || [];
+      matching.push(facet);
+      byAlias.set(alias, matching);
+    }
+  const aliases = [...byAlias.keys()].sort((a, b) => b.length - a.length);
+  const atom = `(?:${[...aliases, ...colors, 'muski', 'zenski', 'unisex'].map(escapePattern).join('|')})`;
+  cached = {
+    alternatives: new RegExp(
+      `\\b(${atom}(?:\\s+ili\\s+${atom})+)(?:\\s+(narukvica|brojcanik|kuciste))?\\b`,
+      'g'
+    ),
+    aliases: aliases.map((alias) => ({
+      alias,
+      pattern: new RegExp(
+        `(?<![a-z0-9])(?:(bez|nije)\\s+)?${escapePattern(alias)}(?![a-z0-9])`,
+        'g'
+      ),
+      matching: byAlias.get(alias)!
+    }))
+  };
   parserIndexes.set(facets, cached);
   return cached;
 }
-function parseQuery(query: string, facets: Facet[], custom:SearchSynonym[]=[]): Parsed {
+function parseQuery(query: string, facets: Facet[], custom: SearchSynonym[] = []): Parsed {
   let cached = parsedQueries.get(facets);
-  if (!cached) { cached = new Map(); parsedQueries.set(facets, cached); }
+  if (!cached) {
+    cached = new Map();
+    parsedQueries.set(facets, cached);
+  }
   const key = JSON.stringify([query, custom]);
   const known = cached.get(key);
   if (known) return known;
@@ -404,96 +951,336 @@ function parseQuery(query: string, facets: Facet[], custom:SearchSynonym[]=[]): 
   while (cached.size > 256) cached.delete(cached.keys().next().value!);
   return result;
 }
-function parseUncachedQuery(query: string, facets: Facet[], custom:SearchSynonym[]): Parsed {
-  const conditions:SearchConstraint[]=[];
-  const colorPattern=[...colors].join('|');
-  const whole=prepareQuery(query,custom)
-    .replace(new RegExp(`\\b(brojcanik|narukvica|kuciste)\\s+((?:${colorPattern})(?:\\s+ili\\s+(?:${colorPattern}))+)\\b`,'g'),(_match,part:string,choices:string)=>`${choices} ${part}`)
-    .replace(new RegExp(`\\b(brojcanik|narukvica|kuciste)\\s+(${colorPattern})\\b`,'g'),(_match,part:string,color:string)=>`${color} ${part}`);
-  let text=whole;
-  const add=(match:string,label:string,test:(row:SearchRow)=>boolean)=>{
-    conditions.push({id:`condition-${conditions.length}`,label,test,query:whole.replace(match,' ').replace(/\s+/g,' ').trim()});
+function parseUncachedQuery(query: string, facets: Facet[], custom: SearchSynonym[]): Parsed {
+  const conditions: SearchConstraint[] = [];
+  const colorPattern = [...colors].join('|');
+  const whole = prepareQuery(query, custom)
+    .replace(
+      new RegExp(
+        `\\b(brojcanik|narukvica|kuciste)\\s+((?:${colorPattern})(?:\\s+ili\\s+(?:${colorPattern}))+)\\b`,
+        'g'
+      ),
+      (_match, part: string, choices: string) => `${choices} ${part}`
+    )
+    .replace(
+      new RegExp(`\\b(brojcanik|narukvica|kuciste)\\s+(${colorPattern})\\b`, 'g'),
+      (_match, part: string, color: string) => `${color} ${part}`
+    );
+  let text = whole;
+  const add = (match: string, label: string, test: (row: SearchRow) => boolean) => {
+    conditions.push({
+      id: `condition-${conditions.length}`,
+      label,
+      test,
+      query: whole.replace(match, ' ').replace(/\s+/g, ' ').trim()
+    });
     return ' ';
   };
-  const number='(\\d+(?:[.,]\\d+)*(?:\\s*(?:k|hiljada))?)';
+  const number = '(\\d+(?:[.,]\\d+)*(?:\\s*(?:k|hiljada))?)';
   // Read dimensions before money: "do 40 mm" is never a 40 RSD price.
-  text=text.replace(/\b(?:(?:od|izmedju)\s+)?(\d+(?:[.,]\d+)?)\s*(?:mm\s*)?(?:[-–]|do|i)\s*(\d+(?:[.,]\d+)?)\s*mm\b/g,(match,a:string,b:string)=>{
-    const min=Number(a.replace(',','.')),max=Number(b.replace(',','.'));
-    return add(match,`Prečnik: ${min}–${max} mm`,row=>{const n=numericAttribute(row,/precnik|diameter/);return n!==undefined&&n>=min&&n<=max;});
-  });
-  text=text.replace(/\b(?:(do|ispod|preko|od)\s+)?(\d+(?:[.,]\d+)?)\s*mm\b/g,(match,direction:string|undefined,raw:string)=>{
-    const n=Number(raw.replace(',','.'));
-    return add(match,`Prečnik: ${direction?direction+' ':''}${n} mm`,row=>{const value=numericAttribute(row,/precnik|diameter/);return value!==undefined&&(direction==='do'||direction==='ispod'?value<=n:direction==='od'||direction==='preko'?value>=n:value===n);});
-  });
-  text=text.replace(/\b(?:tanak|tanki)\b/g,match=>add(match,'Debljina: do 10 mm',row=>{const n=numericAttribute(row,/debljina|thickness/);return n!==undefined&&n<=10;}));
-  text=text.replace(new RegExp(`\\b(?:od|izmedju)\\s+${number}\\s*(?:rsd|din(?:ara|ar|ari|arima)?)?\\s+(?:do|i|-)\\s+${number}\\s*(?:rsd|din(?:ara|ar|ari|arima)?)?\\b`,'g'),(match,a:string,b:string)=>{
-    const min=amount(a),max=amount(b);return add(match,`Cena: ${min/100}–${max/100} RSD`,row=>row.price>=min&&row.price<=max);
-  });
-  text=text.replace(new RegExp(`\\b(do|ispod|od|preko)\\s+${number}\\s*(?:rsd|din(?:ara|ar|ari|arima)?)?\\b`,'g'),(match,direction:string,raw:string)=>{
-    const n=amount(raw),minimum=direction==='od'||direction==='preko';return add(match,`Cena ${minimum?'od':'do'} ${n/100} RSD`,row=>minimum?row.price>=n:row.price<=n);
-  });
-  text=text.replace(/\b(?:na stanju|dostupni|dostupan|dostupna)\b/g,match=>add(match,'Na stanju',row=>row.in_stock));
-  text=text.replace(/\b(?:vodootpornost\s+)?(\d+)\s*(atm|bar|m)\b/g,(match,n:string,unit:string)=>{
-    const atm=unit==='m'?Number(n)/10:Number(n);
-    return add(match,`Vodootpornost: ${atm} ATM (oznaka)`,row=>Object.entries(publicAttributes(row.attributes)).some(([key,value])=>/vodootpor|water/.test(normalize(key))&&(Array.isArray(value)?value:[value]).some(v=>{
-      const m=String(v).toLowerCase().match(/(\d+(?:[.,]\d+)?)\s*(atm|bar|m)\b/);return m&&Number(m[1]!.replace(',','.'))/(m[2]==='m'?10:1)===atm;
-    })));
-  });
-  text=text.replace(/\b(bez|sa)\s+datum\b/g,(match,mode:string)=>add(match,mode==='bez'?'Bez datuma':'Sa datumom',row=>booleanAttribute(row,/^datum$|^date$/,mode==='sa')));
-  text=text.replace(/\b(?:rucno navijanje|mehanicki)\b/g,(match)=>add(match,match==='mehanicki'?'Mehanički (ručni ili automatski)':'Ručno navijanje',row=>Object.entries(publicAttributes(row.attributes)).some(([key,value])=>/tip.*mehaniz|movement.*type/.test(normalize(key))&&(/rucn|manual|hand|mehanick/.test(canonical(value))||(match==='mehanicki'&&/automat/.test(canonical(value)))))));
-  text=text.replace(/\b(?:nerdjajuci\s+)?celik\b/g,match=>add(match,'Nerđajući čelik',row=>Object.entries(publicAttributes(row.attributes)).some(([key,value])=>/materijal|narukvic|kucist|material/.test(normalize(key))&&!/boja|color/.test(normalize(key))&&/celik|stainless|steel/.test(canonical(value)))));
-  text=text.replace(/\bmetal\b/g,match=>add(match,'Metalna narukvica / kućište',row=>Object.entries(publicAttributes(row.attributes)).some(([key,value])=>/materijal|narukvic|kucist|material/.test(normalize(key))&&!/boja|color/.test(normalize(key))&&/metal|celik|titan|mesing|steel/.test(canonical(value)))));
-  text=text.replace(/\bdvobojni\b/g,match=>add(match,'Dvobojni',row=>Object.entries(publicAttributes(row.attributes)).some(([key,value])=>{
-    const text=canonical(value);return /dvoboj|bicolor|two tone/.test(text)||(/boja|color/.test(normalize(key))&&/narukvic|kucist|strap|case/.test(normalize(key))&&[...colors].filter(color=>text.split(' ').includes(color)).length>=2);
-  })));
-  text=text.replace(/\bvodootpornost\b/g,match=>add(match,'Vodootpornost navedena',row=>Object.entries(publicAttributes(row.attributes)).some(([key,value])=>/vodootpor|water/.test(normalize(key))&&Number.parseFloat(String(value))>0)));
+  text = text.replace(
+    /\b(?:(?:od|izmedju)\s+)?(\d+(?:[.,]\d+)?)\s*(?:mm\s*)?(?:[-–]|do|i)\s*(\d+(?:[.,]\d+)?)\s*mm\b/g,
+    (match, a: string, b: string) => {
+      const min = Number(a.replace(',', '.')),
+        max = Number(b.replace(',', '.'));
+      return add(match, `Prečnik: ${min}–${max} mm`, (row) => {
+        const n = numericAttribute(row, /precnik|diameter/);
+        return n !== undefined && n >= min && n <= max;
+      });
+    }
+  );
+  text = text.replace(
+    /\b(?:(do|ispod|preko|od)\s+)?(\d+(?:[.,]\d+)?)\s*mm\b/g,
+    (match, direction: string | undefined, raw: string) => {
+      const n = Number(raw.replace(',', '.'));
+      return add(match, `Prečnik: ${direction ? direction + ' ' : ''}${n} mm`, (row) => {
+        const value = numericAttribute(row, /precnik|diameter/);
+        return (
+          value !== undefined &&
+          (direction === 'do' || direction === 'ispod'
+            ? value <= n
+            : direction === 'od' || direction === 'preko'
+              ? value >= n
+              : value === n)
+        );
+      });
+    }
+  );
+  text = text.replace(/\b(?:tanak|tanki)\b/g, (match) =>
+    add(match, 'Debljina: do 10 mm', (row) => {
+      const n = numericAttribute(row, /debljina|thickness/);
+      return n !== undefined && n <= 10;
+    })
+  );
+  text = text.replace(
+    new RegExp(
+      `\\b(?:od|izmedju)\\s+${number}\\s*(?:rsd|din(?:ara|ar|ari|arima)?)?\\s+(?:do|i|-)\\s+${number}\\s*(?:rsd|din(?:ara|ar|ari|arima)?)?\\b`,
+      'g'
+    ),
+    (match, a: string, b: string) => {
+      const min = amount(a),
+        max = amount(b);
+      return add(
+        match,
+        `Cena: ${min / 100}–${max / 100} RSD`,
+        (row) => row.price >= min && row.price <= max
+      );
+    }
+  );
+  text = text.replace(
+    new RegExp(`\\b(do|ispod|od|preko)\\s+${number}\\s*(?:rsd|din(?:ara|ar|ari|arima)?)?\\b`, 'g'),
+    (match, direction: string, raw: string) => {
+      const n = amount(raw),
+        minimum = direction === 'od' || direction === 'preko';
+      return add(match, `Cena ${minimum ? 'od' : 'do'} ${n / 100} RSD`, (row) =>
+        minimum ? row.price >= n : row.price <= n
+      );
+    }
+  );
+  text = text.replace(/\b(?:na stanju|dostupni|dostupan|dostupna)\b/g, (match) =>
+    add(match, 'Na stanju', (row) => row.in_stock)
+  );
+  text = text.replace(
+    /\b(?:vodootpornost\s+)?(\d+)\s*(atm|bar|m)\b/g,
+    (match, n: string, unit: string) => {
+      const atm = unit === 'm' ? Number(n) / 10 : Number(n);
+      return add(match, `Vodootpornost: ${atm} ATM (oznaka)`, (row) =>
+        Object.entries(publicAttributes(row.attributes)).some(
+          ([key, value]) =>
+            /vodootpor|water/.test(normalize(key)) &&
+            (Array.isArray(value) ? value : [value]).some((v) => {
+              const m = String(v)
+                .toLowerCase()
+                .match(/(\d+(?:[.,]\d+)?)\s*(atm|bar|m)\b/);
+              return m && Number(m[1]!.replace(',', '.')) / (m[2] === 'm' ? 10 : 1) === atm;
+            })
+        )
+      );
+    }
+  );
+  text = text.replace(/\b(bez|sa)\s+datum\b/g, (match, mode: string) =>
+    add(match, mode === 'bez' ? 'Bez datuma' : 'Sa datumom', (row) =>
+      booleanAttribute(row, /^datum$|^date$/, mode === 'sa')
+    )
+  );
+  text = text.replace(/\b(?:rucno navijanje|mehanicki)\b/g, (match) =>
+    add(
+      match,
+      match === 'mehanicki' ? 'Mehanički (ručni ili automatski)' : 'Ručno navijanje',
+      (row) =>
+        Object.entries(publicAttributes(row.attributes)).some(
+          ([key, value]) =>
+            /tip.*mehaniz|movement.*type/.test(normalize(key)) &&
+            (/rucn|manual|hand|mehanick/.test(canonical(value)) ||
+              (match === 'mehanicki' && /automat/.test(canonical(value))))
+        )
+    )
+  );
+  text = text.replace(/\b(?:nerdjajuci\s+)?celik\b/g, (match) =>
+    add(match, 'Nerđajući čelik', (row) =>
+      Object.entries(publicAttributes(row.attributes)).some(
+        ([key, value]) =>
+          /materijal|narukvic|kucist|material/.test(normalize(key)) &&
+          !/boja|color/.test(normalize(key)) &&
+          /celik|stainless|steel/.test(canonical(value))
+      )
+    )
+  );
+  text = text.replace(/\bmetal\b/g, (match) =>
+    add(match, 'Metalna narukvica / kućište', (row) =>
+      Object.entries(publicAttributes(row.attributes)).some(
+        ([key, value]) =>
+          /materijal|narukvic|kucist|material/.test(normalize(key)) &&
+          !/boja|color/.test(normalize(key)) &&
+          /metal|celik|titan|mesing|steel/.test(canonical(value))
+      )
+    )
+  );
+  text = text.replace(/\bdvobojni\b/g, (match) =>
+    add(match, 'Dvobojni', (row) =>
+      Object.entries(publicAttributes(row.attributes)).some(([key, value]) => {
+        const text = canonical(value);
+        return (
+          /dvoboj|bicolor|two tone/.test(text) ||
+          (/boja|color/.test(normalize(key)) &&
+            /narukvic|kucist|strap|case/.test(normalize(key)) &&
+            [...colors].filter((color) => text.split(' ').includes(color)).length >= 2)
+        );
+      })
+    )
+  );
+  text = text.replace(/\bvodootpornost\b/g, (match) =>
+    add(match, 'Vodootpornost navedena', (row) =>
+      Object.entries(publicAttributes(row.attributes)).some(
+        ([key, value]) =>
+          /vodootpor|water/.test(normalize(key)) && Number.parseFloat(String(value)) > 0
+      )
+    )
+  );
   // Group adjacent alternatives into one OR condition, rather than requiring both brands/colors.
   const index = parserIndex(facets);
   {
-    text=text.replace(index.alternatives,(match,choices:string,part:string|undefined)=>{
-      const list=choices.split(/\s+ili\s+/);
-      return add(match,(part?`Boja ${part==='narukvica'?'narukvice':part==='brojcanik'?'brojčanika':'kućišta'}: `:'')+list.map(alias=>displayValue(facets.find(f=>f.aliases.includes(alias)&&f.kind!=='attributes')?.option.label??alias)).join(' ili '),row=>list.some(alias=>colors.has(alias)?colorMatch(row,alias,part):['muski','zenski','unisex'].includes(alias)?canonical(row.gender)===alias||canonical(row.gender)==='unisex':facets.some(f=>f.aliases.includes(alias)&&optionMatches(row,f))));
+    text = text.replace(index.alternatives, (match, choices: string, part: string | undefined) => {
+      const list = choices.split(/\s+ili\s+/);
+      return add(
+        match,
+        (part
+          ? `Boja ${part === 'narukvica' ? 'narukvice' : part === 'brojcanik' ? 'brojčanika' : 'kućišta'}: `
+          : '') +
+          list
+            .map((alias) =>
+              displayValue(
+                facets.find((f) => f.aliases.includes(alias) && f.kind !== 'attributes')?.option
+                  .label ?? alias
+              )
+            )
+            .join(' ili '),
+        (row) =>
+          list.some((alias) =>
+            colors.has(alias)
+              ? colorMatch(row, alias, part)
+              : ['muski', 'zenski', 'unisex'].includes(alias)
+                ? canonical(row.gender) === alias || canonical(row.gender) === 'unisex'
+                : facets.some((f) => f.aliases.includes(alias) && optionMatches(row, f))
+          )
+      );
     });
   }
-  for(const gender of ['muski','zenski','unisex']){
-    text=text.replace(new RegExp(`\\b${gender}\\b`,'g'),match=>add(match,gender==='muski'?'Muški':gender==='zenski'?'Ženski':'Unisex',row=>canonical(row.gender)===gender||(gender!=='unisex'&&canonical(row.gender)==='unisex')));
+  for (const gender of ['muski', 'zenski', 'unisex']) {
+    text = text.replace(new RegExp(`\\b${gender}\\b`, 'g'), (match) =>
+      add(
+        match,
+        gender === 'muski' ? 'Muški' : gender === 'zenski' ? 'Ženski' : 'Unisex',
+        (row) =>
+          canonical(row.gender) === gender ||
+          (gender !== 'unisex' && canonical(row.gender) === 'unisex')
+      )
+    );
   }
-  const colorWords=[...colors].join('|');
+  const colorWords = [...colors].join('|');
   // Accept both "crni brojčanik" and "brojčanik crni".
-  text=text.replace(new RegExp(`\\b(brojcanik|narukvica|kuciste)\\s+(${colorWords})\\b`,'g'),(_match,part:string,color:string)=>`${color} ${part}`);
-  text=text.replace(new RegExp(`\\b(?:(bez|nije)\\s+)?(${colorWords})(?:\\s+(?:boja\\s+)?(narukvica|brojcanik|kuciste))?\\b`,'g'),(match,negative:string|undefined,color:string,part:string|undefined)=>add(match,`${negative?'Isključena boja':'Boja'}${part?` ${part==='narukvica'?'narukvice':part==='brojcanik'?'brojčanika':'kućišta'}`:''}: ${displayValue(color)}`,row=>negative?!colorMatch(row,color,part):colorMatch(row,color,part)));
-  for(const {alias,pattern,matching} of index.aliases){
+  text = text.replace(
+    new RegExp(`\\b(brojcanik|narukvica|kuciste)\\s+(${colorWords})\\b`, 'g'),
+    (_match, part: string, color: string) => `${color} ${part}`
+  );
+  text = text.replace(
+    new RegExp(
+      `\\b(?:(bez|nije)\\s+)?(${colorWords})(?:\\s+(?:boja\\s+)?(narukvica|brojcanik|kuciste))?\\b`,
+      'g'
+    ),
+    (match, negative: string | undefined, color: string, part: string | undefined) =>
+      add(
+        match,
+        `${negative ? 'Isključena boja' : 'Boja'}${part ? ` ${part === 'narukvica' ? 'narukvice' : part === 'brojcanik' ? 'brojčanika' : 'kućišta'}` : ''}: ${displayValue(color)}`,
+        (row) => (negative ? !colorMatch(row, color, part) : colorMatch(row, color, part))
+      )
+  );
+  for (const { alias, pattern, matching } of index.aliases) {
     if (!text.includes(alias)) continue;
-    text=text.replace(pattern,(match,negative:string|undefined)=>{
-      const facet=matching[0];
-      const label=facet&&/^(da|ne|yes|no|true|false|0|1)$/i.test(facet.option.label)?`${displayValue(facet.node.title)}: ${/^(da|yes|true|1)$/i.test(facet.option.label)?'Da':'Ne'}`:displayValue(facet!.option.label);
-      return add(match,`${negative?'Bez: ':''}${label}`,row=>negative?!matching.some(f=>optionMatches(row,f)):matching.some(f=>optionMatches(row,f)));
+    text = text.replace(pattern, (match, negative: string | undefined) => {
+      const facet = matching[0];
+      const label =
+        facet && /^(da|ne|yes|no|true|false|0|1)$/i.test(facet.option.label)
+          ? `${displayValue(facet.node.title)}: ${/^(da|yes|true|1)$/i.test(facet.option.label) ? 'Da' : 'Ne'}`
+          : displayValue(facet!.option.label);
+      return add(match, `${negative ? 'Bez: ' : ''}${label}`, (row) =>
+        negative
+          ? !matching.some((f) => optionMatches(row, f))
+          : matching.some((f) => optionMatches(row, f))
+      );
     });
   }
-  let terms=normalize(text).split(/\s+/).filter(Boolean);
-  for(const department of departments){
-    if(terms.includes(department)){add(department,displayValue(department),row=>row.department===department);terms=terms.filter(t=>t!==department);}
+  let terms = normalize(text).split(/\s+/).filter(Boolean);
+  for (const department of departments) {
+    if (terms.includes(department)) {
+      add(department, displayValue(department), (row) => row.department === department);
+      terms = terms.filter((t) => t !== department);
+    }
   }
-  const stop=new Set(['trazim','zelim','treba','mi','molim','neki','neka','neko','satovi','sa','s','za','na','od','i','ili','koji','koja','koje','ima','imaju','looking','for','a','the','please','find','show','me','watch','boja','narukvica','brojcanik','kuciste','vodootpornost','staklo','text','model','modeli','want','need','zaista']);
-  terms=terms.filter(t=>!stop.has(t));
+  const stop = new Set([
+    'trazim',
+    'zelim',
+    'treba',
+    'mi',
+    'molim',
+    'neki',
+    'neka',
+    'neko',
+    'satovi',
+    'sa',
+    's',
+    'za',
+    'na',
+    'od',
+    'i',
+    'ili',
+    'koji',
+    'koja',
+    'koje',
+    'ima',
+    'imaju',
+    'looking',
+    'for',
+    'a',
+    'the',
+    'please',
+    'find',
+    'show',
+    'me',
+    'watch',
+    'boja',
+    'narukvica',
+    'brojcanik',
+    'kuciste',
+    'vodootpornost',
+    'staklo',
+    'text',
+    'model',
+    'modeli',
+    'want',
+    'need',
+    'zaista'
+  ]);
+  terms = terms.filter((t) => !stop.has(t));
   // Compact split model codes before matching, without changing ordinary numeric price/dimension conditions.
-  if(terms.some(t=>/\d/.test(t))&&terms.every(t=>/^[a-z0-9]+$/.test(t))) {
-    const joined=terms.join('');
-    if(/^(?:dk|ra|cr|sr|lr|ag|r|ae|a|f|w|mtp|lq|ga|gma|ecb)\d/i.test(joined))terms=[joined];
+  if (terms.some((t) => /\d/.test(t)) && terms.every((t) => /^[a-z0-9]+$/.test(t))) {
+    const joined = terms.join('');
+    if (/^(?:dk|ra|cr|sr|lr|ag|r|ae|a|f|w|mtp|lq|ga|gma|ecb)\d/i.test(joined)) terms = [joined];
   }
-  return {tests:conditions.map(c=>c.test),terms,labels:conditions.map(c=>c.label),conditions,model:terms.some(t=>/[a-z]/.test(t)&&/\d/.test(t))?terms.join(''):''};
+  return {
+    tests: conditions.map((c) => c.test),
+    terms,
+    labels: conditions.map((c) => c.label),
+    conditions,
+    model: terms.some((t) => /[a-z]/.test(t) && /\d/.test(t)) ? terms.join('') : ''
+  };
 }
 function keywordScore(entry: Entry, term: string, code: string): number {
-  return entry.codes.some((value) => value.includes(code)) ? 1200
-    : entry.name.includes(term) ? 1000 : entry.brand.includes(term) ? 800
-      : entry.category.includes(term) ? 700 : entry.specs.includes(term) || entry.features.includes(term) ? 400
-        : entry.description.includes(term) ? 100 : 0;
+  return entry.codes.some((value) => value.includes(code))
+    ? 1200
+    : entry.name.includes(term)
+      ? 1000
+      : entry.brand.includes(term)
+        ? 800
+        : entry.category.includes(term)
+          ? 700
+          : entry.specs.includes(term) || entry.features.includes(term)
+            ? 400
+            : entry.description.includes(term)
+              ? 100
+              : 0;
 }
-interface RankedEntry { entry: Entry; score: number }
+interface RankedEntry {
+  entry: Entry;
+  score: number;
+}
 const keywordMatches = new WeakMap<Entry[], Map<string, RankedEntry[]>>();
 function matchKeyword(entries: Entry[], term: string, code: string): RankedEntry[] {
   let cache = keywordMatches.get(entries);
-  if (!cache) { cache = new Map(); keywordMatches.set(entries, cache); }
+  if (!cache) {
+    cache = new Map();
+    keywordMatches.set(entries, cache);
+  }
   const known = cache.get(term);
   if (known) return known;
   const rows: RankedEntry[] = [];
@@ -509,22 +1296,27 @@ const rankedQueries = new WeakMap<Entry[], Map<Parsed, { query: string; rows: Ra
 const productNames = new Intl.Collator('sr-Latn', { numeric: true });
 function rankEntries(entries: Entry[], parsed: Parsed, query: string): readonly RankedEntry[] {
   let cached = rankedQueries.get(entries);
-  if (!cached) { cached = new Map(); rankedQueries.set(entries, cached); }
+  if (!cached) {
+    cached = new Map();
+    rankedQueries.set(entries, cached);
+  }
   const known = cached.get(parsed);
   if (known?.query === query) return known.rows;
   const rows: RankedEntry[] = [];
   const whole = compact(query);
-  const terms = parsed.terms.map(text => ({ text, code: compact(text) })).sort((a, b) => b.text.length - a.text.length);
+  const terms = parsed.terms
+    .map((text) => ({ text, code: compact(text) }))
+    .sort((a, b) => b.text.length - a.text.length);
   const [first, ...remaining] = terms;
   const add = (entry: Entry, score: number) => {
-    if (!parsed.tests.every(test => test(entry.row))) return;
+    if (!parsed.tests.every((test) => test(entry.row))) return;
     for (const { text, code } of remaining) {
       const part = keywordScore(entry, text, code);
       if (!part) return;
       score += part;
     }
     if (entry.codes.includes(whole)) score += 5000;
-    else if (whole && entry.codes.some(code => code.startsWith(whole))) score += 4000;
+    else if (whole && entry.codes.some((code) => code.startsWith(whole))) score += 4000;
     rows.push({ entry, score: score + parsed.tests.length * 500 });
   };
   // Scan only for the most specific word first. A cold search no longer builds
@@ -551,17 +1343,49 @@ function aliasScore(alias: string, query: string): number {
   return 0;
 }
 function suggestions(facets: Facet[], entries: Entry[], query: string) {
-  const groups: Record<'brands' | 'collections' | 'attributes', Suggestion[]> = { brands: [], collections: [], attributes: [] };
-  const scored = facets.map((facet) => ({ facet, score: Math.max(0, ...facet.aliases.map((alias) => aliasScore(alias, query))) }))
-    .filter(item => item.score && (query || item.facet.kind !== 'attributes'))
-    .map(item => ({ ...item, count: entries.reduce((count, entry) => count + Number(optionMatches(entry.row, item.facet)), 0) }))
-    .filter(item => item.count).sort((a, b) => b.score - a.score || b.count - a.count || a.facet.option.label.localeCompare(b.facet.option.label));
+  const groups: Record<'brands' | 'collections' | 'attributes', Suggestion[]> = {
+    brands: [],
+    collections: [],
+    attributes: []
+  };
+  const scored = facets
+    .map((facet) => ({
+      facet,
+      score: Math.max(0, ...facet.aliases.map((alias) => aliasScore(alias, query)))
+    }))
+    .filter((item) => item.score && (query || item.facet.kind !== 'attributes'))
+    .map((item) => ({
+      ...item,
+      count: entries.reduce(
+        (count, entry) => count + Number(optionMatches(entry.row, item.facet)),
+        0
+      )
+    }))
+    .filter((item) => item.count)
+    .sort(
+      (a, b) =>
+        b.score - a.score ||
+        b.count - a.count ||
+        a.facet.option.label.localeCompare(b.facet.option.label)
+    );
   for (const { facet, count } of scored) {
-    const group = groups[facet.kind]; const limit = facet.kind === 'attributes' ? 4 : 3;
+    const group = groups[facet.kind];
+    const limit = facet.kind === 'attributes' ? 4 : 3;
     if (group.length >= limit) continue;
-    const label = /^(da|yes|true|1)$/i.test(facet.option.label) ? facet.node.title : facet.option.label;
+    const label = /^(da|yes|true|1)$/i.test(facet.option.label)
+      ? facet.node.title
+      : facet.option.label;
     if (group.some((item) => item.label === label && item.detail === facet.department)) continue;
-    group.push({ id: `${facet.department}:${facet.node.id}:${facet.option.id}`, label, detail: facet.kind === 'attributes' ? `${facet.node.title} · ${facet.department}` : facet.department, href: facetHref(facet), count });
+    group.push({
+      id: `${facet.department}:${facet.node.id}:${facet.option.id}`,
+      label,
+      detail:
+        facet.kind === 'attributes'
+          ? `${facet.node.title} · ${facet.department}`
+          : facet.department,
+      href: facetHref(facet),
+      count
+    });
   }
   return groups;
 }
@@ -572,8 +1396,13 @@ function distance(a: string, b: string, maximum: number): number {
   for (let i = 0; i < a.length; i++) {
     const next = [i + 1];
     for (let j = 0; j < b.length; j++) {
-      let value = Math.min(next[j]! + 1, previous[j + 1]! + 1, previous[j]! + Number(a[i] !== b[j]));
-      if (i > 0 && j > 0 && a[i] === b[j - 1] && a[i - 1] === b[j]) value = Math.min(value, beforePrevious[j - 1]! + 1);
+      let value = Math.min(
+        next[j]! + 1,
+        previous[j + 1]! + 1,
+        previous[j]! + Number(a[i] !== b[j])
+      );
+      if (i > 0 && j > 0 && a[i] === b[j - 1] && a[i - 1] === b[j])
+        value = Math.min(value, beforePrevious[j - 1]! + 1);
       next.push(value);
     }
     beforePrevious = previous;
@@ -581,95 +1410,198 @@ function distance(a: string, b: string, maximum: number): number {
   }
   return previous[b.length]!;
 }
-interface WordFix { query:string; label:string; safe:boolean; cost:number; token:string }
+interface WordFix {
+  query: string;
+  label: string;
+  safe: boolean;
+  cost: number;
+  token: string;
+}
 const vocabularies = new WeakMap<Entry[], { facets: Facet[]; words: Map<string, string> }>();
 function vocabularyFor(entries: Entry[], facets: Facet[]) {
   const known = vocabularies.get(entries);
   if (known?.facets === facets) return known.words;
-  const vocabulary=new Map<string,string>();
-  const add=(alias:string,target:string)=>{if(alias.length>=3&&!/\d/.test(alias))vocabulary.set(alias,target);};
-  for(const [alias,target] of Object.entries(synonyms))if(!target.includes(' '))add(alias,target);
-  for(const facet of facets)for(const alias of facet.aliases)for(const word of alias.split(' '))add(word,word);
-  for(const entry of entries)for(const word of `${entry.brand} ${entry.category} ${entry.specs} ${entry.features}`.split(' '))if(word.length<=30)add(word,word);
+  const vocabulary = new Map<string, string>();
+  const add = (alias: string, target: string) => {
+    if (alias.length >= 3 && !/\d/.test(alias)) vocabulary.set(alias, target);
+  };
+  for (const [alias, target] of Object.entries(synonyms))
+    if (!target.includes(' ')) add(alias, target);
+  for (const facet of facets)
+    for (const alias of facet.aliases) for (const word of alias.split(' ')) add(word, word);
+  for (const entry of entries)
+    for (const word of `${entry.brand} ${entry.category} ${entry.specs} ${entry.features}`.split(
+      ' '
+    ))
+      if (word.length <= 30) add(word, word);
   vocabularies.set(entries, { facets, words: vocabulary });
   return vocabulary;
 }
-function wordCorrections(query:string,entries:Entry[],facets:Facet[],custom:SearchSynonym[]):WordFix[]{
-  const text=prepareQuery(query,custom);
-  const unresolved=new Set(parseQuery(text,facets).terms);
-  const tokens=text.match(/[a-z0-9]+/g)||[];
+function wordCorrections(
+  query: string,
+  entries: Entry[],
+  facets: Facet[],
+  custom: SearchSynonym[]
+): WordFix[] {
+  const text = prepareQuery(query, custom);
+  const unresolved = new Set(parseQuery(text, facets).terms);
+  const tokens = text.match(/[a-z0-9]+/g) || [];
   // Model-only queries have no words to correct. Avoid building the vocabulary.
-  if (!tokens.some(token => unresolved.has(token) && !/\d/.test(token) && token.length >= 4)) return [];
+  if (!tokens.some((token) => unresolved.has(token) && !/\d/.test(token) && token.length >= 4))
+    return [];
   const vocabulary = vocabularyFor(entries, facets);
-  const fixes:WordFix[]=[];
-  for(const token of [...new Set(tokens)]){
+  const fixes: WordFix[] = [];
+  for (const token of [...new Set(tokens)]) {
     // Model numbers and short brand abbreviations require explicit user confirmation.
-    if(!unresolved.has(token)||/\d/.test(token)||token.length<4||vocabulary.has(token)||['trazim','zelim','treba','please','looking','izmedju','hiljada','stanju','navijanje'].includes(token))continue;
-    const swapped=token.replace(/[yz]/g,c=>c==='y'?'z':'y');
-    const maximum=token.length>=7?3:token.length>=5?2:1;
-    const matches=new Map<string,number>();
-    for(const [alias,target] of vocabulary){
-      const cost=alias===swapped?1:distance(token,alias,maximum);
-      if(cost<=maximum)matches.set(target,Math.min(matches.get(target)??Infinity,cost));
+    if (
+      !unresolved.has(token) ||
+      /\d/.test(token) ||
+      token.length < 4 ||
+      vocabulary.has(token) ||
+      [
+        'trazim',
+        'zelim',
+        'treba',
+        'please',
+        'looking',
+        'izmedju',
+        'hiljada',
+        'stanju',
+        'navijanje'
+      ].includes(token)
+    )
+      continue;
+    const swapped = token.replace(/[yz]/g, (c) => (c === 'y' ? 'z' : 'y'));
+    const maximum = token.length >= 7 ? 3 : token.length >= 5 ? 2 : 1;
+    const matches = new Map<string, number>();
+    for (const [alias, target] of vocabulary) {
+      const cost = alias === swapped ? 1 : distance(token, alias, maximum);
+      if (cost <= maximum) matches.set(target, Math.min(matches.get(target) ?? Infinity, cost));
     }
     // Missing space: only join two known words, never invent a product code.
-    for(let i=3;i<=token.length-3;i++)if(vocabulary.has(token.slice(0,i))&&vocabulary.has(token.slice(i)))matches.set(`${vocabulary.get(token.slice(0,i))} ${vocabulary.get(token.slice(i))}`,1);
-    const best=[...matches].sort((a,b)=>a[1]-b[1]||a[0].localeCompare(b[0],'sr')).slice(0,3);
-    for(const [candidate,cost] of best){
-      const safe=(cost<=2||(cost===3&&candidate.slice(0,2)===token.slice(0,2)))&&(best.length===1||best[1]![1]>cost);
-      fixes.push({query:text.replace(new RegExp(`\\b${escapePattern(token)}\\b`,'g'),candidate),label:candidate,safe,cost,token});
+    for (let i = 3; i <= token.length - 3; i++)
+      if (vocabulary.has(token.slice(0, i)) && vocabulary.has(token.slice(i)))
+        matches.set(`${vocabulary.get(token.slice(0, i))} ${vocabulary.get(token.slice(i))}`, 1);
+    const best = [...matches]
+      .sort((a, b) => a[1] - b[1] || a[0].localeCompare(b[0], 'sr'))
+      .slice(0, 3);
+    for (const [candidate, cost] of best) {
+      const safe =
+        (cost <= 2 || (cost === 3 && candidate.slice(0, 2) === token.slice(0, 2))) &&
+        (best.length === 1 || best[1]![1] > cost);
+      fixes.push({
+        query: text.replace(new RegExp(`\\b${escapePattern(token)}\\b`, 'g'), candidate),
+        label: candidate,
+        safe,
+        cost,
+        token
+      });
     }
   }
-  return fixes.sort((a,b)=>a.cost-b.cost);
+  return fixes.sort((a, b) => a.cost - b.cost);
 }
-function modelCorrections(query:string,parsed:Parsed,entries:Entry[]):Array<{label:string;query:string}>{
-  if(!parsed.model&&!parsed.terms.some(t=>/\d/.test(t)))return [];
-  const needle=compact(parsed.model||parsed.terms.join(' '));
-  const maximum=needle.length>=8?2:1;
-  return entries.map(entry=>({entry,cost:Math.min(...entry.codes.map(code=>distance(needle,code,maximum)))}))
-    .filter(v=>v.cost>0&&v.cost<=maximum).sort((a,b)=>a.cost-b.cost).slice(0,3).map(v=>({label:v.entry.row.name,query:query.replace(new RegExp(parsed.terms.map(escapePattern).join('[\\s_-]*'),'i'),v.entry.row.name)}));
+function modelCorrections(
+  query: string,
+  parsed: Parsed,
+  entries: Entry[]
+): Array<{ label: string; query: string }> {
+  if (!parsed.model && !parsed.terms.some((t) => /\d/.test(t))) return [];
+  const needle = compact(parsed.model || parsed.terms.join(' '));
+  const maximum = needle.length >= 8 ? 2 : 1;
+  return entries
+    .map((entry) => ({
+      entry,
+      cost: Math.min(...entry.codes.map((code) => distance(needle, code, maximum)))
+    }))
+    .filter((v) => v.cost > 0 && v.cost <= maximum)
+    .sort((a, b) => a.cost - b.cost)
+    .slice(0, 3)
+    .map((v) => ({
+      label: v.entry.row.name,
+      query: query.replace(
+        new RegExp(parsed.terms.map(escapePattern).join('[\\s_-]*'), 'i'),
+        v.entry.row.name
+      )
+    }));
 }
 // Canonical tokens are for matching only. Customer-facing suggestions use Serbian agreement.
 const colorForms: Record<string, [string, string, string, string]> = {
-  bela:['beli','bele','belim','belom'], crna:['crni','crne','crnim','crnom'],
-  plava:['plavi','plave','plavim','plavom'], zelena:['zeleni','zelene','zelenim','zelenom'],
-  crvena:['crveni','crvene','crvenim','crvenom'], srebrna:['srebrni','srebrne','srebrnim','srebrnom'],
-  zlatna:['zlatni','zlatne','zlatnim','zlatnom'], siva:['sivi','sive','sivim','sivom'],
-  ljubicasta:['ljubičasti','ljubičaste','ljubičastim','ljubičastom'],
-  narandzasta:['narandžasti','narandžaste','narandžastim','narandžastom'],
-  zuta:['žuti','žute','žutim','žutom'], braon:['braon','braon','braon','braon'],
-  bez:['bež','bež','bež','bež'], krem:['krem','krem','krem','krem'],
-  bordo:['bordo','bordo','bordo','bordo'], roze:['roze','roze','roze','roze']
+  bela: ['beli', 'bele', 'belim', 'belom'],
+  crna: ['crni', 'crne', 'crnim', 'crnom'],
+  plava: ['plavi', 'plave', 'plavim', 'plavom'],
+  zelena: ['zeleni', 'zelene', 'zelenim', 'zelenom'],
+  crvena: ['crveni', 'crvene', 'crvenim', 'crvenom'],
+  srebrna: ['srebrni', 'srebrne', 'srebrnim', 'srebrnom'],
+  zlatna: ['zlatni', 'zlatne', 'zlatnim', 'zlatnom'],
+  siva: ['sivi', 'sive', 'sivim', 'sivom'],
+  ljubicasta: ['ljubičasti', 'ljubičaste', 'ljubičastim', 'ljubičastom'],
+  narandzasta: ['narandžasti', 'narandžaste', 'narandžastim', 'narandžastom'],
+  zuta: ['žuti', 'žute', 'žutim', 'žutom'],
+  braon: ['braon', 'braon', 'braon', 'braon'],
+  bez: ['bež', 'bež', 'bež', 'bež'],
+  krem: ['krem', 'krem', 'krem', 'krem'],
+  bordo: ['bordo', 'bordo', 'bordo', 'bordo'],
+  roze: ['roze', 'roze', 'roze', 'roze']
 };
 const adjectiveForms: Record<string, [string, string]> = {
-  muski:['muški','muške'], zenski:['ženski','ženske'], unisex:['unisex','unisex'],
-  automatski:['automatski','automatske'], kvarc:['kvarcni','kvarcne'],
-  okrugao:['okrugli','okrugle'], pravougaoni:['pravougaoni','pravougaone'],
-  kvadratni:['kvadratni','kvadratne'], elegantni:['elegantni','elegantne'],
-  sportski:['sportski','sportske'], svakodnevni:['svakodnevni','svakodnevne'],
-  analogni:['analogni','analogne'], digitalni:['digitalni','digitalne'], dvobojni:['dvobojni','dvobojne']
+  muski: ['muški', 'muške'],
+  zenski: ['ženski', 'ženske'],
+  unisex: ['unisex', 'unisex'],
+  automatski: ['automatski', 'automatske'],
+  kvarc: ['kvarcni', 'kvarcne'],
+  okrugao: ['okrugli', 'okrugle'],
+  pravougaoni: ['pravougaoni', 'pravougaone'],
+  kvadratni: ['kvadratni', 'kvadratne'],
+  elegantni: ['elegantni', 'elegantne'],
+  sportski: ['sportski', 'sportske'],
+  svakodnevni: ['svakodnevni', 'svakodnevne'],
+  analogni: ['analogni', 'analogne'],
+  digitalni: ['digitalni', 'digitalne'],
+  dvobojni: ['dvobojni', 'dvobojne']
 };
-const displayWords: Record<string,string> = {
-  naocare:'naočare', kuciste:'kućište', brojcanik:'brojčanik', datum:'datum',
-  rucno:'ručno', mehanicki:'mehanički', nerdjajuci:'nerđajući', celik:'čelik',
-  koza:'koža', ljubicasta:'ljubičasta', narandzasta:'narandžasta', zuta:'žuta',
-  muski:'muški', zenski:'ženski', bez:'bez'
+const displayWords: Record<string, string> = {
+  naocare: 'naočare',
+  kuciste: 'kućište',
+  brojcanik: 'brojčanik',
+  datum: 'datum',
+  rucno: 'ručno',
+  mehanicki: 'mehanički',
+  nerdjajuci: 'nerđajući',
+  celik: 'čelik',
+  koza: 'koža',
+  ljubicasta: 'ljubičasta',
+  narandzasta: 'narandžasta',
+  zuta: 'žuta',
+  muski: 'muški',
+  zenski: 'ženski',
+  bez: 'bez'
 };
-function displayValue(value:string):string {
-  return value.replace(/[A-Za-z]+/g, word => {
-    const replacement=displayWords[word.toLowerCase()];
-    return replacement ? (word[0]===word[0]?.toUpperCase()?replacement[0]!.toUpperCase()+replacement.slice(1):replacement) : word;
+function displayValue(value: string): string {
+  return value.replace(/[A-Za-z]+/g, (word) => {
+    const replacement = displayWords[word.toLowerCase()];
+    return replacement
+      ? word[0] === word[0]?.toUpperCase()
+        ? replacement[0]!.toUpperCase() + replacement.slice(1)
+        : replacement
+      : word;
   });
 }
-function colorPhrase(color:string,part:string):string {
-  const forms=colorForms[color];
-  if(!forms)return displayValue(color);
-  return part==='narukvica'?`sa ${forms[3]} narukvicom`:part==='brojcanik'?`sa ${forms[2]} brojčanikom`:`sa ${forms[2]} kućištem`;
+function colorPhrase(color: string, part: string): string {
+  const forms = colorForms[color];
+  if (!forms) return displayValue(color);
+  return part === 'narukvica'
+    ? `sa ${forms[3]} narukvicom`
+    : part === 'brojcanik'
+      ? `sa ${forms[2]} brojčanikom`
+      : `sa ${forms[2]} kućištem`;
 }
 const displayQueries = new WeakMap<Facet[], Map<string, string>>();
-function displaySearchQuery(query:string,facets:Facet[],departmentHint?:string):string {
+function displaySearchQuery(query: string, facets: Facet[], departmentHint?: string): string {
   let cached = displayQueries.get(facets);
-  if (!cached) { cached = new Map(); displayQueries.set(facets, cached); }
+  if (!cached) {
+    cached = new Map();
+    displayQueries.set(facets, cached);
+  }
   const key = JSON.stringify([query, departmentHint]);
   const known = cached.get(key);
   if (known !== undefined) return known;
@@ -678,44 +1610,65 @@ function displaySearchQuery(query:string,facets:Facet[],departmentHint?:string):
   while (cached.size > 256) cached.delete(cached.keys().next().value!);
   return result;
 }
-function formatSearchQuery(query:string,facets:Facet[],departmentHint?:string):string {
-  let text=prepareQuery(query);
-  const parts:string[]=[];
+function formatSearchQuery(query: string, facets: Facet[], departmentHint?: string): string {
+  let text = prepareQuery(query);
+  const parts: string[] = [];
   // Keep negation and alternatives as explicit conditions rather than rewriting their meaning.
-  if(/\b(?:bez|nije|ili)\b/.test(text)) {
-    const parsed=parseQuery(text,facets);
-    return [...parsed.labels,...parsed.terms.map(displayValue)].join(' · ');
+  if (/\b(?:bez|nije|ili)\b/.test(text)) {
+    const parsed = parseQuery(text, facets);
+    return [...parsed.labels, ...parsed.terms.map(displayValue)].join(' · ');
   }
-  text=text.replace(new RegExp(`\\b(?:sa\\s+)?(${[...colors].join('|')})\\s+(narukvica|brojcanik|kuciste)\\b`,'g'),(_match,color:string,part:string)=>{parts.push(colorPhrase(color,part));return ' ';});
-  text=text.replace(/\b(?:sa\s+)?datum\b/g,()=>{parts.push('sa datumom');return ' ';});
-  const tokens=text.split(/\s+/).filter(Boolean);
-  const department=tokens.find(token=>(departments as readonly string[]).includes(token))||departmentHint;
-  if(department){
-    const feminine=department==='naocare'||department==='baterije';
-    const adjectives:string[]=[];
-    const remaining=tokens.filter(token=>{
-      const forms=colorForms[token]||adjectiveForms[token];
-      if(forms){adjectives.push(forms[feminine?1:0]);return false;}
-      return token!==department;
+  text = text.replace(
+    new RegExp(`\\b(?:sa\\s+)?(${[...colors].join('|')})\\s+(narukvica|brojcanik|kuciste)\\b`, 'g'),
+    (_match, color: string, part: string) => {
+      parts.push(colorPhrase(color, part));
+      return ' ';
+    }
+  );
+  text = text.replace(/\b(?:sa\s+)?datum\b/g, () => {
+    parts.push('sa datumom');
+    return ' ';
+  });
+  const tokens = text.split(/\s+/).filter(Boolean);
+  const department =
+    tokens.find((token) => (departments as readonly string[]).includes(token)) || departmentHint;
+  if (department) {
+    const feminine = department === 'naocare' || department === 'baterije';
+    const adjectives: string[] = [];
+    const remaining = tokens.filter((token) => {
+      const forms = colorForms[token] || adjectiveForms[token];
+      if (forms) {
+        adjectives.push(forms[feminine ? 1 : 0]);
+        return false;
+      }
+      return token !== department;
     });
-    const remainder=parseQuery(remaining.join(' '),facets);
-    const details=[...remainder.labels,...remainder.terms.map(displayValue)];
-    text=[[...adjectives,displayValue(department),...parts].join(' '),...details].join(' · ');
-  }else {
-    const parsed=parseQuery(text,facets);
-    text=[...parsed.labels,...parsed.terms.map(displayValue),...parts].join(' · ');
+    const remainder = parseQuery(remaining.join(' '), facets);
+    const details = [...remainder.labels, ...remainder.terms.map(displayValue)];
+    text = [[...adjectives, displayValue(department), ...parts].join(' '), ...details].join(' · ');
+  } else {
+    const parsed = parseQuery(text, facets);
+    text = [...parsed.labels, ...parsed.terms.map(displayValue), ...parts].join(' · ');
   }
   // Preserve the configured spelling of brands and collections, including model names.
-  for(const facet of facets.filter(f=>f.kind!=='attributes'))for(const alias of facet.aliases){
-    if(alias)text=text.replace(new RegExp(`(?<![a-z0-9])${escapePattern(alias)}(?![a-z0-9])`,'gi'),()=>facet.option.label);
-  }
-  return text.replace(/\s+/g,' ').trim();
+  for (const facet of facets.filter((f) => f.kind !== 'attributes'))
+    for (const alias of facet.aliases) {
+      if (alias)
+        text = text.replace(
+          new RegExp(`(?<![a-z0-9])${escapePattern(alias)}(?![a-z0-9])`, 'gi'),
+          () => facet.option.label
+        );
+    }
+  return text.replace(/\s+/g, ' ').trim();
 }
 type FacetsBySource = Map<string, Map<string, Facet[]>>;
-const completionFacets = new WeakMap<Facet[], {
-  departments: Map<string, FacetsBySource>;
-  matches: WeakMap<SearchRow, Set<Facet>>;
-}>();
+const completionFacets = new WeakMap<
+  Facet[],
+  {
+    departments: Map<string, FacetsBySource>;
+    matches: WeakMap<SearchRow, Set<Facet>>;
+  }
+>();
 
 function countCompletionFacets(facets: Facet[], matching: readonly RankedEntry[]) {
   let index = completionFacets.get(facets);
@@ -723,13 +1676,22 @@ function countCompletionFacets(facets: Facet[], matching: readonly RankedEntry[]
     const departments = new Map<string, FacetsBySource>();
     for (const facet of facets) {
       let sources = departments.get(facet.department);
-      if (!sources) { sources = new Map(); departments.set(facet.department, sources); }
+      if (!sources) {
+        sources = new Map();
+        departments.set(facet.department, sources);
+      }
       for (const condition of facet.option.conditions) {
         let byValue = sources.get(condition.source);
-        if (!byValue) { byValue = new Map(); sources.set(condition.source, byValue); }
+        if (!byValue) {
+          byValue = new Map();
+          sources.set(condition.source, byValue);
+        }
         for (const value of condition.values) {
           let options = byValue.get(value);
-          if (!options) { options = []; byValue.set(value, options); }
+          if (!options) {
+            options = [];
+            byValue.set(value, options);
+          }
           options.push(facet);
         }
       }
@@ -738,17 +1700,20 @@ function countCompletionFacets(facets: Facet[], matching: readonly RankedEntry[]
     completionFacets.set(facets, index);
   }
   const counts = new Map<Facet, number>();
-  for (const { entry: { row } } of matching) {
+  for (const {
+    entry: { row }
+  } of matching) {
     let options = index.matches.get(row);
     if (!options) {
       options = new Set();
       const sources = index.departments.get(row.department);
-      if (sources) for (const [source, byValue] of sources) {
-        for (const value of values(row, source)) {
-          const matched = byValue.get(value);
-          if (matched) for (const facet of matched) options.add(facet);
+      if (sources)
+        for (const [source, byValue] of sources) {
+          for (const value of values(row, source)) {
+            const matched = byValue.get(value);
+            if (matched) for (const facet of matched) options.add(facet);
+          }
         }
-      }
       index.matches.set(row, options);
     }
     for (const facet of options) counts.set(facet, (counts.get(facet) ?? 0) + 1);
@@ -756,55 +1721,105 @@ function countCompletionFacets(facets: Facet[], matching: readonly RankedEntry[]
   return counts;
 }
 
-function completionQueries(query:string,entries:Entry[],facets:Facet[],custom:SearchSynonym[]){
-  const base=prepareQuery(query,custom),result:Array<{label:string;query:string;count:number}>=[];
-  if(!base||/\b(?:bez|nije)\b/.test(base))return result;
-  const baseParsed=parseQuery(base,facets,custom);
-  const matching=rankEntries(entries,baseParsed,base);
-  if(!matching.length)return result;
+function completionQueries(
+  query: string,
+  entries: Entry[],
+  facets: Facet[],
+  custom: SearchSynonym[]
+) {
+  const base = prepareQuery(query, custom),
+    result: Array<{ label: string; query: string; count: number }> = [];
+  if (!base || /\b(?:bez|nije)\b/.test(base)) return result;
+  const baseParsed = parseQuery(base, facets, custom);
+  const matching = rankEntries(entries, baseParsed, base);
+  if (!matching.length) return result;
   const counts = countCompletionFacets(facets, matching);
-  const candidates = facets.filter(facet => counts.has(facet)).sort((a,b) => counts.get(b)! - counts.get(a)!).slice(0,12);
+  const candidates = facets
+    .filter((facet) => counts.has(facet))
+    .sort((a, b) => counts.get(b)! - counts.get(a)!)
+    .slice(0, 12);
   const canonicalBase = ` ${canonical(base)} `;
-  for(const facet of candidates){
-    const value=/^(da|yes|true|1)$/i.test(facet.option.label)?facet.node.title:facet.option.label;
-    if(facet.aliases.some(a=>canonicalBase.includes(` ${a} `)))continue;
-    const token=canonical(value);
-    const source=normalize(facet.option.conditions.map(condition=>condition.source).join(' '));
-    const part=colors.has(token)?(/narukvic/.test(source)?'narukvica':/brojcanik/.test(source)?'brojcanik':/kucist/.test(source)?'kuciste':undefined):undefined;
-    const addition=part?`${token} ${part}`:value;
-    const next=`${base} ${addition}`.slice(0,120),parsed=parseQuery(next,facets,custom);
-    const count=rankEntries(entries,parsed,next).length;
-    let label=displaySearchQuery(next,facets,facet.department);
-    if(token==='dan u nedelji')label=`${displaySearchQuery(base,facets,facet.department)} sa prikazom dana u nedelji`;
-    else if(token==='datum')label=`${displaySearchQuery(base,facets,facet.department)} sa datumom`;
-    else if(!part&&!colorForms[token]&&!adjectiveForms[token])label=`${displaySearchQuery(base,facets,facet.department)} · ${displayValue(facet.node.title)}: ${/^(da|yes|true|1)$/i.test(facet.option.label)?'Da':displayValue(value)}`;
-    if(count&&!result.some(r=>canonical(r.query)===canonical(next)||r.label===label))result.push({label,query:next,count});
+  for (const facet of candidates) {
+    const value = /^(da|yes|true|1)$/i.test(facet.option.label)
+      ? facet.node.title
+      : facet.option.label;
+    if (facet.aliases.some((a) => canonicalBase.includes(` ${a} `))) continue;
+    const token = canonical(value);
+    const source = normalize(
+      facet.option.conditions.map((condition) => condition.source).join(' ')
+    );
+    const part = colors.has(token)
+      ? /narukvic/.test(source)
+        ? 'narukvica'
+        : /brojcanik/.test(source)
+          ? 'brojcanik'
+          : /kucist/.test(source)
+            ? 'kuciste'
+            : undefined
+      : undefined;
+    const addition = part ? `${token} ${part}` : value;
+    const next = `${base} ${addition}`.slice(0, 120),
+      parsed = parseQuery(next, facets, custom);
+    const count = rankEntries(entries, parsed, next).length;
+    let label = displaySearchQuery(next, facets, facet.department);
+    if (token === 'dan u nedelji')
+      label = `${displaySearchQuery(base, facets, facet.department)} sa prikazom dana u nedelji`;
+    else if (token === 'datum')
+      label = `${displaySearchQuery(base, facets, facet.department)} sa datumom`;
+    else if (!part && !colorForms[token] && !adjectiveForms[token])
+      label = `${displaySearchQuery(base, facets, facet.department)} · ${displayValue(facet.node.title)}: ${/^(da|yes|true|1)$/i.test(facet.option.label) ? 'Da' : displayValue(value)}`;
+    if (count && !result.some((r) => canonical(r.query) === canonical(next) || r.label === label))
+      result.push({ label, query: next, count });
     if (result.length >= 5) break;
   }
-  return result.sort((a,b)=>b.count-a.count||a.label.localeCompare(b.label,'sr')).slice(0,5);
+  return result
+    .sort((a, b) => b.count - a.count || a.label.localeCompare(b.label, 'sr'))
+    .slice(0, 5);
 }
 
 function cursorOffset(cursor: string | undefined, key: string): number {
   if (!cursor) return 0;
   try {
-    const decoded = JSON.parse(Buffer.from(cursor, 'base64url').toString('utf8')) as { key?: string; offset?: number };
-    if (decoded.key !== key || !Number.isSafeInteger(decoded.offset) || decoded.offset! < 0 || decoded.offset! > 1_000_000) throw new Error('cursor');
+    const decoded = JSON.parse(Buffer.from(cursor, 'base64url').toString('utf8')) as {
+      key?: string;
+      offset?: number;
+    };
+    if (
+      decoded.key !== key ||
+      !Number.isSafeInteger(decoded.offset) ||
+      decoded.offset! < 0 ||
+      decoded.offset! > 1_000_000
+    )
+      throw new Error('cursor');
     return decoded.offset!;
-  } catch { throw new ValidationFailedError('Neispravan kursor pretrage.'); }
+  } catch {
+    throw new ValidationFailedError('Neispravan kursor pretrage.');
+  }
 }
 // Resolve model fragments against database indexes without preparing the full catalog.
-async function indexedModelSuggestions(pool: Pool, organizationId: string, input: SearchQuery,
-  staff?: { contributorId?: string | undefined }): Promise<CatalogSearchResponse | null> {
+async function indexedModelSuggestions(
+  pool: Pool,
+  organizationId: string,
+  input: SearchQuery,
+  staff?: { contributorId?: string | undefined }
+): Promise<CatalogSearchResponse | null> {
   const query = input.q.trim();
-  if (input.mode !== 'suggestions' || input.sort !== 'relevance' ||
-      !/^[a-z0-9][a-z0-9._/-]*$/i.test(query) || !/[a-z]/i.test(query) || !/\d/.test(query)) return null;
+  if (
+    input.mode !== 'suggestions' ||
+    input.sort !== 'relevance' ||
+    !/^[a-z0-9][a-z0-9._/-]*$/i.test(query) ||
+    !/[a-z]/i.test(query) ||
+    !/\d/.test(query)
+  )
+    return null;
   const code = compact(query);
   if (code.length < 3) return null;
   // The public branches still use their partial trigram indexes. The staff
   // branch only checks hidden watches visible to this staff member.
   const hiddenWatch = `d.slug='satovi' AND NOT (p.active AND p.published)
     AND ($5::uuid IS NULL OR p.created_by_user_id=$5)`;
-  const hiddenCandidates = staff ? `
+  const hiddenCandidates = staff
+    ? `
       UNION ALL
       SELECT p.id, greatest(
         CASE WHEN codes.name=$2 THEN 3 WHEN codes.name LIKE $2 || '%' THEN 2 WHEN codes.name LIKE '%' || $2 || '%' THEN 1 ELSE 0 END,
@@ -822,8 +1837,10 @@ async function indexedModelSuggestions(pool: Pool, organizationId: string, input
       WHERE p.organization_id=$1 AND p.deleted_at IS NULL AND ${hiddenWatch}
         AND ($4::text IS NULL OR $4='satovi')
         AND (codes.name LIKE '%' || $2 || '%' OR codes.sku LIKE '%' || $2 || '%' OR codes.mpn LIKE '%' || $2 || '%')
-  ` : '';
-  const matches = await pool.query<{ id: string; department: string; priority: number }>(`
+  `
+    : '';
+  const matches = await pool.query<{ id: string; department: string; priority: number }>(
+    `
     WITH candidates AS (
       SELECT product_id AS id, CASE WHEN regexp_replace(lower(sku), '[^a-z0-9]', '', 'g') = $2 THEN 3
         WHEN regexp_replace(lower(sku), '[^a-z0-9]', '', 'g') LIKE $2 || '%' THEN 2 ELSE 1 END AS priority
@@ -850,38 +1867,74 @@ async function indexedModelSuggestions(pool: Pool, organizationId: string, input
         AND v.organization_id = p.organization_id AND v.deleted_at IS NULL AND v.active AND v.published))
         ${staff ? `OR (${hiddenWatch})` : ''})
     GROUP BY p.id, d.slug ORDER BY priority DESC, p.name, p.id`,
-    [organizationId, code, departments, input.department ?? null, ...(staff ? [staff.contributorId ?? null] : [])]);
+    [
+      organizationId,
+      code,
+      departments,
+      input.department ?? null,
+      ...(staff ? [staff.contributorId ?? null] : [])
+    ]
+  );
   // Unknown codes still receive the existing spelling corrections and fallback search.
   if (!matches.rows.length) return null;
   const selected = matches.rows.slice(0, 6);
-  const ids = selected.map(row => row.id);
+  const ids = selected.map((row) => row.id);
   const { items } = await new CatalogRepository(pool).listPublicProducts(
-    { organizationId }, { productIds: ids, limit: ids.length, hiddenWatches: staff });
+    { organizationId },
+    { productIds: ids, limit: ids.length, hiddenWatches: staff }
+  );
   if (!items.length) return null;
-  const priority = new Map(selected.map(row => [row.id, row.priority]));
-  items.sort((a, b) => (priority.get(b.productId) || 0) - (priority.get(a.productId) || 0)
-    || Number(b.availability.inStock) - Number(a.availability.inStock)
-    || productNames.compare(a.name, b.name) || a.productId.localeCompare(b.productId));
+  const priority = new Map(selected.map((row) => [row.id, row.priority]));
+  items.sort(
+    (a, b) =>
+      (priority.get(b.productId) || 0) - (priority.get(a.productId) || 0) ||
+      Number(b.availability.inStock) - Number(a.availability.inStock) ||
+      productNames.compare(a.name, b.name) ||
+      a.productId.localeCompare(b.productId)
+  );
   return {
-    query: input.q, normalizedQuery: normalize(query), recognized: [], conditions: [], appliedCorrection: null,
-    completions: [], similar: [], intent: 'products', groups: { brands: [], collections: [], attributes: [] },
-    items, total: matches.rows.length, departments: departments.map(id => ({ id, count: matches.rows.filter(item => item.department === id).length })),
-    corrections: [], recommendations: [], message: null, nextCursor: null,
+    query: input.q,
+    normalizedQuery: normalize(query),
+    recognized: [],
+    conditions: [],
+    appliedCorrection: null,
+    completions: [],
+    similar: [],
+    intent: 'products',
+    groups: { brands: [], collections: [], attributes: [] },
+    items,
+    total: matches.rows.length,
+    departments: departments.map((id) => ({
+      id,
+      count: matches.rows.filter((item) => item.department === id).length
+    })),
+    corrections: [],
+    recommendations: [],
+    message: null,
+    nextCursor: null
   };
 }
 
-export async function searchPublicCatalog(pool: Pool, organizationId: string, input: SearchQuery,
-  staff?: { contributorId?: string | undefined }, timings?: string[]): Promise<CatalogSearchResponse> {
+export async function searchPublicCatalog(
+  pool: Pool,
+  organizationId: string,
+  input: SearchQuery,
+  staff?: { contributorId?: string | undefined },
+  timings?: string[]
+): Promise<CatalogSearchResponse> {
   let started = performance.now();
   const exact = await indexedModelSuggestions(pool, organizationId, input, staff);
   timings?.push(`model;dur=${(performance.now() - started).toFixed(1)}`);
   if (exact) return exact;
   started = performance.now();
-  const data=await snapshot(pool,organizationId,staff,timings);
+  const data = await snapshot(pool, organizationId, staff, timings);
   timings?.push(`snapshot;dur=${(performance.now() - started).toFixed(1)}`);
   started = performance.now();
   let cached = searchResults.get(data);
-  if (!cached) { cached = new Map(); searchResults.set(data, cached); }
+  if (!cached) {
+    cached = new Map();
+    searchResults.set(data, cached);
+  }
   const { seed: _seed, ...searchInput } = input;
   const key = JSON.stringify(searchInput);
   const known = cached.get(key);
@@ -890,112 +1943,230 @@ export async function searchPublicCatalog(pool: Pool, organizationId: string, in
     timings?.push(`match;dur=${(performance.now() - started).toFixed(1)}`);
     return result;
   }
-  const entry = { expires: data.expires, promise: searchSnapshot(pool, organizationId, input, data, staff) };
+  const entry = {
+    expires: data.expires,
+    promise: searchSnapshot(pool, organizationId, input, data, staff)
+  };
   cached.set(key, entry);
   while (cached.size > 64) cached.delete(cached.keys().next().value!);
   try {
     const result = await entry.promise;
-    const cards = [...result.items, ...result.similar.map(item => item.product), ...result.recommendations];
-    for (const card of cards) if (card.saleValidUntil) {
-      const expiry = Date.parse(card.saleValidUntil);
-      if (Number.isFinite(expiry)) entry.expires = Math.min(entry.expires, expiry);
-    }
+    const cards = [
+      ...result.items,
+      ...result.similar.map((item) => item.product),
+      ...result.recommendations
+    ];
+    for (const card of cards)
+      if (card.saleValidUntil) {
+        const expiry = Date.parse(card.saleValidUntil);
+        if (Number.isFinite(expiry)) entry.expires = Math.min(entry.expires, expiry);
+      }
     result.cacheUntil = entry.expires;
     timings?.push(`match;dur=${(performance.now() - started).toFixed(1)}`);
     return result;
-  } catch (error) { if (cached.get(key) === entry) cached.delete(key); throw error; }
+  } catch (error) {
+    if (cached.get(key) === entry) cached.delete(key);
+    throw error;
+  }
 }
-async function searchSnapshot(pool: Pool, organizationId: string, input: SearchQuery, data: Snapshot,
-  staff?: { contributorId?: string | undefined }): Promise<CatalogSearchResponse> {
+async function searchSnapshot(
+  pool: Pool,
+  organizationId: string,
+  input: SearchQuery,
+  data: Snapshot,
+  staff?: { contributorId?: string | undefined }
+): Promise<CatalogSearchResponse> {
   let departmentsCache = scopes.get(data);
-  if (!departmentsCache) { departmentsCache = new Map(); scopes.set(data, departmentsCache); }
+  if (!departmentsCache) {
+    departmentsCache = new Map();
+    scopes.set(data, departmentsCache);
+  }
   const scopeKey = input.department || '';
   let scoped = departmentsCache.get(scopeKey);
   if (!scoped) {
-    scoped = { entries: input.department ? data.entries.filter(entry => entry.row.department === input.department) : data.entries,
-      facets: input.department ? data.facets.filter(f => f.department === input.department) : data.facets };
+    scoped = {
+      entries: input.department
+        ? data.entries.filter((entry) => entry.row.department === input.department)
+        : data.entries,
+      facets: input.department
+        ? data.facets.filter((f) => f.department === input.department)
+        : data.facets
+    };
     departmentsCache.set(scopeKey, scoped);
   }
   const { entries: scope, facets } = scoped;
-  const raw=input.q.length>=2?input.q:'';
-  let effective=prepareQuery(raw,data.synonyms),parsed=parseQuery(raw,facets,data.synonyms);
-  const find=(p:Parsed,q:string)=>rankEntries(scope,p,q);
-  let ranked=raw?find(parsed,effective):[];
-  const exactEmpty=Boolean(raw&&!ranked.length);
-  const fixes=exactEmpty?wordCorrections(raw,scope,facets,data.synonyms):[];
-  const corrected:Array<{label:string;query:string}>=[];
-  let appliedCorrection:CatalogSearchResponse['appliedCorrection']=null;
-  if(exactEmpty){
+  const raw = input.q.length >= 2 ? input.q : '';
+  let effective = prepareQuery(raw, data.synonyms),
+    parsed = parseQuery(raw, facets, data.synonyms);
+  const find = (p: Parsed, q: string) => rankEntries(scope, p, q);
+  let ranked = raw ? find(parsed, effective) : [];
+  const exactEmpty = Boolean(raw && !ranked.length);
+  const fixes = exactEmpty ? wordCorrections(raw, scope, facets, data.synonyms) : [];
+  const corrected: Array<{ label: string; query: string }> = [];
+  let appliedCorrection: CatalogSearchResponse['appliedCorrection'] = null;
+  if (exactEmpty) {
     // Apply only unambiguous word corrections that actually yield matching catalog products.
-    let candidate=effective;
-    for(let pass=0;pass<4;pass++){
-      const safe=wordCorrections(candidate,scope,facets,[]).find(f=>f.safe&&f.query!==candidate);
-      if(!safe)break;candidate=safe.query;
-      const next=parseQuery(candidate,facets),matches=find(next,candidate);
-      if(matches.length){if(input.literal!=='yes'){effective=candidate;parsed=next;ranked=matches;appliedCorrection={query:candidate,label:displaySearchQuery(candidate,facets),original:input.q};}break;}
+    let candidate = effective;
+    for (let pass = 0; pass < 4; pass++) {
+      const safe = wordCorrections(candidate, scope, facets, []).find(
+        (f) => f.safe && f.query !== candidate
+      );
+      if (!safe) break;
+      candidate = safe.query;
+      const next = parseQuery(candidate, facets),
+        matches = find(next, candidate);
+      if (matches.length) {
+        if (input.literal !== 'yes') {
+          effective = candidate;
+          parsed = next;
+          ranked = matches;
+          appliedCorrection = {
+            query: candidate,
+            label: displaySearchQuery(candidate, facets),
+            original: input.q
+          };
+        }
+        break;
+      }
     }
-    for(const fix of fixes){if(find(parseQuery(fix.query,facets),fix.query).length&&!corrected.some(c=>c.query===fix.query))corrected.push({label:displaySearchQuery(fix.query,facets),query:fix.query});}
+    for (const fix of fixes) {
+      if (
+        find(parseQuery(fix.query, facets), fix.query).length &&
+        !corrected.some((c) => c.query === fix.query)
+      )
+        corrected.push({ label: displaySearchQuery(fix.query, facets), query: fix.query });
+    }
     // Bounded combinations cover several misspelled words without dropping other conditions.
-    if(!corrected.length&&!ranked.length){
-      let beam:Array<{query:string;cost:number}>=[{query:effective,cost:0}];
-      const seen=new Set<string>([effective]);
-      for(let depth=0;depth<4&&beam.length&&corrected.length<3;depth++){
-        const next:Array<{query:string;cost:number}>=[];
-        for(const node of beam){
-          const options=wordCorrections(node.query,scope,facets,[]),token=options[0]?.token;
-          for(const fix of options.filter(f=>f.token===token).slice(0,3)){
-            if(seen.has(fix.query))continue;seen.add(fix.query);
-            if(find(parseQuery(fix.query,facets),fix.query).length)corrected.push({label:displaySearchQuery(fix.query,facets),query:fix.query});
-            else next.push({query:fix.query,cost:node.cost+fix.cost});
+    if (!corrected.length && !ranked.length) {
+      let beam: Array<{ query: string; cost: number }> = [{ query: effective, cost: 0 }];
+      const seen = new Set<string>([effective]);
+      for (let depth = 0; depth < 4 && beam.length && corrected.length < 3; depth++) {
+        const next: Array<{ query: string; cost: number }> = [];
+        for (const node of beam) {
+          const options = wordCorrections(node.query, scope, facets, []),
+            token = options[0]?.token;
+          for (const fix of options.filter((f) => f.token === token).slice(0, 3)) {
+            if (seen.has(fix.query)) continue;
+            seen.add(fix.query);
+            if (find(parseQuery(fix.query, facets), fix.query).length)
+              corrected.push({ label: displaySearchQuery(fix.query, facets), query: fix.query });
+            else next.push({ query: fix.query, cost: node.cost + fix.cost });
           }
         }
-        beam=next.sort((a,b)=>a.cost-b.cost).slice(0,8);
+        beam = next.sort((a, b) => a.cost - b.cost).slice(0, 8);
       }
     }
-    corrected.push(...modelCorrections(effective,parsed,scope));
+    corrected.push(...modelCorrections(effective, parsed, scope));
   }
   // Cached ranks are shared by suggestions, pagination and sorting requests.
-  ranked=[...ranked].sort((a,b)=>{
-    const price=a.entry.row.price-b.entry.row.price;
-    if(input.sort!=='relevance'&&price)return input.sort==='price_asc'?price:-price;
-    return b.score-a.score||Number(b.entry.row.in_stock)-Number(a.entry.row.in_stock)||productNames.compare(a.entry.row.name,b.entry.row.name)||a.entry.row.id.localeCompare(b.entry.row.id);
+  ranked = [...ranked].sort((a, b) => {
+    const price = a.entry.row.price - b.entry.row.price;
+    if (input.sort !== 'relevance' && price) return input.sort === 'price_asc' ? price : -price;
+    return (
+      b.score - a.score ||
+      Number(b.entry.row.in_stock) - Number(a.entry.row.in_stock) ||
+      productNames.compare(a.entry.row.name, b.entry.row.name) ||
+      a.entry.row.id.localeCompare(b.entry.row.id)
+    );
   });
-  const key=createHash('sha256').update(JSON.stringify([organizationId,input.q,effective,input.department,input.sort,input.literal,
-    ...(staff ? [staff.contributorId ?? 'staff'] : [])])).digest('hex').slice(0,24);
-  const offset=input.mode==='results'?cursorOffset(input.cursor,key):0,size=input.mode==='results'?24:6;
-  const selected=ranked.slice(offset,offset+size).map(v=>v.entry.row.id);
+  const key = createHash('sha256')
+    .update(
+      JSON.stringify([
+        organizationId,
+        input.q,
+        effective,
+        input.department,
+        input.sort,
+        input.literal,
+        ...(staff ? [staff.contributorId ?? 'staff'] : [])
+      ])
+    )
+    .digest('hex')
+    .slice(0, 24);
+  const offset = input.mode === 'results' ? cursorOffset(input.cursor, key) : 0,
+    size = input.mode === 'results' ? 24 : 6;
+  const selected = ranked.slice(offset, offset + size).map((v) => v.entry.row.id);
   // Similar products relax exactly one explicit condition. Never silently relax codes or words.
-  const alternatives:Array<{id:string;reason:string;score:number}>=[];
-  const includedIds = new Set(ranked.map(result => result.entry.row.id));
-  if(raw&&!parsed.model&&parsed.conditions.length){
-    for(let i=0;i<parsed.conditions.length;i++){
-      if(departments.some(d=>d===normalize(parsed.conditions[i]!.label))||parsed.conditions[i]!.label==='Na stanju'||(/^(Bez|Isključena boja)/.test(parsed.conditions[i]!.label)))continue;
-      const relaxed={...parsed,tests:parsed.tests.filter((_,j)=>j!==i)};
-      for(const result of find(relaxed,effective)){
-        if(includedIds.has(result.entry.row.id))continue;
+  const alternatives: Array<{ id: string; reason: string; score: number }> = [];
+  const includedIds = new Set(ranked.map((result) => result.entry.row.id));
+  if (raw && !parsed.model && parsed.conditions.length) {
+    for (let i = 0; i < parsed.conditions.length; i++) {
+      if (
+        departments.some((d) => d === normalize(parsed.conditions[i]!.label)) ||
+        parsed.conditions[i]!.label === 'Na stanju' ||
+        /^(Bez|Isključena boja)/.test(parsed.conditions[i]!.label)
+      )
+        continue;
+      const relaxed = { ...parsed, tests: parsed.tests.filter((_, j) => j !== i) };
+      for (const result of find(relaxed, effective)) {
+        if (includedIds.has(result.entry.row.id)) continue;
         includedIds.add(result.entry.row.id);
-        alternatives.push({id:result.entry.row.id,reason:`Ne ispunjava uslov: ${parsed.conditions[i]!.label}`,score:result.score});
+        alternatives.push({
+          id: result.entry.row.id,
+          reason: `Ne ispunjava uslov: ${parsed.conditions[i]!.label}`,
+          score: result.score
+        });
       }
     }
   }
-  alternatives.sort((a,b)=>b.score-a.score);const nearby=alternatives.slice(0,6);
-  const ids=[...new Set([...selected,...nearby.map(a=>a.id)])];
-  const cards=ids.length?(await new CatalogRepository(pool).listPublicProducts({organizationId},
-    {productIds:ids,limit:ids.length,hiddenWatches:staff})).items:[];
-  const byId=new Map(cards.map(card=>[card.productId,card]));
-  const ordered=(keys:string[])=>keys.flatMap(id=>byId.has(id)?[byId.get(id)!]:[]);
-  const groups=suggestions(facets,raw?ranked.map(v=>v.entry):scope,canonical(effective));
+  alternatives.sort((a, b) => b.score - a.score);
+  const nearby = alternatives.slice(0, 6);
+  const ids = [...new Set([...selected, ...nearby.map((a) => a.id)])];
+  const cards = ids.length
+    ? (
+        await new CatalogRepository(pool).listPublicProducts(
+          { organizationId },
+          { productIds: ids, limit: ids.length, hiddenWatches: staff }
+        )
+      ).items
+    : [];
+  const byId = new Map(cards.map((card) => [card.productId, card]));
+  const ordered = (keys: string[]) => keys.flatMap((id) => (byId.has(id) ? [byId.get(id)!] : []));
+  const groups = suggestions(
+    facets,
+    raw ? ranked.map((v) => v.entry) : scope,
+    canonical(effective)
+  );
   return {
-    query:input.q,normalizedQuery:canonical(effective),recognized:parsed.labels,
-    conditions:parsed.conditions.map(({id,label,query})=>({id,label,query})),appliedCorrection,
+    query: input.q,
+    normalizedQuery: canonical(effective),
+    recognized: parsed.labels,
+    conditions: parsed.conditions.map(({ id, label, query }) => ({ id, label, query })),
+    appliedCorrection,
     // Model codes already identify products; facet completions would rerank
     // the catalog repeatedly before returning those products.
-    completions:raw&&!parsed.model&&input.mode==='suggestions'?completionQueries(effective,scope,facets,[]):[],
-    similar:nearby.flatMap(a=>byId.has(a.id)?[{product:byId.get(a.id)!,reason:a.reason}]:[]),
-    intent:parsed.model?'products':groups.brands.length?'brands':groups.collections.length?'collections':'products',
-    groups,items:ordered(selected),total:ranked.length,departments:departments.map(d=>({id:d,count:ranked.filter(v=>v.entry.row.department===d).length})),
-    corrections:corrected.slice(0,3),recommendations:[],
-    message:raw&&!ranked.length?parsed.model?'Nemamo taj model ili oznaka nije tačno ukucana.':'Nema rezultata koji ispunjavaju sve uslove.':null,
-    nextCursor:offset+size<ranked.length?Buffer.from(JSON.stringify({key,offset:offset+size})).toString('base64url'):null
+    completions:
+      raw && !parsed.model && input.mode === 'suggestions'
+        ? completionQueries(effective, scope, facets, [])
+        : [],
+    similar: nearby.flatMap((a) =>
+      byId.has(a.id) ? [{ product: byId.get(a.id)!, reason: a.reason }] : []
+    ),
+    intent: parsed.model
+      ? 'products'
+      : groups.brands.length
+        ? 'brands'
+        : groups.collections.length
+          ? 'collections'
+          : 'products',
+    groups,
+    items: ordered(selected),
+    total: ranked.length,
+    departments: departments.map((d) => ({
+      id: d,
+      count: ranked.filter((v) => v.entry.row.department === d).length
+    })),
+    corrections: corrected.slice(0, 3),
+    recommendations: [],
+    message:
+      raw && !ranked.length
+        ? parsed.model
+          ? 'Nemamo taj model ili oznaka nije tačno ukucana.'
+          : 'Nema rezultata koji ispunjavaju sve uslove.'
+        : null,
+    nextCursor:
+      offset + size < ranked.length
+        ? Buffer.from(JSON.stringify({ key, offset: offset + size })).toString('base64url')
+        : null
   };
 }

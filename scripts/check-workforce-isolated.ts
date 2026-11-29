@@ -96,6 +96,7 @@ try {
   const summary = (await workforceSummary(client, id(1), '2000-01-01', '2100-01-01')).find(
     (r) => r.id === id(10)
   );
+  assert.ok(summary);
   assert.equal(summary.createdTotal, 2);
   assert.equal(summary.createdToday, 2);
   assert.equal(summary.incompleteCount, 2);
@@ -104,11 +105,14 @@ try {
   assert.deepEqual(summary.hourly, { '01': 1, '02': 1 });
   const all = await workforceSummary(client, id(1), '2000-01-01', '2100-01-01');
   assert.equal(all.length, 2);
-  assert.equal(all.find((r) => r.id === id(11)).createdTotal, 0);
+  assert.equal(all.find((r) => r.id === id(11))?.createdTotal, 0);
   assert.equal(
     Number(
-      (await client.query(`SELECT ${meaningfulSpecsSql} AS n FROM product_variants v LIMIT 1`))
-        .rows[0].n
+      (
+        await client.query<{ n: number }>(
+          `SELECT ${meaningfulSpecsSql} AS n FROM product_variants v LIMIT 1`
+        )
+      ).rows[0]!.n
     ),
     2
   );
@@ -119,10 +123,11 @@ try {
   const rate = async () =>
     Number(
       (
-        await client.query(`SELECT ${effectiveRateSql('p')} AS rate FROM products p WHERE id=$1`, [
-          id(100)
-        ])
-      ).rows[0].rate
+        await client.query<{ rate: string }>(
+          `SELECT ${effectiveRateSql('p')} AS rate FROM products p WHERE id=$1`,
+          [id(100)]
+        )
+      ).rows[0]!.rate
     );
   assert.equal(await rate(), 100);
   const addRule = async (user: string | null, category: string | null, amount: number) =>
@@ -163,6 +168,7 @@ try {
   const final = (await workforceSummary(client, id(1), '2000-01-01', '2100-01-01')).find(
     (r) => r.id === id(10)
   );
+  assert.ok(final);
   assert.equal(Number(final.approvedAmountMinor), 500);
   assert.equal(final.creditedCount, 1);
   assert.equal(final.deletedCount, 1);

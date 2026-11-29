@@ -1,4 +1,4 @@
-import { Body, Controller, Delete, Get, Inject, Param, Put, Post, Req } from '@nestjs/common';
+import { Body, Controller, Get, Inject, Param, Put, Post, Req } from '@nestjs/common';
 import type { Request } from 'express';
 import type { Database } from '@daja/database';
 import { TransactionManager } from '@daja/database';
@@ -9,25 +9,43 @@ import { canManageSupplierChecks } from './supplier-access.js';
 import { CONFIG, DATABASE, LOGGER } from './tokens.js';
 import type { Logger } from '@daja/observability';
 import { resolveRequestContext } from './runtime/request-context.js';
-import { assertGrantablePermissions, assignableLocation, grantableRole, lockAccessPolicy, manageableUser, requireActiveOwner } from './access-policy.js';
+import {
+  assertGrantablePermissions,
+  assignableLocation,
+  grantableRole,
+  lockAccessPolicy,
+  manageableUser,
+  requireActiveOwner
+} from './access-policy.js';
 
-const assignmentSchema = z.object({
-  roleId: z.string().uuid(),
-  scope: z.enum(['location', 'all_locations']),
-  locationId: z.string().uuid().optional(),
-  primary: z.boolean().optional()
-}).superRefine((value, context) => {
-  if (value.scope === 'location' && !value.locationId) {
-    context.addIssue({ code: 'custom', path: ['locationId'], message: 'Location is required.' });
-  }
-  if (value.scope === 'all_locations' && value.locationId) {
-    context.addIssue({ code: 'custom', path: ['locationId'], message: 'Global assignment cannot have a location.' });
-  }
-});
+const assignmentSchema = z
+  .object({
+    roleId: z.string().uuid(),
+    scope: z.enum(['location', 'all_locations']),
+    locationId: z.string().uuid().optional(),
+    primary: z.boolean().optional()
+  })
+  .superRefine((value, context) => {
+    if (value.scope === 'location' && !value.locationId) {
+      context.addIssue({ code: 'custom', path: ['locationId'], message: 'Location is required.' });
+    }
+    if (value.scope === 'all_locations' && value.locationId) {
+      context.addIssue({
+        code: 'custom',
+        path: ['locationId'],
+        message: 'Global assignment cannot have a location.'
+      });
+    }
+  });
 
 const assignmentsSchema = z.object({ assignments: z.array(assignmentSchema).max(100) });
-const roleSchema = z.object({ name: z.string().trim().min(1).max(120), description: z.string().trim().max(500).optional() });
-const permissionSchema = z.object({ permissions: z.array(z.string().trim().min(1).max(120)).max(300) });
+const roleSchema = z.object({
+  name: z.string().trim().min(1).max(120),
+  description: z.string().trim().max(500).optional()
+});
+const permissionSchema = z.object({
+  permissions: z.array(z.string().trim().min(1).max(120)).max(300)
+});
 const createUserSchema = z.object({
   email: z.string().trim().email().max(320),
   displayName: z.string().trim().min(1).max(160),
@@ -53,7 +71,11 @@ export class AccessControlController {
       roles: ctx.roles,
       permissions: ctx.permissions,
       isOwner: Boolean(ctx.isOwner),
-      canManageSupplierChecks: await canManageSupplierChecks(this.database, ctx, this.config.STOREFRONT_ADMIN_EMAILS),
+      canManageSupplierChecks: await canManageSupplierChecks(
+        this.database,
+        ctx,
+        this.config.STOREFRONT_ADMIN_EMAILS
+      )
     };
   }
 
@@ -61,7 +83,7 @@ export class AccessControlController {
   async roles(@Req() request: Request) {
     const ctx = resolveRequestContext(request);
     requireAnyPermission(ctx, ['roles.view', 'admin.users']);
-    const result = await this.database.pool.query(
+    const result = await this.database.pool.query<Record<string, unknown>>(
       `SELECT r.id, r.organization_id AS "organizationId", r.code, r.name,
               r.description, r.system_role AS "system", r.is_system AS "isSystem",
               COUNT(DISTINCT ura.user_id)::int AS "userCount",
@@ -81,7 +103,7 @@ export class AccessControlController {
   async users(@Req() request: Request) {
     const ctx = resolveRequestContext(request);
     requireAnyPermission(ctx, ['users.view', 'admin.users']);
-    const result = await this.database.pool.query(
+    const result = await this.database.pool.query<Record<string, unknown>>(
       `SELECT u.id, u.email, u.display_name AS "displayName", u.active,
               COALESCE(jsonb_agg(jsonb_build_object(
                 'id', ura.id, 'roleId', ura.role_id, 'scope', ura.scope,
@@ -108,7 +130,8 @@ export class AccessControlController {
     return new TransactionManager(this.database.pool, this.logger).run(async (client) => {
       await lockAccessPolicy(client, ctx);
       await grantableRole(client, ctx, input.roleId);
-      if (!ctx.isOwner) throw new ValidationFailedError('Only the owner can create an all-locations assignment.');
+      if (!ctx.isOwner)
+        throw new ValidationFailedError('Only the owner can create an all-locations assignment.');
       const role = await client.query<{ id: string }>(
         `SELECT id FROM roles WHERE id = $1 AND organization_id = $2 AND deleted_at IS NULL`,
         [input.roleId, ctx.organizationId]
@@ -130,7 +153,10 @@ export class AccessControlController {
          ON CONFLICT DO NOTHING`,
         [ctx.organizationId, created.id, input.roleId]
       );
-      return { ...created, assignments: [{ roleId: input.roleId, scope: 'all_locations', primary: true }] };
+      return {
+        ...created,
+        assignments: [{ roleId: input.roleId, scope: 'all_locations', primary: true }]
+      };
     });
   }
 
@@ -139,7 +165,7 @@ export class AccessControlController {
     const ctx = resolveRequestContext(request);
     requireAnyPermission(ctx, ['roles.create', 'admin.users']);
     const input = parse(roleSchema, body);
-    const result = await this.database.pool.query(
+    const result = await this.database.pool.query<Record<string, unknown>>(
       `INSERT INTO roles (organization_id, name, description, system_role, is_system)
        VALUES ($1, $2, $3, false, false)
        RETURNING id, organization_id AS "organizationId", name, description, system_role AS "system"`,
@@ -149,7 +175,11 @@ export class AccessControlController {
   }
 
   @Put('roles/:roleId/permissions')
-  async updateRolePermissions(@Req() request: Request, @Param('roleId') roleId: string, @Body() body: unknown) {
+  async updateRolePermissions(
+    @Req() request: Request,
+    @Param('roleId') roleId: string,
+    @Body() body: unknown
+  ) {
     roleId = parse(z.string().uuid(), roleId);
     const ctx = resolveRequestContext(request);
     requireAnyPermission(ctx, ['roles.manage_permissions', 'admin.users']);
@@ -185,13 +215,22 @@ export class AccessControlController {
   }
 
   @Put('users/:userId/assignments')
-  async updateAssignments(@Req() request: Request, @Param('userId') userId: string, @Body() body: unknown) {
+  async updateAssignments(
+    @Req() request: Request,
+    @Param('userId') userId: string,
+    @Body() body: unknown
+  ) {
     userId = parse(z.string().uuid(), userId);
     const ctx = resolveRequestContext(request);
     requireAnyPermission(ctx, ['users.update', 'admin.users']);
     const input = parse(assignmentsSchema, body);
     const locations = await visibleLocationIds(this.database, ctx);
-    if (!ctx.isOwner && input.assignments.some((item) => item.scope === 'all_locations' || !locations.includes(item.locationId ?? ''))) {
+    if (
+      !ctx.isOwner &&
+      input.assignments.some(
+        (item) => item.scope === 'all_locations' || !locations.includes(item.locationId ?? '')
+      )
+    ) {
       throw new Error('Administrator cannot assign access outside its locations.');
     }
     if (!ctx.isOwner && input.assignments.some((item) => item.scope === 'all_locations')) {
@@ -204,19 +243,35 @@ export class AccessControlController {
         await grantableRole(client, ctx, assignment.roleId);
         if (assignment.locationId) await assignableLocation(client, ctx, assignment.locationId);
       }
-      const user = await client.query(`SELECT 1 FROM users WHERE id = $1 AND organization_id = $2`, [userId, ctx.organizationId]);
+      const user = await client.query(
+        `SELECT 1 FROM users WHERE id = $1 AND organization_id = $2`,
+        [userId, ctx.organizationId]
+      );
       if (user.rowCount !== 1) throw new Error('User not found.');
-      await client.query(`UPDATE user_role_assignments SET deleted_at = now(), updated_at = now(), version = version + 1 WHERE organization_id = $1 AND user_id = $2 AND deleted_at IS NULL`, [ctx.organizationId, userId]);
+      await client.query(
+        `UPDATE user_role_assignments SET deleted_at = now(), updated_at = now(), version = version + 1 WHERE organization_id = $1 AND user_id = $2 AND deleted_at IS NULL`,
+        [ctx.organizationId, userId]
+      );
       for (const assignment of input.assignments) {
         await client.query(
           `INSERT INTO user_role_assignments (organization_id, user_id, role_id, scope, location_id, is_primary)
            VALUES ($1, $2, $3, $4, $5, $6)
            ON CONFLICT DO NOTHING`,
-          [ctx.organizationId, userId, assignment.roleId, assignment.scope, assignment.locationId ?? null, assignment.primary ?? false]
+          [
+            ctx.organizationId,
+            userId,
+            assignment.roleId,
+            assignment.scope,
+            assignment.locationId ?? null,
+            assignment.primary ?? false
+          ]
         );
       }
       await requireActiveOwner(client, ctx);
-      await client.query(`UPDATE organization_access_policies SET policy_version = policy_version + 1, updated_at = now() WHERE organization_id = $1`, [ctx.organizationId]);
+      await client.query(
+        `UPDATE organization_access_policies SET policy_version = policy_version + 1, updated_at = now() WHERE organization_id = $1`,
+        [ctx.organizationId]
+      );
       return { updated: true, userId, assignments: input.assignments };
     });
   }
@@ -224,7 +279,8 @@ export class AccessControlController {
 
 function parse<T>(schema: z.ZodType<T>, body: unknown): T {
   const result = schema.safeParse(body);
-  if (!result.success) throw new ValidationFailedError('Invalid request body', { issues: result.error.issues });
+  if (!result.success)
+    throw new ValidationFailedError('Invalid request body', { issues: result.error.issues });
   return result.data;
 }
 
@@ -234,9 +290,15 @@ function requireAnyPermission(ctx: { permissions: string[] }, permissions: strin
   }
 }
 
-async function visibleLocationIds(database: Database, ctx: { organizationId: string; userId: string; isOwner?: boolean }): Promise<string[]> {
+async function visibleLocationIds(
+  database: Database,
+  ctx: { organizationId: string; userId: string; isOwner?: boolean }
+): Promise<string[]> {
   if (ctx.isOwner) {
-    const result = await database.pool.query(`SELECT id FROM locations WHERE organization_id = $1 AND active AND deleted_at IS NULL`, [ctx.organizationId]);
+    const result = await database.pool.query(
+      `SELECT id FROM locations WHERE organization_id = $1 AND active AND deleted_at IS NULL`,
+      [ctx.organizationId]
+    );
     return result.rows.map((row: { id: string }) => row.id);
   }
   const result = await database.pool.query(

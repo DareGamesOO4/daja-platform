@@ -93,15 +93,22 @@ export class MediaProcessingController {
     const ctx = resolveRequestContext(request);
     if (!ctx.isOwner) throw new TenantAccessDeniedError();
     const profile = parseWithSchema(mediaWorkerProfileSchema, body);
-    return new TransactionManager(this.db.pool, this.logger).run(async client => {
-      await client.query('SELECT pg_advisory_xact_lock(hashtext($1))', ['local-media:' + ctx.organizationId]);
+    return new TransactionManager(this.db.pool, this.logger).run(async (client) => {
+      await client.query('SELECT pg_advisory_xact_lock(hashtext($1))', [
+        'local-media:' + ctx.organizationId
+      ]);
       await client.query(
         `INSERT INTO media_worker_settings(organization_id,profile) VALUES ($1,$2::jsonb)
          ON CONFLICT(organization_id) DO UPDATE SET profile=excluded.profile`,
         [ctx.organizationId, JSON.stringify(profile)]
       );
-      await new AuditRepository(client).append({ ctx, aggregateType: 'organization', aggregateId: ctx.organizationId,
-        operation: 'media.worker.profile', afterPayload: profile });
+      await new AuditRepository(client).append({
+        ctx,
+        aggregateType: 'organization',
+        aggregateId: ctx.organizationId,
+        operation: 'media.worker.profile',
+        afterPayload: profile
+      });
       return { profile };
     });
   }
@@ -127,7 +134,7 @@ export class MediaProcessingController {
        WHERE media_processing_alerts.event_key IS DISTINCT FROM excluded.event_key`,
       [ctx.organizationId]
     );
-    const result = await this.db.pool.query(
+    const result = await this.db.pool.query<Record<string, unknown>>(
       `SELECT
         (SELECT event_key FROM media_processing_alerts WHERE organization_id=$1 ORDER BY last_failure_at DESC,id DESC LIMIT 1) AS "latestEventKey",
         (SELECT count(*)::int FROM media_processing_alerts al WHERE al.organization_id=$1 AND al.resolved_at IS NULL) AS "openAlerts",
@@ -144,9 +151,15 @@ export class MediaProcessingController {
     );
     const { studioSeenAt, studioOffline, studioImageError, studioLinkelError } =
       await this.presence.status(ctx.organizationId);
-    return { ...result.rows[0], studio: {
-      seenAt: studioSeenAt, offline: studioOffline, imageError: studioImageError, linkelError: studioLinkelError
-    } };
+    return {
+      ...result.rows[0],
+      studio: {
+        seenAt: studioSeenAt,
+        offline: studioOffline,
+        imageError: studioImageError,
+        linkelError: studioLinkelError
+      }
+    };
   }
 
   @Get()

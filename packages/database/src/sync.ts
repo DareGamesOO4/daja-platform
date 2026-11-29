@@ -61,14 +61,29 @@ export interface SyncEventRecord {
 }
 
 function syncLocations(ctx: Pick<RequestContext, 'scopedGrants' | 'isOwner'>): string[] | null {
-  if (ctx.isOwner || ctx.scopedGrants?.some(grant => grant.permission === 'sync.read' && grant.scope === 'all_locations')) return null;
-  return [...new Set((ctx.scopedGrants ?? []).filter(grant => grant.permission === 'sync.read' && grant.scope === 'location' && grant.locationId).map(grant => grant.locationId!))];
+  if (
+    ctx.isOwner ||
+    ctx.scopedGrants?.some(
+      (grant) => grant.permission === 'sync.read' && grant.scope === 'all_locations'
+    )
+  )
+    return null;
+  return [
+    ...new Set(
+      (ctx.scopedGrants ?? [])
+        .filter(
+          (grant) =>
+            grant.permission === 'sync.read' && grant.scope === 'location' && grant.locationId
+        )
+        .map((grant) => grant.locationId!)
+    )
+  ];
 }
 
 function transferLocations(ctx: Pick<RequestContext, 'scopedGrants' | 'isOwner'>): string[] | null {
-  const grants = (ctx.scopedGrants ?? []).filter(grant => grant.permission === 'transfers.view');
-  if (ctx.isOwner || grants.some(grant => grant.scope === 'all_locations')) return null;
-  return grants.flatMap(grant => grant.locationId ? [grant.locationId] : []);
+  const grants = (ctx.scopedGrants ?? []).filter((grant) => grant.permission === 'transfers.view');
+  if (ctx.isOwner || grants.some((grant) => grant.scope === 'all_locations')) return null;
+  return grants.flatMap((grant) => (grant.locationId ? [grant.locationId] : []));
 }
 
 export class SyncRepository {
@@ -163,7 +178,9 @@ export class SyncRepository {
         input.correlationId ?? ctx.correlationId,
         input.locationId ?? null,
         input.deviceSequence ?? 0,
-        input.basePayload === undefined ? null : JSON.stringify(redactCredentials(input.basePayload)),
+        input.basePayload === undefined
+          ? null
+          : JSON.stringify(redactCredentials(input.basePayload)),
         input.offlinePackageId ?? null,
         input.baselineRevision ?? null,
         input.businessCommandId ?? null
@@ -175,7 +192,9 @@ export class SyncRepository {
   async pushBatch(
     ctx: RequestContext,
     events: SyncPushEvent[],
-    materialize?: (event: SyncPushEvent) => Promise<SyncPushEvent | { conflict: SyncConflictCandidate }>,
+    materialize?: (
+      event: SyncPushEvent
+    ) => Promise<SyncPushEvent | { conflict: SyncConflictCandidate }>,
     authorizeConflict?: (event: SyncPushEvent) => Promise<void>
   ): Promise<
     Array<{
@@ -213,15 +232,19 @@ export class SyncRepository {
         });
         continue;
       }
-      const priorConflict = (await this.client.query<{ id: string; status: string }>(
-        `SELECT id, status FROM sync_conflicts
+      const priorConflict = (
+        await this.client.query<{ id: string; status: string }>(
+          `SELECT id, status FROM sync_conflicts
          WHERE organization_id=$1 AND event_id=$2 AND user_id=$3 AND device_id IS NOT DISTINCT FROM $4`,
-        [ctx.organizationId, event.eventId, ctx.userId, ctx.deviceId ?? null]
-      )).rows[0];
+          [ctx.organizationId, event.eventId, ctx.userId, ctx.deviceId ?? null]
+        )
+      ).rows[0];
       if (priorConflict) {
-        results.push(priorConflict.status === 'unresolved'
-          ? { eventId: event.eventId, status: 'conflict', conflictId: priorConflict.id }
-          : { eventId: event.eventId, status: 'duplicate' });
+        results.push(
+          priorConflict.status === 'unresolved'
+            ? { eventId: event.eventId, status: 'conflict', conflictId: priorConflict.id }
+            : { eventId: event.eventId, status: 'duplicate' }
+        );
         continue;
       }
 
@@ -265,8 +288,9 @@ export class SyncRepository {
   }
 
   async lockEvent(organizationId: string, eventId: string): Promise<void> {
-    await this.client.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))',
-      [`sync-event:${organizationId}:${eventId}`]);
+    await this.client.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', [
+      `sync-event:${organizationId}:${eventId}`
+    ]);
   }
 
   async pull(
@@ -302,43 +326,80 @@ export class SyncRepository {
          AND (aggregate_type NOT IN ('user','role') OR $6)
        ORDER BY revision ASC
        LIMIT $4`,
-      [ctx.organizationId, input.afterRevision, ctx.locationId ?? null, input.limit + 1, syncLocations(ctx), ctx.isOwner || ctx.scopedGrants?.some(grant => ['admin.users','users.view','roles.view'].includes(grant.permission) && grant.scope === 'all_locations') || false, transferLocations(ctx)]
+      [
+        ctx.organizationId,
+        input.afterRevision,
+        ctx.locationId ?? null,
+        input.limit + 1,
+        syncLocations(ctx),
+        ctx.isOwner ||
+          ctx.scopedGrants?.some(
+            (grant) =>
+              ['admin.users', 'users.view', 'roles.view'].includes(grant.permission) &&
+              grant.scope === 'all_locations'
+          ) ||
+          false,
+        transferLocations(ctx)
+      ]
     );
     const locations = syncLocations(ctx);
-    const scanned = result.rows.slice(0, input.limit).map(mapSyncEvent).map(event => {
-      if (locations === null) return event;
-      const snapshot = event.payload.operationalSnapshot as Record<string, unknown> | undefined;
-      if (snapshot?.kind !== 'catalog.item') return event;
-      const item = snapshot.record as Record<string, unknown> | undefined;
-      if (!item || !Array.isArray(item.locationBalances)) return event;
-      const locationBalances = item.locationBalances.filter((balance: { locationId: string }) => locations.includes(balance.locationId));
-      return { ...event, payload: { ...event.payload, operationalSnapshot: { ...snapshot, record: { ...item, locationBalances } } } };
-    });
-    const rows = locations === null ? scanned : scanned.filter(event => {
-      if (event.aggregateType === 'transfer') return true;
-      const allowed = new Set(locations);
-      const visible = (value: unknown): boolean => {
-        if (Array.isArray(value)) return value.every(visible);
-        if (value === null || typeof value !== 'object') return true;
-        return Object.entries(value).every(([key, item]) => {
-          if (/location_?id$/i.test(key)) {
-            return typeof item !== 'string' || allowed.has(item);
+    const scanned = result.rows
+      .slice(0, input.limit)
+      .map(mapSyncEvent)
+      .map((event) => {
+        if (locations === null) return event;
+        const snapshot = event.payload.operationalSnapshot as Record<string, unknown> | undefined;
+        if (snapshot?.kind !== 'catalog.item') return event;
+        const item = snapshot.record as Record<string, unknown> | undefined;
+        if (!item || !Array.isArray(item.locationBalances)) return event;
+        const locationBalances = item.locationBalances.filter((balance: { locationId: string }) =>
+          locations.includes(balance.locationId)
+        );
+        return {
+          ...event,
+          payload: {
+            ...event.payload,
+            operationalSnapshot: { ...snapshot, record: { ...item, locationBalances } }
           }
-          return visible(item);
-        });
-      };
-      return visible(event.payload) && visible(event.basePayload);
-    });
+        };
+      });
+    const rows =
+      locations === null
+        ? scanned
+        : scanned.filter((event) => {
+            if (event.aggregateType === 'transfer') return true;
+            const allowed = new Set(locations);
+            const visible = (value: unknown): boolean => {
+              if (Array.isArray(value)) return value.every(visible);
+              if (value === null || typeof value !== 'object') return true;
+              return Object.entries(value).every(([key, item]) => {
+                if (/location_?id$/i.test(key)) {
+                  return typeof item !== 'string' || allowed.has(item);
+                }
+                return visible(item);
+              });
+            };
+            return visible(event.payload) && visible(event.basePayload);
+          });
     const transferScope = transferLocations(ctx);
     return {
-      events: rows.map(event => {
+      events: rows.map((event) => {
         if (event.aggregateType !== 'transfer') return event;
-        const snapshot = event.payload.operationalSnapshot as { balances: { locationId: string }[] };
-        const balances = snapshot.balances.filter(balance =>
-          (ctx.locationId == null || balance.locationId === ctx.locationId) &&
-          (locations === null || locations.includes(balance.locationId)) &&
-          (transferScope === null || transferScope.includes(balance.locationId)));
-        return { ...event, locationId: null, payload: { operationalSnapshot: { ...snapshot, balances } }, basePayload: null };
+        const snapshot = event.payload.operationalSnapshot as {
+          balances: { locationId: string }[];
+        };
+        const balances = snapshot.balances.filter(
+          (balance) =>
+            (ctx.locationId == null || balance.locationId === ctx.locationId) &&
+            (locations === null || locations.includes(balance.locationId)) &&
+            (transferScope === null || transferScope.includes(balance.locationId))
+        );
+        return {
+          ...event,
+          locationId: null,
+          payload: { operationalSnapshot: { ...snapshot, balances } },
+          basePayload: null
+        };
       }),
       nextRevision: scanned.at(-1)?.revision ?? input.afterRevision,
       hasMore: result.rows.length > input.limit,
@@ -347,15 +408,23 @@ export class SyncRepository {
   }
 
   async status(organizationId: string) {
-    const { rows: [row] } = await this.client.query<{ revision: string | number; policyVersion: string | number }>(
+    const {
+      rows: [row]
+    } = await this.client.query<{ revision: string | number; policyVersion: string | number }>(
       `SELECT COALESCE((SELECT current_revision FROM organization_revisions WHERE organization_id = $1), 0) AS revision,
               COALESCE((SELECT policy_version FROM organization_access_policies WHERE organization_id = $1), 1) AS "policyVersion"`,
       [organizationId]
     );
-    return { revision: Number(row?.revision ?? 0), policyVersion: Number(row?.policyVersion ?? 1), serverTime: new Date().toISOString() };
+    return {
+      revision: Number(row?.revision ?? 0),
+      policyVersion: Number(row?.policyVersion ?? 1),
+      serverTime: new Date().toISOString()
+    };
   }
 
-  async mobileStartupSummary(ctx: Pick<RequestContext, 'organizationId' | 'scopedGrants' | 'isOwner'>) {
+  async mobileStartupSummary(
+    ctx: Pick<RequestContext, 'organizationId' | 'scopedGrants' | 'isOwner'>
+  ) {
     const [catalog, locations] = await Promise.all([
       this.client.query<{ count: string }>(
         `SELECT COUNT(*) AS count FROM product_variants v
@@ -379,11 +448,13 @@ export class SyncRepository {
     input: {
       limit: number;
       cursor?: string | undefined;
-      mobile?: {
-        variantIds?: string[] | undefined;
-        productIds?: string[] | undefined;
-        includeState: boolean;
-      } | undefined;
+      mobile?:
+        | {
+            variantIds?: string[] | undefined;
+            productIds?: string[] | undefined;
+            includeState: boolean;
+          }
+        | undefined;
     }
   ) {
     await this.ensureRevisionRow(ctx.organizationId);
@@ -414,17 +485,21 @@ export class SyncRepository {
               ${input.mobile ? ', media.thumbnail_url AS "thumbnailUri", tag."rfidPieces"' : ''}
        FROM products p
        JOIN product_variants v ON v.organization_id = p.organization_id AND v.product_id = p.id
-        AND v.deleted_at IS NULL ${input.mobile ? '': 'AND v.active'}
+        AND v.deleted_at IS NULL ${input.mobile ? '' : 'AND v.active'}
        LEFT JOIN departments d ON d.id = p.department_id AND d.organization_id = p.organization_id AND d.deleted_at IS NULL
        LEFT JOIN brands b ON b.id = p.brand_id AND b.organization_id = p.organization_id AND b.deleted_at IS NULL
        LEFT JOIN categories c ON c.id = p.primary_category_id AND c.organization_id = p.organization_id AND c.deleted_at IS NULL
        LEFT JOIN LATERAL (
          SELECT ma.public_url ${input.mobile ? ', derivative.public_url AS thumbnail_url' : ''} FROM product_media pm
          JOIN media_assets ma ON ma.id = pm.media_asset_id AND ma.status = 'ready'
-         ${input.mobile ? `LEFT JOIN LATERAL (
+         ${
+           input.mobile
+             ? `LEFT JOIN LATERAL (
            SELECT md.public_url FROM media_derivatives md WHERE md.media_asset_id = ma.id AND md.public_url IS NOT NULL
            ORDER BY (md.mime_type = 'image/webp') DESC, md.width ASC LIMIT 1
-         ) derivative ON true` : ''}
+         ) derivative ON true`
+             : ''
+         }
          WHERE pm.organization_id = p.organization_id AND pm.product_id = p.id
          ORDER BY pm.is_primary DESC, pm.position ASC LIMIT 1
        ) media ON true
@@ -457,7 +532,9 @@ export class SyncRepository {
                 CASE WHEN placement.metadata ->> 'binId' ~* '^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$'
                      THEN (placement.metadata ->> 'binId')::uuid ELSE ii.current_bin_id END AS bin_id,
                 (t.status = 'transferred' AND placement.location_id IS NULL AND placement.metadata ? 'transferId') AS in_transit
-                ${input.mobile ? `, jsonb_agg(jsonb_build_object('tagId', t.id, 'epc', t.epc, 'tagStatus', t.status,
+                ${
+                  input.mobile
+                    ? `, jsonb_agg(jsonb_build_object('tagId', t.id, 'epc', t.epc, 'tagStatus', t.status,
                   'barcode', v.barcode, 'locationId', CASE WHEN placement.id IS NOT NULL THEN placement.location_id ELSE ii.current_location_id END,
                   'zoneId', CASE WHEN placement.id IS NULL THEN ii.current_zone_id
                     WHEN placement.metadata->>'zoneId' ~* '^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$' THEN (placement.metadata->>'zoneId')::uuid
@@ -465,7 +542,9 @@ export class SyncRepository {
                   'binId', CASE WHEN placement.metadata->>'binId' ~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
                     THEN (placement.metadata->>'binId')::uuid ELSE ii.current_bin_id END))
                   FILTER (WHERE t.status NOT IN ('retired','sold','lost')
-                    AND NOT (t.status = 'transferred' AND placement.id IS NOT NULL AND placement.location_id IS NULL)) OVER () AS "rfidPieces"` : ''}
+                    AND NOT (t.status = 'transferred' AND placement.id IS NOT NULL AND placement.location_id IS NULL)) OVER () AS "rfidPieces"`
+                    : ''
+                }
          FROM rfid_tags t
          LEFT JOIN inventory_items ii ON ii.id = t.inventory_item_id AND ii.deleted_at IS NULL
          LEFT JOIN LATERAL (
@@ -473,10 +552,14 @@ export class SyncRepository {
            WHERE organization_id = t.organization_id AND tag_id = t.id AND event_type IN ('assigned', 'moved', 'returned')
            ORDER BY occurred_at DESC, id DESC LIMIT 1
          ) placement ON true
-         ${input.mobile ? `LEFT JOIN warehouse_bins placement_bin ON placement_bin.organization_id=t.organization_id
+         ${
+           input.mobile
+             ? `LEFT JOIN warehouse_bins placement_bin ON placement_bin.organization_id=t.organization_id
            AND placement_bin.deleted_at IS NULL
            AND placement_bin.id=CASE WHEN placement.metadata->>'binId' ~* '^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$'
-             THEN (placement.metadata->>'binId')::uuid END` : ''}
+             THEN (placement.metadata->>'binId')::uuid END`
+             : ''
+         }
          WHERE t.organization_id = p.organization_id AND t.deleted_at IS NULL
            AND (t.variant_id = v.id OR ii.variant_id = v.id)
            AND ($4::uuid[] IS NULL OR (CASE WHEN placement.id IS NOT NULL THEN placement.location_id ELSE ii.current_location_id END) = ANY($4::uuid[]))
@@ -486,18 +569,40 @@ export class SyncRepository {
          ${input.mobile ? 'AND (($5::uuid[] IS NULL AND $6::uuid[] IS NULL) OR v.id=ANY($5::uuid[]) OR p.id=ANY($6::uuid[]))' : ''}
        ORDER BY ${rowKey}
        LIMIT $3`,
-      [ctx.organizationId, cursor, input.limit + 1, syncLocations(ctx),
-        ...(input.mobile ? [input.mobile.variantIds ?? null, input.mobile.productIds ?? null] : [])]
+      [
+        ctx.organizationId,
+        cursor,
+        input.limit + 1,
+        syncLocations(ctx),
+        ...(input.mobile ? [input.mobile.variantIds ?? null, input.mobile.productIds ?? null] : [])
+      ]
     );
     const rows = result.rows.slice(0, input.limit);
     const pagination = {
-      nextCursor: result.rows.length > input.limit ? rows.at(-1)?.[input.mobile ? 'variantId' : 'productId'] : null,
+      nextCursor:
+        result.rows.length > input.limit
+          ? rows.at(-1)?.[input.mobile ? 'variantId' : 'productId']
+          : null,
       hasMore: result.rows.length > input.limit
     };
     if (input.mobile && !input.mobile.includeState) {
-      return { watermarkRevision: Number(revision.rows[0]?.current_revision ?? 0), items: rows, ...pagination };
+      return {
+        watermarkRevision: Number(revision.rows[0]?.current_revision ?? 0),
+        items: rows,
+        ...pagination
+      };
     }
-    const [departments, brands, categories, specificationKeys, locations, warehouses, zones, bins, salesConfiguration] = await Promise.all([
+    const [
+      departments,
+      brands,
+      categories,
+      specificationKeys,
+      locations,
+      warehouses,
+      zones,
+      bins,
+      salesConfiguration
+    ] = await Promise.all([
       this.client.query(
         `SELECT id, name FROM departments WHERE organization_id = $1 AND deleted_at IS NULL AND active ORDER BY sort_order, name`,
         [ctx.organizationId]
@@ -565,7 +670,12 @@ export class SyncRepository {
         zones: zones.rows,
         bins: bins.rows
       },
-      salesConfiguration: salesConfiguration.rows[0] ?? { services: [], staff: [], shifts: [], shiftOverrides: [] },
+      salesConfiguration: salesConfiguration.rows[0] ?? {
+        services: [],
+        staff: [],
+        shifts: [],
+        shiftOverrides: []
+      },
       ...pagination
     };
   }
@@ -586,7 +696,7 @@ export class SyncRepository {
        LIMIT $3`,
       [ctx.organizationId, status, input.limit]
     );
-    return result.rows.map(row => redactCredentials(row));
+    return result.rows.map((row) => redactCredentials(row));
   }
 
   async resolveConflict(
@@ -594,7 +704,13 @@ export class SyncRepository {
     conflictId: string,
     input: { resolution: Record<string, unknown>; status: 'resolved' | 'rejected'; reason: string }
   ) {
-    const result = await this.client.query(
+    const result = await this.client.query<{
+      id: string;
+      status: 'resolved' | 'rejected';
+      resolution: Record<string, unknown>;
+      reason: string;
+      resolvedAt: Date;
+    }>(
       `UPDATE sync_conflicts
        SET status = $3, resolution = $4::jsonb, reason = $5, resolved_at = now(), resolved_by = $6
        WHERE organization_id = $1 AND id = $2 AND status = 'unresolved'
@@ -608,13 +724,15 @@ export class SyncRepository {
         ctx.userId
       ]
     );
-    if (result.rowCount !== 1) {
-      throw new TenantAccessDeniedError();
-    }
-    return result.rows[0];
+    const resolved = result.rows[0];
+    if (!resolved) throw new TenantAccessDeniedError();
+    return resolved;
   }
 
-  private async detectConflict(organizationId: string, event: SyncPushEvent): Promise<SyncConflictCandidate | null> {
+  private async detectConflict(
+    organizationId: string,
+    event: SyncPushEvent
+  ): Promise<SyncConflictCandidate | null> {
     // The product editor submits one complete catalog form. A normal desktop
     // item save is therefore a deliberate last-save-wins edit, including its
     // selected gender, and must not become a false conflict merely because a
@@ -626,8 +744,8 @@ export class SyncRepository {
       typeof command === 'object' &&
       command !== null &&
       (['item.update', 'item.delete'].includes(String((command as Record<string, unknown>).kind)) ||
-       ((command as Record<string, unknown>).kind === 'item.promotion.clear' &&
-        (event.basePayload?.priceEdit as Record<string, unknown> | undefined)?.version === 1))
+        ((command as Record<string, unknown>).kind === 'item.promotion.clear' &&
+          (event.basePayload?.priceEdit as Record<string, unknown> | undefined)?.version === 1))
     ) {
       return null;
     }

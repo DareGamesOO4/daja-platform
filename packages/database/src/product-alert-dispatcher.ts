@@ -26,7 +26,9 @@ export class ProductAlertDispatcher {
     private readonly database: Database,
     private readonly logger: Logger,
     private readonly delivery: { send(input: QueuedEmail, client?: DbClient): Promise<void> },
-    private readonly sms: { send(input: { phone: string; message: string; tag: string }): Promise<void> },
+    private readonly sms: {
+      send(input: { phone: string; message: string; tag: string }): Promise<void>;
+    },
     private readonly privacy: { productAlertUnsubscribeUrl(subscriptionId: string): string }
   ) {}
 
@@ -40,32 +42,50 @@ export class ProductAlertDispatcher {
          AND v.active AND v.published AND v.deleted_at IS NULL AND p.active AND p.published AND p.deleted_at IS NULL
          AND (SELECT COALESCE(sum(b.quantity), 0) FROM inventory_balances b
            WHERE b.organization_id = s.organization_id AND b.variant_id = s.variant_id) > 0
-       GROUP BY s.organization_id, s.variant_id ORDER BY min(s.created_at) LIMIT 100`);
+       GROUP BY s.organization_id, s.variant_id ORDER BY min(s.created_at) LIMIT 100`
+    );
     for (const target of targets.rows) {
-      try { await this.notifyBackInStock({ organizationId: target.organization_id, variantId: target.variant_id, deliveryChannel: 'email' }); }
-      catch (error) { this.logger.error({ err: error, variantId: target.variant_id }, 'Back-in-stock catch-up failed'); }
+      try {
+        await this.notifyBackInStock({
+          organizationId: target.organization_id,
+          variantId: target.variant_id,
+          deliveryChannel: 'email'
+        });
+      } catch (error) {
+        this.logger.error(
+          { err: error, variantId: target.variant_id },
+          'Back-in-stock catch-up failed'
+        );
+      }
     }
   }
 
-  async notifyBackInStock(input: { organizationId: string; variantId: string; deliveryChannel?: 'email' }): Promise<void> {
-    const sms = await new TransactionManager(this.database.pool, this.logger).run(async client => {
-      const alerts = await new StorefrontRepository(client).claimBackInStockProductAlerts(input);
-      for (const alert of alerts) if (alert.deliveryChannel !== 'sms') await this.sendBackInStockEmail(alert, client);
-      return alerts.filter(alert => alert.deliveryChannel === 'sms');
-    });
-    await Promise.all(sms.map(alert => this.sendBackInStockSms(alert)));
+  async notifyBackInStock(input: {
+    organizationId: string;
+    variantId: string;
+    deliveryChannel?: 'email';
+  }): Promise<void> {
+    const sms = await new TransactionManager(this.database.pool, this.logger).run(
+      async (client) => {
+        const alerts = await new StorefrontRepository(client).claimBackInStockProductAlerts(input);
+        for (const alert of alerts)
+          if (alert.deliveryChannel !== 'sms') await this.sendBackInStockEmail(alert, client);
+        return alerts.filter((alert) => alert.deliveryChannel === 'sms');
+      }
+    );
+    await Promise.all(sms.map((alert) => this.sendBackInStockSms(alert)));
   }
 
-  async notifyPriceChanged(input: {
+  notifyPriceChanged(_input: {
     organizationId: string;
     variantId: string;
     previousPriceAmount: number;
     currentPriceAmount: number;
   }): Promise<void> {
-    if (input.previousPriceAmount === input.currentPriceAmount) return;
     // The database trigger has queued (or refreshed) exactly one debounced
     // event for this variant. The minute scheduler sends it only after the
     // ten-minute quiet period and after it verifies the price is still current.
+    return Promise.resolve();
   }
 
   async dispatchDueRegularPriceChanges(): Promise<void> {
@@ -73,28 +93,42 @@ export class ProductAlertDispatcher {
     this.dispatchingDueRegularPrices = true;
     try {
       const organizationId = this.config.PUBLIC_ORGANIZATION_ID;
-      if (organizationId && this.config.WHATSAPP_WISHLIST_PRICE_COUPONS_ENABLED &&
-          this.config.WHATSAPP_WISHLIST_PRICE_COUPON_TEMPLATE_APPROVED) {
-        await new TransactionManager(this.database.pool, this.logger).run(client =>
-          ProductAlertDispatcher.queueDueWishlistPriceCoupons(client, organizationId))
-          .catch(error => this.logger.error({ err: error }, 'Unable to queue WhatsApp wishlist coupons'));
+      if (
+        organizationId &&
+        this.config.WHATSAPP_WISHLIST_PRICE_COUPONS_ENABLED &&
+        this.config.WHATSAPP_WISHLIST_PRICE_COUPON_TEMPLATE_APPROVED
+      ) {
+        await new TransactionManager(this.database.pool, this.logger)
+          .run((client) =>
+            ProductAlertDispatcher.queueDueWishlistPriceCoupons(client, organizationId)
+          )
+          .catch((error) =>
+            this.logger.error({ err: error }, 'Unable to queue WhatsApp wishlist coupons')
+          );
       }
       const sms: Array<() => Promise<void>> = [];
-      await new TransactionManager(this.database.pool, this.logger).run(async client => {
-      const changes = await new StorefrontRepository(client).claimDueRegularPriceAlerts();
-      await Promise.all(
-        changes.map(async (change) => {
-          await this.sendPriceAlertEvent(change.organizationId, change.variantId, {
-            kind: change.previousPriceAmount > change.currentPriceAmount
-              ? 'regular_price_drop'
-              : 'regular_price_increase',
-            previousPriceAmount: change.previousPriceAmount,
-            currentPriceAmount: change.currentPriceAmount
-          }, client, sms);
-        })
-      );
+      await new TransactionManager(this.database.pool, this.logger).run(async (client) => {
+        const changes = await new StorefrontRepository(client).claimDueRegularPriceAlerts();
+        await Promise.all(
+          changes.map(async (change) => {
+            await this.sendPriceAlertEvent(
+              change.organizationId,
+              change.variantId,
+              {
+                kind:
+                  change.previousPriceAmount > change.currentPriceAmount
+                    ? 'regular_price_drop'
+                    : 'regular_price_increase',
+                previousPriceAmount: change.previousPriceAmount,
+                currentPriceAmount: change.currentPriceAmount
+              },
+              client,
+              sms
+            );
+          })
+        );
       });
-      await Promise.all(sms.map(send => send()));
+      await Promise.all(sms.map((send) => send()));
     } catch (error) {
       this.logger.error({ err: error }, 'Unable to dispatch due regular price alerts');
     } finally {
@@ -103,7 +137,8 @@ export class ProductAlertDispatcher {
   }
 
   static async queueDueWishlistPriceCoupons(client: DbClient, organizationId: string) {
-    const events = await client.query<{ id: string }>(`WITH due AS (
+    const events = await client.query<{ id: string }>(
+      `WITH due AS (
       SELECT id FROM product_regular_price_alert_events
       WHERE organization_id=$1 AND available_at<=now() AND created_at>now()-interval '6 hours'
         AND whatsapp_coupon_checked_at IS NULL AND superseded_at IS NULL
@@ -111,12 +146,16 @@ export class ProductAlertDispatcher {
       ORDER BY available_at,id LIMIT 25 FOR UPDATE SKIP LOCKED
     )
     UPDATE product_regular_price_alert_events e SET whatsapp_coupon_checked_at=now()
-    FROM due WHERE e.id=due.id RETURNING e.id`, [organizationId]);
-    for (const event of events.rows) await ProductAlertDispatcher.queueWishlistPriceCoupons(client, event.id);
+    FROM due WHERE e.id=due.id RETURNING e.id`,
+      [organizationId]
+    );
+    for (const event of events.rows)
+      await ProductAlertDispatcher.queueWishlistPriceCoupons(client, event.id);
   }
 
   private static async queueWishlistPriceCoupons(client: DbClient, eventId: string) {
-    await client.query(`WITH eligible_price AS (
+    await client.query(
+      `WITH eligible_price AS (
       SELECT e.*, v.product_id, v.name AS variant_name, v.currency, p.name,
         e.current_price_amount - e.previous_price_amount AS discount
       FROM product_regular_price_alert_events e
@@ -174,7 +213,8 @@ export class ProductAlertDispatcher {
     INSERT INTO wishlist_price_coupons (price_event_id, customer_id, promotion_id, delivery_id, variant_id, regular_price_at_issue)
     SELECT c.id, c.customer_id, c.promotion_id, m.id, c.variant_id, c.current_price_amount FROM candidates c
     JOIN messages m ON m.dedupe_key = 'price-coupon:' || c.id || ':' || c.customer_id`,
-    [eventId, WISHLIST_PRICE_COUPON_TEMPLATE, WISHLIST_PRICE_COUPON_CONSENT]);
+      [eventId, WISHLIST_PRICE_COUPON_TEMPLATE, WISHLIST_PRICE_COUPON_CONSENT]
+    );
   }
 
   async dispatchDueSaleStarts(): Promise<void> {
@@ -182,19 +222,27 @@ export class ProductAlertDispatcher {
     this.dispatchingDueSales = true;
     try {
       const sms: Array<() => Promise<void>> = [];
-      await new TransactionManager(this.database.pool, this.logger).run(async client => {
-      const sales = await new StorefrontRepository(client).claimDueSalePriceAlerts();
-      await Promise.all(
-        sales.map((sale) => this.sendPriceAlertEvent(sale.organizationId, sale.variantId, {
-          kind: 'sale_started',
-          previousPriceAmount: sale.regularPriceAmount,
-          currentPriceAmount: sale.salePriceAmount,
-          saleValidFrom: sale.validFrom,
-          saleValidUntil: sale.validUntil
-        }, client, sms))
-      );
+      await new TransactionManager(this.database.pool, this.logger).run(async (client) => {
+        const sales = await new StorefrontRepository(client).claimDueSalePriceAlerts();
+        await Promise.all(
+          sales.map((sale) =>
+            this.sendPriceAlertEvent(
+              sale.organizationId,
+              sale.variantId,
+              {
+                kind: 'sale_started',
+                previousPriceAmount: sale.regularPriceAmount,
+                currentPriceAmount: sale.salePriceAmount,
+                saleValidFrom: sale.validFrom,
+                saleValidUntil: sale.validUntil
+              },
+              client,
+              sms
+            )
+          )
+        );
       });
-      await Promise.all(sms.map(send => send()));
+      await Promise.all(sms.map((send) => send()));
     } catch (error) {
       this.logger.error({ err: error }, 'Unable to dispatch due sale price alerts');
     } finally {
@@ -202,41 +250,49 @@ export class ProductAlertDispatcher {
     }
   }
 
-  private async sendBackInStockEmail(alert: ProductAlertNotification, client?: DbClient): Promise<void> {
+  private async sendBackInStockEmail(
+    alert: ProductAlertNotification,
+    client?: DbClient
+  ): Promise<void> {
     if (!alert.email) return;
     const name = productName(alert);
     const url = this.productUrl(alert.slug);
-    await this.delivery.send({
-      organizationId: alert.organizationId,
-      recipients: [alert.email],
-      fromEmail: this.fromEmail(),
-      subject: `${name} je ponovo na stanju | DajaShop`,
-      text: [
-        `Dobre vesti — ${name} je ponovo na stanju.`,
-        `Trenutna cena: ${formatMoney(alert.currentPriceAmount, alert.currency)}.`,
-        '',
-        `Pogledajte proizvod: ${url}`,
-        `Odjava od ovog obaveštenja: ${this.privacy.productAlertUnsubscribeUrl(alert.subscriptionId)}`
-      ].join('\n'),
-      html: emailPage({
-        title: 'Ponovo je na stanju',
-        introduction: `Artikal <strong>${escapeHtml(name)}</strong>, za koji ste tražili obaveštenje, ponovo je dostupan.`,
-        price: formatMoney(alert.currentPriceAmount, alert.currency),
-        buttonLabel: 'Pogledajte proizvod',
-        url,
+    await this.delivery.send(
+      {
+        organizationId: alert.organizationId,
+        recipients: [alert.email],
+        fromEmail: this.fromEmail(),
+        subject: `${name} je ponovo na stanju | DajaShop`,
+        text: [
+          `Dobre vesti — ${name} je ponovo na stanju.`,
+          `Trenutna cena: ${formatMoney(alert.currentPriceAmount, alert.currency)}.`,
+          '',
+          `Pogledajte proizvod: ${url}`,
+          `Odjava od ovog obaveštenja: ${this.privacy.productAlertUnsubscribeUrl(alert.subscriptionId)}`
+        ].join('\n'),
+        html: emailPage({
+          title: 'Ponovo je na stanju',
+          introduction: `Artikal <strong>${escapeHtml(name)}</strong>, za koji ste tražili obaveštenje, ponovo je dostupan.`,
+          price: formatMoney(alert.currentPriceAmount, alert.currency),
+          buttonLabel: 'Pogledajte proizvod',
+          url,
+          unsubscribeUrl: this.privacy.productAlertUnsubscribeUrl(alert.subscriptionId),
+          siteUrl: this.config.STOREFRONT_PUBLIC_BASE_URL
+        }),
+        productAlertSubscriptionId: alert.subscriptionId,
         unsubscribeUrl: this.privacy.productAlertUnsubscribeUrl(alert.subscriptionId),
-        siteUrl: this.config.STOREFRONT_PUBLIC_BASE_URL
-      }),
-      productAlertSubscriptionId: alert.subscriptionId,
-      unsubscribeUrl: this.privacy.productAlertUnsubscribeUrl(alert.subscriptionId),
-      tag: 'product-back-in-stock'
-    }, client);
+        tag: 'product-back-in-stock'
+      },
+      client
+    );
   }
 
   private async sendPriceAlertEvent(
     organizationId: string,
     variantId: string,
-    event: PriceAlertEvent, client: DbClient, sms: Array<() => Promise<void>>
+    event: PriceAlertEvent,
+    client: DbClient,
+    sms: Array<() => Promise<void>>
   ): Promise<void> {
     const alerts = await new StorefrontRepository(client).claimPriceChangeProductAlerts({
       organizationId,
@@ -252,7 +308,8 @@ export class ProductAlertDispatcher {
 
   private async sendPriceChangeEmail(
     alert: ProductAlertNotification,
-    event: PriceAlertEvent, client?: DbClient
+    event: PriceAlertEvent,
+    client?: DbClient
   ): Promise<void> {
     if (!alert.email) return;
     const name = productName(alert);
@@ -264,53 +321,60 @@ export class ProductAlertDispatcher {
     const savings = priceDropped
       ? formatMoney(previousPriceAmount - event.currentPriceAmount, alert.currency)
       : undefined;
-    const discountPercent = priceDropped && previousPriceAmount > 0
-      ? Math.round(((previousPriceAmount - event.currentPriceAmount) / previousPriceAmount) * 100)
-      : undefined;
+    const discountPercent =
+      priceDropped && previousPriceAmount > 0
+        ? Math.round(((previousPriceAmount - event.currentPriceAmount) / previousPriceAmount) * 100)
+        : undefined;
     const previousPriceLabel = event.kind === 'sale_started' ? 'Redovna cena' : 'Prethodna cena';
     const currentPriceLabel = event.kind === 'sale_started' ? 'Akcijska cena' : 'Nova cena';
     const brandUrl = this.brandUrl(alert.brand);
-    await this.delivery.send({
-      organizationId: alert.organizationId,
-      recipients: [alert.email],
-      fromEmail: this.fromEmail(),
-      subject: priceAlertSubject(event.kind, name),
-      text: [
-        priceAlertHeading(event.kind, name),
-        `${previousPriceLabel}: ${oldPrice}`,
-        `${currentPriceLabel}: ${currentPrice}`,
-        ...(savings ? [`Ušteda: ${savings}`] : []),
-        ...(event.saleValidFrom && event.saleValidUntil
-          ? [`Akcija važi od ${formatSaleDate(event.saleValidFrom)} do ${formatSaleDate(event.saleValidUntil)}.`]
-          : []),
-        '',
-        `Pogledajte proizvod: ${url}`,
-        `Odjava od ovog obaveštenja: ${this.privacy.productAlertUnsubscribeUrl(alert.subscriptionId)}`
-      ].join('\n'),
-      html: priceChangeEmail({
-        productName: name,
-        brand: alert.brand,
-        model: alert.variantName?.trim() || alert.sku,
-        ...(brandUrl ? { brandUrl } : {}),
-        emailAssetBaseUrl: this.emailAssetBaseUrl(),
-        freeShippingThreshold: formatMoney(this.config.STOREFRONT_FREE_SHIPPING_THRESHOLD_RSD, alert.currency),
-        imageUrl: alert.imageUrl,
-        previousPrice: oldPrice,
-        currentPrice,
-        ...(savings ? { savings } : {}),
-        ...(discountPercent ? { discountPercent } : {}),
-        kind: event.kind,
-        ...(event.saleValidFrom ? { saleValidFrom: event.saleValidFrom } : {}),
-        ...(event.saleValidUntil ? { saleValidUntil: event.saleValidUntil } : {}),
-        url,
-        unsubscribeUrl: this.privacy.productAlertUnsubscribeUrl(alert.subscriptionId)
-      }),
-      productAlertSubscriptionId: alert.subscriptionId,
-      unsubscribeUrl: this.privacy.productAlertUnsubscribeUrl(alert.subscriptionId),
-      tag: event.kind === 'sale_started'
-        ? 'product-sale-start'
-        : 'product-regular-price-change'
-    }, client);
+    await this.delivery.send(
+      {
+        organizationId: alert.organizationId,
+        recipients: [alert.email],
+        fromEmail: this.fromEmail(),
+        subject: priceAlertSubject(event.kind, name),
+        text: [
+          priceAlertHeading(event.kind, name),
+          `${previousPriceLabel}: ${oldPrice}`,
+          `${currentPriceLabel}: ${currentPrice}`,
+          ...(savings ? [`Ušteda: ${savings}`] : []),
+          ...(event.saleValidFrom && event.saleValidUntil
+            ? [
+                `Akcija važi od ${formatSaleDate(event.saleValidFrom)} do ${formatSaleDate(event.saleValidUntil)}.`
+              ]
+            : []),
+          '',
+          `Pogledajte proizvod: ${url}`,
+          `Odjava od ovog obaveštenja: ${this.privacy.productAlertUnsubscribeUrl(alert.subscriptionId)}`
+        ].join('\n'),
+        html: priceChangeEmail({
+          productName: name,
+          brand: alert.brand,
+          model: alert.variantName?.trim() || alert.sku,
+          ...(brandUrl ? { brandUrl } : {}),
+          emailAssetBaseUrl: this.emailAssetBaseUrl(),
+          freeShippingThreshold: formatMoney(
+            this.config.STOREFRONT_FREE_SHIPPING_THRESHOLD_RSD,
+            alert.currency
+          ),
+          imageUrl: alert.imageUrl,
+          previousPrice: oldPrice,
+          currentPrice,
+          ...(savings ? { savings } : {}),
+          ...(discountPercent ? { discountPercent } : {}),
+          kind: event.kind,
+          ...(event.saleValidFrom ? { saleValidFrom: event.saleValidFrom } : {}),
+          ...(event.saleValidUntil ? { saleValidUntil: event.saleValidUntil } : {}),
+          url,
+          unsubscribeUrl: this.privacy.productAlertUnsubscribeUrl(alert.subscriptionId)
+        }),
+        productAlertSubscriptionId: alert.subscriptionId,
+        unsubscribeUrl: this.privacy.productAlertUnsubscribeUrl(alert.subscriptionId),
+        tag: event.kind === 'sale_started' ? 'product-sale-start' : 'product-regular-price-change'
+      },
+      client
+    );
   }
 
   private async sendBackInStockSms(alert: ProductAlertNotification): Promise<void> {
@@ -347,9 +411,7 @@ export class ProductAlertDispatcher {
         url,
         `Odjava: ${this.privacy.productAlertUnsubscribeUrl(alert.subscriptionId)}`
       ].join('\n'),
-      tag: event.kind === 'sale_started'
-        ? 'product-sale-start'
-        : 'product-regular-price-change'
+      tag: event.kind === 'sale_started' ? 'product-sale-start' : 'product-regular-price-change'
     });
   }
 
@@ -375,12 +437,27 @@ export class ProductAlertDispatcher {
 }
 
 function emailPage(input: {
-  title: string; introduction: string; price: string; buttonLabel: string;
-  url: string; unsubscribeUrl: string; siteUrl: string;
+  title: string;
+  introduction: string;
+  price: string;
+  buttonLabel: string;
+  url: string;
+  unsubscribeUrl: string;
+  siteUrl: string;
 }): string {
-  return brandedEmail({ siteUrl: input.siteUrl, eyebrow: 'OBAVEŠTENJE O ARTIKLU', title: input.title,
-    content: '<p>' + input.introduction + '</p><p style="font-size:28px;font-weight:bold">' + escapeHtml(input.price) + '</p>',
-    button: { label: input.buttonLabel, url: input.url }, unsubscribeUrl: input.unsubscribeUrl });
+  return brandedEmail({
+    siteUrl: input.siteUrl,
+    eyebrow: 'OBAVEŠTENJE O ARTIKLU',
+    title: input.title,
+    content:
+      '<p>' +
+      input.introduction +
+      '</p><p style="font-size:28px;font-weight:bold">' +
+      escapeHtml(input.price) +
+      '</p>',
+    button: { label: input.buttonLabel, url: input.url },
+    unsubscribeUrl: input.unsubscribeUrl
+  });
 }
 
 function priceChangeEmail(input: {
@@ -429,12 +506,20 @@ function priceChangeEmail(input: {
   const brandBadge = brand
     ? '<table role="presentation" cellspacing="0" cellpadding="0" border="0" style="margin:0 0 13px"><tr><td bgcolor="#eef1f5" style="padding:6px 10px;background-color:#eef1f5;border-radius:7px">' +
       (brandUrl
-        ? '<a href="' + brandUrl + '" style="color:#4b5563;font-size:11px;font-weight:800;letter-spacing:0.06em;text-decoration:none">' + brand + '</a>'
-        : '<p style="margin:0;color:#4b5563;font-size:11px;font-weight:800;letter-spacing:0.06em">' + brand + '</p>') +
+        ? '<a href="' +
+          brandUrl +
+          '" style="color:#4b5563;font-size:11px;font-weight:800;letter-spacing:0.06em;text-decoration:none">' +
+          brand +
+          '</a>'
+        : '<p style="margin:0;color:#4b5563;font-size:11px;font-weight:800;letter-spacing:0.06em">' +
+          brand +
+          '</p>') +
       '</td></tr></table>'
     : '';
   const modelBlock = model
-    ? '<p class="price-model" style="margin:0 0 20px;color:#6b7280;font-size:20px;line-height:1.3;font-weight:400">' + model + '</p>'
+    ? '<p class="price-model" style="margin:0 0 20px;color:#6b7280;font-size:20px;line-height:1.3;font-weight:400">' +
+      model +
+      '</p>'
     : '';
   const heroCopy = saleStarted
     ? 'Artikal koji pratite je sada <strong style="color:#e30613">na akciji.</strong>'
@@ -442,7 +527,9 @@ function priceChangeEmail(input: {
       ? 'Cena artikla koji pratite je sada <strong style="color:#e30613">niža.</strong>'
       : 'Redovna cena artikla koji pratite je upravo ažurirana.';
   const savingsBlock = input.savings
-    ? '<tr><td class="price-savings" colspan="' + (input.discountPercent ? '2' : '1') + '" bgcolor="#f7f8fc" style="padding:0 14px 14px;background-color:#f7f8fc">' +
+    ? '<tr><td class="price-savings" colspan="' +
+      (input.discountPercent ? '2' : '1') +
+      '" bgcolor="#f7f8fc" style="padding:0 14px 14px;background-color:#f7f8fc">' +
       '<p style="margin:0;color:#16853a;font-size:11px;font-weight:800;letter-spacing:0.04em">◇ UŠTEDA: ' +
       escapeHtml(input.savings) +
       '</p></td></tr>'
@@ -461,44 +548,63 @@ function priceChangeEmail(input: {
       (saleStarted ? 'AKCIJA JE POČELA' : 'CENA JE PALA') +
       '</p></td></tr></table>'
     : '';
-  const salePeriodBlock = saleStarted && input.saleValidFrom && input.saleValidUntil
-    ? '<p class="price-sale-period" style="margin:12px 0 0;color:#71717a;font-size:11px;line-height:1.45">Akcija traje od ' +
-      escapeHtml(formatSaleDate(input.saleValidFrom)) +
-      ' do ' +
-      escapeHtml(formatSaleDate(input.saleValidUntil)) +
-      '.</p>'
-    : '';
+  const salePeriodBlock =
+    saleStarted && input.saleValidFrom && input.saleValidUntil
+      ? '<p class="price-sale-period" style="margin:12px 0 0;color:#71717a;font-size:11px;line-height:1.45">Akcija traje od ' +
+        escapeHtml(formatSaleDate(input.saleValidFrom)) +
+        ' do ' +
+        escapeHtml(formatSaleDate(input.saleValidUntil)) +
+        '.</p>'
+      : '';
   const productFeatureBlock = ''; // Only verified catalog specifications belong in customer emails.
   const benefitsBlock =
     '<table class="price-benefits" role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" bgcolor="#f8f8fa" style="width:100%;margin:30px 0 0;background-color:#f8f8fa;border-radius:10px;overflow:hidden"><tr>' +
     '<td class="price-benefit" width="24%" valign="top" style="width:24%;padding:16px 10px 14px">' +
-    '<img src="' + emailAssetBaseUrl + '/benefit-delivery.png" alt="" width="20" height="20" style="display:block;width:20px;height:20px;border:0;margin:0 0 8px" /><p class="price-benefit-title" style="margin:0;color:#111111;font-size:10px;line-height:1.25;font-weight:800">Besplatna dostava</p><p class="price-benefit-copy" style="margin:4px 0 0;color:#52525b;font-size:10px;line-height:1.35">za porudžbine<br>od ' + escapeHtml(input.freeShippingThreshold) + '</p></td>' +
+    '<img src="' +
+    emailAssetBaseUrl +
+    '/benefit-delivery.png" alt="" width="20" height="20" style="display:block;width:20px;height:20px;border:0;margin:0 0 8px" /><p class="price-benefit-title" style="margin:0;color:#111111;font-size:10px;line-height:1.25;font-weight:800">Besplatna dostava</p><p class="price-benefit-copy" style="margin:4px 0 0;color:#52525b;font-size:10px;line-height:1.35">za porudžbine<br>od ' +
+    escapeHtml(input.freeShippingThreshold) +
+    '</p></td>' +
     '<td class="price-benefit-divider" width="1" valign="middle" style="width:1px;padding:0"><table role="presentation" width="1" height="44" cellspacing="0" cellpadding="0" border="0" style="width:1px;height:44px"><tr><td bgcolor="#e1e3e8" style="width:1px;height:44px;background-color:#e1e3e8;font-size:0;line-height:0">&nbsp;</td></tr></table></td>' +
     '<td class="price-benefit" width="24%" valign="top" style="width:24%;padding:16px 10px 14px">' +
-    '<img src="' + emailAssetBaseUrl + '/benefit-warranty.png" alt="" width="20" height="20" style="display:block;width:20px;height:20px;border:0;margin:0 0 8px" /><p class="price-benefit-title" style="margin:0;color:#111111;font-size:10px;line-height:1.25;font-weight:800">Podaci o garanciji</p><p class="price-benefit-copy" style="margin:4px 0 0;color:#52525b;font-size:10px;line-height:1.35">u opisu<br>izabranog artikla</p></td>' +
+    '<img src="' +
+    emailAssetBaseUrl +
+    '/benefit-warranty.png" alt="" width="20" height="20" style="display:block;width:20px;height:20px;border:0;margin:0 0 8px" /><p class="price-benefit-title" style="margin:0;color:#111111;font-size:10px;line-height:1.25;font-weight:800">Podaci o garanciji</p><p class="price-benefit-copy" style="margin:4px 0 0;color:#52525b;font-size:10px;line-height:1.35">u opisu<br>izabranog artikla</p></td>' +
     '<td class="price-benefit-divider" width="1" valign="middle" style="width:1px;padding:0"><table role="presentation" width="1" height="44" cellspacing="0" cellpadding="0" border="0" style="width:1px;height:44px"><tr><td bgcolor="#e1e3e8" style="width:1px;height:44px;background-color:#e1e3e8;font-size:0;line-height:0">&nbsp;</td></tr></table></td>' +
     '<td class="price-benefit" width="24%" valign="top" style="width:24%;padding:16px 10px 14px">' +
-    '<img src="' + emailAssetBaseUrl + '/benefit-return.png" alt="" width="20" height="20" style="display:block;width:20px;height:20px;border:0;margin:0 0 8px" /><p class="price-benefit-title" style="margin:0;color:#111111;font-size:10px;line-height:1.25;font-weight:800">Jednostavan povrat</p><p class="price-benefit-copy" style="margin:4px 0 0;color:#52525b;font-size:10px;line-height:1.35">14 dana pravo na<br>povrat</p></td>' +
+    '<img src="' +
+    emailAssetBaseUrl +
+    '/benefit-return.png" alt="" width="20" height="20" style="display:block;width:20px;height:20px;border:0;margin:0 0 8px" /><p class="price-benefit-title" style="margin:0;color:#111111;font-size:10px;line-height:1.25;font-weight:800">Jednostavan povrat</p><p class="price-benefit-copy" style="margin:4px 0 0;color:#52525b;font-size:10px;line-height:1.35">14 dana pravo na<br>povrat</p></td>' +
     '<td class="price-benefit-divider" width="1" valign="middle" style="width:1px;padding:0"><table role="presentation" width="1" height="44" cellspacing="0" cellpadding="0" border="0" style="width:1px;height:44px"><tr><td bgcolor="#e1e3e8" style="width:1px;height:44px;background-color:#e1e3e8;font-size:0;line-height:0">&nbsp;</td></tr></table></td>' +
     '<td class="price-benefit" width="24%" valign="top" style="width:24%;padding:16px 10px 14px">' +
-    '<img src="' + emailAssetBaseUrl + '/benefit-support.png" alt="" width="20" height="20" style="display:block;width:20px;height:20px;border:0;margin:0 0 8px" /><p class="price-benefit-title" style="margin:0;color:#111111;font-size:10px;line-height:1.25;font-weight:800">Korisnička podrška</p><p class="price-benefit-copy" style="margin:4px 0 0;color:#52525b;font-size:10px;line-height:1.35">Tu smo za vas<br>svakog dana</p></td>' +
+    '<img src="' +
+    emailAssetBaseUrl +
+    '/benefit-support.png" alt="" width="20" height="20" style="display:block;width:20px;height:20px;border:0;margin:0 0 8px" /><p class="price-benefit-title" style="margin:0;color:#111111;font-size:10px;line-height:1.25;font-weight:800">Korisnička podrška</p><p class="price-benefit-copy" style="margin:4px 0 0;color:#52525b;font-size:10px;line-height:1.35">Tu smo za vas<br>svakog dana</p></td>' +
     '</tr></table>';
   const communityBlock =
     '<table class="price-community" role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="width:100%;margin:20px 0 0"><tr><td align="center">' +
     '<p style="margin:0;color:#27272a;font-size:15px;line-height:1.4">Hvala što ste deo DajaShop zajednice!</p>' +
-    '<p style="margin:12px 0 0;font-size:13px"><a href="' + escapeHtml(new URL('/contact', input.url).toString()) + '" style="color:inherit">Kontaktirajte DajaShop</a></p></td></tr></table>';
+    '<p style="margin:12px 0 0;font-size:13px"><a href="' +
+    escapeHtml(new URL('/contact', input.url).toString()) +
+    '" style="color:inherit">Kontaktirajte DajaShop</a></p></td></tr></table>';
 
   return (
     '<!doctype html><html lang="sr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1.0"><meta name="color-scheme" content="light dark"><meta name="supported-color-schemes" content="light dark">' +
     '<style>:root{color-scheme:light dark;supported-color-schemes:light dark}.price-logo-dark{display:none!important;max-height:0;overflow:hidden}@media only screen and (max-width:640px){.price-shell{width:100% !important}.price-outer{padding:0 !important}.price-header{padding:24px 20px 8px !important}.price-content{padding:28px 20px !important}.price-footer{padding:20px !important}.price-product-top{padding:18px 16px 0 !important}.price-product-media,.price-product-info{display:block !important;width:auto !important}.price-product-media{padding:12px 0 6px !important}.price-product-info{padding:18px 4px 20px !important}.price-image-frame{width:220px !important;height:240px !important}.price-product-image{width:190px !important;height:226px !important}.price-button{display:block !important;text-align:center !important}.price-link{word-break:break-all !important}.price-product-feature{display:block !important;width:auto !important;padding-left:10px !important;border-bottom:1px solid #e5e7eb !important}.price-product-feature-divider,.price-benefit-divider{display:none !important}.price-product-feature:last-child,.price-benefit:last-child{border-bottom:0 !important}.price-benefit{display:block !important;width:auto !important;border-right:0 !important;border-bottom:1px solid #e5e7eb !important}}@media (prefers-color-scheme:dark){.price-logo-light{display:none!important}.price-logo-dark{display:block!important;max-height:none!important;overflow:visible!important}.price-body,.price-page,.price-outer{background:#27272a !important}.price-shell,.price-header{background:#2c2c2e !important}.price-footer{background:#353538 !important;border-color:#48484a !important}.price-product-card{border-color:#48484a !important}.price-content h1,.price-content h2,.price-content p,.price-content td,.price-content a,.price-brand,.price-product-name,.price-current,.price-price-label{color:#fafafa !important}.price-copy,.price-footer,.price-eyebrow,.price-product-copy,.price-old,.price-link,.price-sale-period{color:#d4d4d8 !important}.price-product-card,.price-product-card td,.price-product-media,.price-image-frame,.price-image-frame td,.price-summary,.price-summary td,.price-benefits,.price-benefits td{background-color:#3a3a3c !important;background-image:linear-gradient(#3a3a3c,#3a3a3c) !important}.price-benefit-copy,.price-social-copy{color:#d4d4d8 !important}.price-savings{background-color:#3a3a3c !important}.price-savings p{color:#b8f0c7 !important}.price-drop-badge td{background-color:#4d1c24 !important}.price-discount,.price-discount td,.price-button-cell{background-color:#e30613 !important}.price-button{color:#ffffff !important}}</style>' +
-    '</head><body class="price-body" style="margin:0;padding:0;background:#f7f7f8;color:#18181b;font-family:Arial,Helvetica,sans-serif">' + emailPreheader('Novosti o ceni artikla koji pratite na DajaShop-u.') + '' +
+    '</head><body class="price-body" style="margin:0;padding:0;background:#f7f7f8;color:#18181b;font-family:Arial,Helvetica,sans-serif">' +
+    emailPreheader('Novosti o ceni artikla koji pratite na DajaShop-u.') +
+    '' +
     '<div style="display:none;max-height:0;overflow:hidden;opacity:0;color:transparent">' +
     priceMessage +
     '</div><table class="price-page" role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="width:100%;background:#f7f7f8"><tr><td class="price-outer" align="center" style="padding:32px 16px">' +
     '<table class="price-shell" role="presentation" width="640" cellspacing="0" cellpadding="0" border="0" style="width:640px;max-width:640px;background:#ffffff">' +
     '<tr><td class="price-header" align="center" bgcolor="#ffffff" style="padding:26px 44px 8px;background-color:#ffffff">' +
     '<table role="presentation" align="center" cellspacing="0" cellpadding="0" border="0"><tr><td align="center" valign="middle" bgcolor="#fdebed" style="width:46px;height:46px;background-color:#fdebed;border-radius:23px"><p style="margin:0;color:#e30613;font-size:20px;line-height:46px">🔔</p></td></tr></table>' +
-    '<img class="price-logo-light" src="' + escapeHtml(new URL('/images/dajashop-email-logo.png', input.url).toString()) + '" alt="DajaShop" width="106" style="display:block;width:106px;height:auto;border:0;margin:14px auto 0"><img class="price-logo-dark" src="' + escapeHtml(new URL('/images/dajashop-email-logo-dark.png', input.url).toString()) + '" alt="DajaShop" width="106" style="display:none;width:106px;height:auto;border:0;margin:14px auto 0;max-height:0;overflow:hidden">' +
+    '<img class="price-logo-light" src="' +
+    escapeHtml(new URL('/images/dajashop-email-logo.png', input.url).toString()) +
+    '" alt="DajaShop" width="106" style="display:block;width:106px;height:auto;border:0;margin:14px auto 0"><img class="price-logo-dark" src="' +
+    escapeHtml(new URL('/images/dajashop-email-logo-dark.png', input.url).toString()) +
+    '" alt="DajaShop" width="106" style="display:none;width:106px;height:auto;border:0;margin:14px auto 0;max-height:0;overflow:hidden">' +
     '<p class="price-eyebrow" style="margin:7px 0 0;color:#6b7280;font-size:11px;font-weight:800;letter-spacing:0.08em">OBAVEŠTENJE O CENI</p>' +
     '</td></tr><tr><td class="price-content" align="center" style="padding:24px 44px 38px">' +
     urgencyBlock +
@@ -575,11 +681,13 @@ function formatSaleDate(value: Date): string {
 
 function productAlertImageHtml(imageUrl: string | null, productName: string): string {
   if (imageUrl) {
-    return '<img class="price-product-image" src="' +
+    return (
+      '<img class="price-product-image" src="' +
       escapeHtml(imageUrl) +
       '" alt="' +
       escapeHtml(productName) +
-      '" width="188" height="226" style="display:block;width:188px;height:226px;border:0;margin:0 auto;border-radius:10px;object-fit:contain" />';
+      '" width="188" height="226" style="display:block;width:188px;height:226px;border:0;margin:0 auto;border-radius:10px;object-fit:contain" />'
+    );
   }
   return '<p style="margin:0;color:#e30613;font-size:13px;font-weight:800;letter-spacing:0.12em">DAJASHOP</p>';
 }
@@ -600,13 +708,6 @@ function rawEmailAddress(value: string | undefined): string {
   const match = /<([^>]+)>/.exec(value ?? '');
   const address = (match?.[1] ?? value ?? '').trim();
   return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(address) ? address : '';
-}
-
-function normalizePhone(value: string | null | undefined): string | undefined {
-  const normalized = value?.trim().replace(/[\s()-]/g, '');
-  return normalized && /^\+[1-9]\d{7,14}$/.test(normalized)
-    ? normalized
-    : undefined;
 }
 
 function escapeHtml(value: string): string {

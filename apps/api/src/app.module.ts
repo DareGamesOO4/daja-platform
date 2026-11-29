@@ -83,19 +83,24 @@ const rateStorage = new SharedRateStorage(config);
     ThrottlerModule.forRoot({
       storage: rateStorage,
       // HTTP limits must not run against the WebSocket gateway or health probes.
-      skipIf: context => context.getType() !== 'http' || context.getClass() === HealthController,
-      getTracker: request => {
+      skipIf: (context) => context.getType() !== 'http' || context.getClass() === HealthController,
+      getTracker: (request) => {
         const ctx = (request as RequestWithAuthContext).authContext;
         // AuthMiddleware verifies this identity. Never trust device/user headers
         // directly, or rotating a header would bypass the limiter.
-        return ctx ? `staff:${ctx.organizationId}:${ctx.userId}` : `ip:${clientNetwork(request.ip ?? 'unknown')}`;
+        return ctx
+          ? `staff:${ctx.organizationId}:${ctx.userId}`
+          : `ip:${clientNetwork(typeof request.ip === 'string' ? request.ip : 'unknown')}`;
       },
-      throttlers: [{
-        ttl: 60_000,
-        // Staff devices make bursts during inventory/sync; explicit @Throttle
-        // limits still override this default on sensitive handlers.
-        limit: context => context.switchToHttp().getRequest<RequestWithAuthContext>().authContext ? 600 : 120
-      }]
+      throttlers: [
+        {
+          ttl: 60_000,
+          // Staff devices make bursts during inventory/sync; explicit @Throttle
+          // limits still override this default on sensitive handlers.
+          limit: (context) =>
+            context.switchToHttp().getRequest<RequestWithAuthContext>().authContext ? 600 : 120
+        }
+      ]
     })
   ],
   controllers: [
@@ -127,8 +132,8 @@ const rateStorage = new SharedRateStorage(config);
     SyncController,
     InternalSalesReportController,
     OfflineInventoryController,
-    DevicePluginsController
-    ,ReaderStationController
+    DevicePluginsController,
+    ReaderStationController
   ],
   providers: [
     WhatsAppNotificationsService,

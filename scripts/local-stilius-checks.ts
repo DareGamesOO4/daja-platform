@@ -12,27 +12,43 @@ const jobSchema = z.discriminatedUnion('kind', [
   z.object({ token: z.uuid(), kind: z.literal('health') }),
   z.object({ token: z.uuid(), kind: z.literal('product'), url: z.url() })
 ]);
-const accessError = { status: 'error', accessFailed: true, message: 'Studio nije učitao Stilius stranicu.' } as const;
-const parseError = { status: 'error', accessFailed: false, message: 'Studio nije potvrdio cenu ili stanje Stilius artikla.' } as const;
+const accessError = {
+  status: 'error',
+  accessFailed: true,
+  message: 'Studio nije učitao Stilius stranicu.'
+} as const;
+const parseError = {
+  status: 'error',
+  accessFailed: false,
+  message: 'Studio nije potvrdio cenu ili stanje Stilius artikla.'
+} as const;
 type Api = (route: string, payload: unknown, signal: AbortSignal) => Promise<Response>;
 
 function browserPath() {
   return [process.env['ProgramFiles(x86)'], process.env.ProgramFiles, process.env.LOCALAPPDATA]
     .filter((folder): folder is string => Boolean(folder))
-    .flatMap(folder => [
+    .flatMap((folder) => [
       join(folder, 'Microsoft', 'Edge', 'Application', 'msedge.exe'),
       join(folder, 'Google', 'Chrome', 'Application', 'chrome.exe')
-    ]).find(existsSync);
+    ])
+    .find(existsSync);
 }
 
 function stiliusHost(url: URL) {
-  return url.protocol === 'https:' && !url.username && !url.password && !url.port
-    && ['qandq-casio.com', 'www.qandq-casio.com'].includes(url.hostname);
+  return (
+    url.protocol === 'https:' &&
+    !url.username &&
+    !url.password &&
+    !url.port &&
+    ['qandq-casio.com', 'www.qandq-casio.com'].includes(url.hostname)
+  );
 }
 
 function stiliusId(url: URL) {
   const id = url.searchParams.get('id');
-  return stiliusHost(url) && url.pathname === '/product.php' && id && productId.test(id) ? id : null;
+  return stiliusHost(url) && url.pathname === '/product.php' && id && productId.test(id)
+    ? id
+    : null;
 }
 
 async function readPage(page: Page, target: string, expected: (url: URL) => boolean) {
@@ -53,22 +69,34 @@ async function readPage(page: Page, target: string, expected: (url: URL) => bool
 }
 
 async function readProduct(page: Page, id: string): Promise<SupplierOutcome> {
-  const status = await readPage(page, new URL('/product.php?id=' + id, home).href, url => stiliusId(url) === id);
+  const status = await readPage(
+    page,
+    new URL('/product.php?id=' + id, home).href,
+    (url) => stiliusId(url) === id
+  );
   if (status === 404 || status === 410) return { status: 'missing' };
   if (status !== 200) return accessError;
-  const offer = await page.evaluate(expectedId => {
+  const offer = await page.evaluate((expectedId) => {
     const canonical = document.querySelector<HTMLLinkElement>('link[rel="canonical"]');
     const product = document.querySelector('#product_info');
-    if (!canonical || new URL(canonical.href).searchParams.get('id') !== expectedId
-        || !product?.querySelector('h1.product-title')) return null;
+    if (
+      !canonical ||
+      new URL(canonical.href).searchParams.get('id') !== expectedId ||
+      !product?.querySelector('h1.product-title')
+    )
+      return null;
 
     const stock = product.querySelector('.product-stock');
     const pricing = product.querySelector('.product-pricing');
-    const regular = pricing?.querySelector('.product-old-price, del, s')
-      ?? pricing?.querySelector('.product-price');
+    const regular =
+      pricing?.querySelector('.product-old-price, del, s') ??
+      pricing?.querySelector('.product-price');
     return {
-      stockStatus: stock?.classList.contains('is-available') ? 'in_stock' as const
-        : stock?.classList.contains('is-unavailable') ? 'out_of_stock' as const : null,
+      stockStatus: stock?.classList.contains('is-available')
+        ? ('in_stock' as const)
+        : stock?.classList.contains('is-unavailable')
+          ? ('out_of_stock' as const)
+          : null,
       regularPrice: regular?.textContent?.trim()
     };
   }, id);
@@ -84,16 +112,29 @@ async function check(page: Page, job: z.infer<typeof jobSchema>): Promise<Suppli
     const id = stiliusId(new URL(job.url));
     return id ? readProduct(page, id) : parseError;
   }
-  if (await readPage(page, home, url => stiliusHost(url) && ['/', '/index.php'].includes(url.pathname)) !== 200) {
+  if (
+    (await readPage(
+      page,
+      home,
+      (url) => stiliusHost(url) && ['/', '/index.php'].includes(url.pathname)
+    )) !== 200
+  ) {
     return accessError;
   }
-  const links = await page.locator('a[href*="product.php?id="]').evaluateAll(anchors =>
-    anchors.slice(0, 40).map(anchor => (anchor as HTMLAnchorElement).href));
-  const sample = links.map(url => stiliusId(new URL(url))).find(Boolean);
+  const links = await page
+    .locator('a[href*="product.php?id="]')
+    .evaluateAll((anchors) =>
+      anchors.slice(0, 40).map((anchor) => (anchor as HTMLAnchorElement).href)
+    );
+  const sample = links.map((url) => stiliusId(new URL(url))).find(Boolean);
   return sample ? readProduct(page, sample) : parseError;
 }
 
-export async function runLocalStilius(api: Api, shutdown: AbortSignal, setStatus: (status: string) => void) {
+export async function runLocalStilius(
+  api: Api,
+  shutdown: AbortSignal,
+  setStatus: (status: string) => void
+) {
   const executablePath = browserPath();
   if (!executablePath) {
     setStatus('Potreban je Microsoft Edge ili Google Chrome.');
@@ -118,18 +159,36 @@ export async function runLocalStilius(api: Api, shutdown: AbortSignal, setStatus
         if (claim.status === 204) {
           setStatus('Čeka posao');
         } else {
-          const payload = await claim.json();
-          const job = jobSchema.parse(payload?.data ?? payload);
+          const payload: unknown = await claim.json();
+          const job = jobSchema.parse(
+            payload && typeof payload === 'object' && 'data' in payload
+              ? (payload.data ?? payload)
+              : payload
+          );
           lastJob = Date.now();
-          setStatus(job.kind === 'health' ? 'Proverava pristup sajtu' : 'Čita cenu i stanje artikla');
+          setStatus(
+            job.kind === 'health' ? 'Proverava pristup sajtu' : 'Čita cenu i stanje artikla'
+          );
           if (!browser?.isConnected() || !context) {
             try {
               await close();
               const { chromium } = await import('playwright-core');
-              browser = await chromium.launch({ executablePath, headless: true, chromiumSandbox: true, timeout: 12_000 });
-              context = await browser.newContext({ serviceWorkers: 'block', acceptDownloads: false });
-              await context.route('**/*', route => stiliusHost(new URL(route.request().url())) &&
-                !['image', 'font', 'media'].includes(route.request().resourceType()) ? route.continue() : route.abort());
+              browser = await chromium.launch({
+                executablePath,
+                headless: true,
+                chromiumSandbox: true,
+                timeout: 12_000
+              });
+              context = await browser.newContext({
+                serviceWorkers: 'block',
+                acceptDownloads: false
+              });
+              await context.route('**/*', (route) =>
+                stiliusHost(new URL(route.request().url())) &&
+                !['image', 'font', 'media'].includes(route.request().resourceType())
+                  ? route.continue()
+                  : route.abort()
+              );
             } catch {
               await close();
               // Leave the job queued for the other Studio if this PC cannot start a browser.
@@ -148,8 +207,16 @@ export async function runLocalStilius(api: Api, shutdown: AbortSignal, setStatus
           } finally {
             await page.close().catch(() => {});
           }
-          await api('stilius/complete', { token: job.token, outcome, duration: Date.now() - lastJob }, shutdown);
-          setStatus(outcome.status === 'error' ? outcome.message ?? 'Provera nije uspela' : 'Rezultat poslat');
+          await api(
+            'stilius/complete',
+            { token: job.token, outcome, duration: Date.now() - lastJob },
+            shutdown
+          );
+          setStatus(
+            outcome.status === 'error'
+              ? (outcome.message ?? 'Provera nije uspela')
+              : 'Rezultat poslat'
+          );
           wait = 6_000;
         }
       } catch {

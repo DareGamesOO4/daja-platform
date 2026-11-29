@@ -11,23 +11,34 @@ import { runLocalLinkel } from './local-linkel-checks.js';
 import { runLocalStilius } from './local-stilius-checks.js';
 import type { ProductImageProfile } from '../packages/database/src/image-encoder-core.js';
 import {
-  defaultMediaWorkerProfile, mediaWorkerProfileSchema as profileSchema
+  defaultMediaWorkerProfile,
+  mediaWorkerProfileSchema as profileSchema
 } from '../packages/validation/src/media-worker-profile.js';
 
 const MAX_BYTES = 25 * 1024 * 1024;
 const ACTIVE_IMAGE_POLL_MS = 30_000;
 const HOUR_MS = 60 * 60_000;
-const belgradeHour = new Intl.DateTimeFormat('en-GB', { timeZone: 'Europe/Belgrade', hour: '2-digit', hourCycle: 'h23' });
+const belgradeHour = new Intl.DateTimeFormat('en-GB', {
+  timeZone: 'Europe/Belgrade',
+  hour: '2-digit',
+  hourCycle: 'h23'
+});
 const VARIANTS = ['avif', 'webp', 'avifThumb', 'webpThumb'] as const;
 const configSchema = z.object({
   apiBaseUrl: z.url(),
-  token: z.string().min(32).regex(/^[A-Za-z0-9._~-]+$/),
+  token: z
+    .string()
+    .min(32)
+    .regex(/^[A-Za-z0-9._~-]+$/),
   checkLinkel: z.boolean().default(false),
   checkStilius: z.boolean().default(false)
 });
 const claimSchema = z.object({
   id: z.uuid(),
-  productSlug: z.string().optional(), imageIndex: z.number().int().optional(), sourceWidth: z.number().optional(), sourceHeight: z.number().optional(),
+  productSlug: z.string().optional(),
+  imageIndex: z.number().int().optional(),
+  sourceWidth: z.number().optional(),
+  sourceHeight: z.number().optional(),
   leaseToken: z.uuid(),
   expiresAt: z.iso.datetime(),
   customSizes: z.boolean().optional(),
@@ -66,13 +77,21 @@ async function encodeInChild(source: Buffer, quality: number, profile?: ProductI
 
 type Encoded = Awaited<ReturnType<typeof encodeInChild>>;
 
-function encode(source: Buffer, quality = 95, jobSignal?: AbortSignal, profile?: ProductImageProfile): Promise<Encoded> {
+function encode(
+  source: Buffer,
+  quality = 95,
+  jobSignal?: AbortSignal,
+  profile?: ProductImageProfile
+): Promise<Encoded> {
   const deadline = AbortSignal.timeout(90_000);
   const signal = jobSignal ? AbortSignal.any([jobSignal, deadline]) : deadline;
   signal.throwIfAborted();
   return new Promise((resolve, reject) => {
     const child = fork(fileURLToPath(import.meta.url), ['encode-child'], {
-      execArgv: [], serialization: 'advanced', windowsHide: true, stdio: ['ignore', 'ignore', 'ignore', 'ipc']
+      execArgv: [],
+      serialization: 'advanced',
+      windowsHide: true,
+      stdio: ['ignore', 'ignore', 'ignore', 'ipc']
     });
     let settled = false;
     function finish(error?: Error, result?: Encoded) {
@@ -85,25 +104,34 @@ function encode(source: Buffer, quality = 95, jobSignal?: AbortSignal, profile?:
     }
     const abort = () => finish(new Error('Isteklo je vreme za lokalno kodiranje.'));
     signal.addEventListener('abort', abort, { once: true });
-    child.once('error', error => finish(error));
+    child.once('error', (error) => finish(error));
     child.once('exit', () => finish(new Error('Proces za lokalno kodiranje je prekinut.')));
     child.once('message', (message: { result?: Encoded }) => finish(undefined, message.result));
-    child.send({ source, quality, profile }, error => { if (error) finish(error); });
+    child.send({ source, quality, profile }, (error) => {
+      if (error) finish(error);
+    });
   });
 }
 
 function runEncoderChild() {
   process.once('disconnect', () => process.exit(0));
-  process.once('message', (message: { source: Buffer; quality: number; profile?: ProductImageProfile }) => {
-    void encodeInChild(message.source, message.quality, message.profile).then(
-      result => process.send?.({ result }),
-      () => process.send?.({})
-    );
-  });
+  process.once(
+    'message',
+    (message: { source: Buffer; quality: number; profile?: ProductImageProfile }) => {
+      void encodeInChild(message.source, message.quality, message.profile).then(
+        (result) => process.send?.({ result }),
+        () => process.send?.({})
+      );
+    }
+  );
 }
 
 class HttpFailure extends Error {
-  constructor(service: string, readonly status: number, readonly code?: string) {
+  constructor(
+    service: string,
+    readonly status: number,
+    readonly code?: string
+  ) {
     super(service + ' je vratio HTTP ' + status + '.');
   }
 }
@@ -122,7 +150,10 @@ async function retryTransfer<T>(operation: () => Promise<T>, signal: AbortSignal
 function r2Url(value: string): URL {
   const url = new URL(value);
   if (
-    url.protocol !== 'https:' || url.username || url.password || url.port ||
+    url.protocol !== 'https:' ||
+    url.username ||
+    url.password ||
+    url.port ||
     !url.hostname.endsWith('.r2.cloudflarestorage.com') ||
     !url.searchParams.has('X-Amz-Signature')
   ) {
@@ -141,8 +172,13 @@ async function api(config: Config, route: string, payload: unknown, signal: Abor
   });
   if (!response.ok) {
     let code: string | undefined;
-    if (route === 'complete' && response.headers.get('content-type')?.includes('application/json')) {
-      const body = await response.json().catch(() => null) as { error?: { code?: unknown } } | null;
+    if (
+      route === 'complete' &&
+      response.headers.get('content-type')?.includes('application/json')
+    ) {
+      const body = (await response.json().catch(() => null)) as {
+        error?: { code?: unknown };
+      } | null;
       if (body?.error?.code === 'IMAGE_PROCESSING_BUSY') code = body.error.code;
     } else {
       await response.body?.cancel();
@@ -159,25 +195,41 @@ async function requireR2Success(response: Response): Promise<void> {
   }
 }
 
-async function handleClaim(config: Config, claim: Claim, shutdown: AbortSignal,
-  profile: ProductImageProfile | undefined, activity: (value: string) => void) {
+async function handleClaim(
+  config: Config,
+  claim: Claim,
+  shutdown: AbortSignal,
+  profile: ProductImageProfile | undefined,
+  activity: (value: string) => void
+) {
   const remaining = Date.parse(claim.expiresAt) - Date.now() - 3_000;
   if (remaining <= 0) throw new Error('Rezervacija posla je istekla.');
-  const leaseSignal = AbortSignal.any([shutdown, AbortSignal.timeout(Math.min(remaining, 300_000))]);
+  const leaseSignal = AbortSignal.any([
+    shutdown,
+    AbortSignal.timeout(Math.min(remaining, 300_000))
+  ]);
   const signal = AbortSignal.any([leaseSignal, AbortSignal.timeout(220_000)]);
   activity('Preuzimanje originala');
   const source = await fetch(r2Url(claim.source.url), {
-    signal: AbortSignal.any([signal, AbortSignal.timeout(35_000)]), redirect: 'error'
+    signal: AbortSignal.any([signal, AbortSignal.timeout(35_000)]),
+    redirect: 'error'
   });
   await requireR2Success(source);
   if (!source.body) throw new Error('Izvorna slika je prazna.');
   const bytes = await readImage(source.body);
-  if (checksum(bytes) !== claim.source.sha256) throw new Error('Kontrolni zbir originala se ne poklapa.');
+  if (checksum(bytes) !== claim.source.sha256)
+    throw new Error('Kontrolni zbir originala se ne poklapa.');
 
-  const outputProfile = profile && (claim.customSizes ? profile : {
-    avif: { ...profile.avif, size: 2048 }, webp: { ...profile.webp, size: 2048 },
-    avifThumb: { ...profile.avifThumb, size: 512 }, webpThumb: { ...profile.webpThumb, size: 512 }
-  });
+  const outputProfile =
+    profile &&
+    (claim.customSizes
+      ? profile
+      : {
+          avif: { ...profile.avif, size: 2048 },
+          webp: { ...profile.webp, size: 2048 },
+          avifThumb: { ...profile.avifThumb, size: 512 },
+          webpThumb: { ...profile.webpThumb, size: 512 }
+        });
   activity('Obrada četiri verzije');
   const outputs = await encode(bytes, 95, signal, outputProfile);
   const files = [];
@@ -212,15 +264,24 @@ async function handleClaim(config: Config, claim: Claim, shutdown: AbortSignal,
     });
   }
   activity('Potvrda rezultata na serveru');
-  const response = await retryTransfer(() =>
-    api(config, 'complete', { id: claim.id, leaseToken: claim.leaseToken, files }, leaseSignal), leaseSignal);
+  const response = await retryTransfer(
+    () =>
+      api(config, 'complete', { id: claim.id, leaseToken: claim.leaseToken, files }, leaseSignal),
+    leaseSignal
+  );
   await response.body?.cancel();
 }
 
 async function loadConfig(configPath: string) {
   const config = configSchema.parse(JSON.parse(await readFile(configPath, 'utf8')));
   const endpoint = new URL(config.apiBaseUrl);
-  if (endpoint.protocol !== 'https:' || endpoint.username || endpoint.password || endpoint.search || endpoint.hash) {
+  if (
+    endpoint.protocol !== 'https:' ||
+    endpoint.username ||
+    endpoint.password ||
+    endpoint.search ||
+    endpoint.hash
+  ) {
     throw new Error('DAJA API mora da koristi HTTPS adresu.');
   }
   config.apiBaseUrl = endpoint.href.replace(/\/+$/, '');
@@ -231,15 +292,18 @@ function imagePollDelay(now: number, activeUntil: number) {
   if (now + ACTIVE_IMAGE_POLL_MS <= activeUntil) return ACTIVE_IMAGE_POLL_MS;
   const hour = Number(belgradeHour.format(now));
   // Belgrade's UTC offset is in whole hours. End the night wait at local 08:00.
-  if (hour === 7) return HOUR_MS - now % HOUR_MS;
+  if (hour === 7) return HOUR_MS - (now % HOUR_MS);
   return hour >= 2 && hour < 7 ? HOUR_MS : 60_000;
 }
 
 async function readLocalPause(path: string) {
   try {
-    const state: { until?: string | null; paused?: boolean } = JSON.parse(await readFile(path, 'utf8'));
+    const state = z
+      .object({ until: z.string().nullish(), paused: z.boolean().optional() })
+      .parse(JSON.parse(await readFile(path, 'utf8')));
     const until = state.until ? Date.parse(state.until) : NaN;
-    if (Number.isFinite(until)) return until > Date.now() ? { until: new Date(until).toISOString() } : null;
+    if (Number.isFinite(until))
+      return until > Date.now() ? { until: new Date(until).toISOString() } : null;
     return state.paused ? { until: null } : null;
   } catch {
     return null;
@@ -252,34 +316,57 @@ async function work(configPath: string, statusPath?: string) {
   const shutdown = new AbortController();
   process.once('SIGINT', () => shutdown.abort());
   process.once('SIGTERM', () => shutdown.abort());
-  const status = { phase: 'connecting', job: '', completed: '', error: '', activity: '', progress: 0,
-    pauseUntil: null as string | null, render: null as unknown,
-    linkel: config.checkLinkel ? 'Povezivanje…' : 'Isključeno na ovom računaru', linkelLast: '',
-    stilius: config.checkStilius ? 'Povezivanje…' : 'Isključeno na ovom računaru' };
+  const status = {
+    phase: 'connecting',
+    job: '',
+    completed: '',
+    error: '',
+    activity: '',
+    progress: 0,
+    pauseUntil: null as string | null,
+    render: null as unknown,
+    linkel: config.checkLinkel ? 'Povezivanje…' : 'Isključeno na ovom računaru',
+    linkelLast: '',
+    stilius: config.checkStilius ? 'Povezivanje…' : 'Isključeno na ovom računaru'
+  };
   let imageError: string | null = null;
   let imageJobFailed = false;
   if (config.checkLinkel) {
-    void runLocalLinkel((route, payload, signal) => api(config, route, payload, signal), shutdown.signal,
+    void runLocalLinkel(
+      (route, payload, signal) => api(config, route, payload, signal),
+      shutdown.signal,
       (message, lastResult) => {
         status.linkel = message;
         if (lastResult !== undefined) status.linkelLast = lastResult;
-      });
+      }
+    );
   }
   if (config.checkStilius) {
-    void runLocalStilius((route, payload, signal) => api(config, route, payload, signal), shutdown.signal,
-      message => { status.stilius = message; });
+    void runLocalStilius(
+      (route, payload, signal) => api(config, route, payload, signal),
+      shutdown.signal,
+      (message) => {
+        status.stilius = message;
+      }
+    );
   }
   async function refreshRenderStatus() {
     try {
-      const response = await api(config, 'status', {
-        ...(config.checkLinkel ? { studio: { imageError, linkelError: null } } : {}),
-        ...(await readLocalPause(pausePath) ? {} : { imageWorker: true })
-      }, shutdown.signal);
-      const payload = await response.json() as { data?: unknown };
-      status.render = payload && typeof payload === 'object' && 'data' in payload
-        ? payload.data
-        : payload;
-    } catch { status.render = null; }
+      const response = await api(
+        config,
+        'status',
+        {
+          ...(config.checkLinkel ? { studio: { imageError, linkelError: null } } : {}),
+          ...((await readLocalPause(pausePath)) ? {} : { imageWorker: true })
+        },
+        shutdown.signal
+      );
+      const payload = (await response.json()) as { data?: unknown };
+      status.render =
+        payload && typeof payload === 'object' && 'data' in payload ? payload.data : payload;
+    } catch {
+      status.render = null;
+    }
   }
   void refreshRenderStatus();
   const renderTimer = setInterval(() => void refreshRenderStatus(), 30_000);
@@ -295,7 +382,10 @@ async function work(configPath: string, statusPath?: string) {
     if (!statusPath || pendingWrite) return;
     pendingWrite = true;
     try {
-      await writeFile(statusPath + '.tmp', JSON.stringify({ ...status, updated: new Date().toISOString() }));
+      await writeFile(
+        statusPath + '.tmp',
+        JSON.stringify({ ...status, updated: new Date().toISOString() })
+      );
       await rename(statusPath + '.tmp', statusPath);
     } catch {
       // A temporarily unavailable status file must not interrupt a leased job.
@@ -314,7 +404,14 @@ async function work(configPath: string, statusPath?: string) {
     const localPause = await readLocalPause(pausePath);
     if (localPause) {
       nextClaimAt = 0;
-      Object.assign(status, { phase: 'local-paused', job: '', progress: 0, error: '', activity: '', pauseUntil: localPause.until });
+      Object.assign(status, {
+        phase: 'local-paused',
+        job: '',
+        progress: 0,
+        error: '',
+        activity: '',
+        pauseUntil: localPause.until
+      });
       await publishStatus();
       await delay(3_000, undefined, { signal: shutdown.signal }).catch(() => {});
       continue;
@@ -322,7 +419,9 @@ async function work(configPath: string, statusPath?: string) {
     const untilNextClaim = nextClaimAt - Date.now();
     if (untilNextClaim > 0) {
       // Keep the local Pause / Resume controls responsive between server requests.
-      await delay(Math.min(untilNextClaim, 3_000), undefined, { signal: shutdown.signal }).catch(() => {});
+      await delay(Math.min(untilNextClaim, 3_000), undefined, { signal: shutdown.signal }).catch(
+        () => {}
+      );
       continue;
     }
     let retryDelay = 0;
@@ -333,23 +432,43 @@ async function work(configPath: string, statusPath?: string) {
     try {
       status.pauseUntil = null;
       requestingClaim = true;
-      const response = await api(config, 'claim', { profile: 'avif95-v1', managed: true }, shutdown.signal);
+      const response = await api(
+        config,
+        'claim',
+        { profile: 'avif95-v1', managed: true },
+        shutdown.signal
+      );
       requestingClaim = false;
       claimErrorDelay = 15_000;
       const remotelyPaused = response.headers.get('X-Daja-Worker-Paused') === '1';
       if (!imageJobFailed) imageError = null;
       if (response.status !== 204) {
         jobClaimed = true;
-        const payload = await response.json() as { data?: unknown };
-        const claim = claimSchema.parse(payload && typeof payload === 'object' && 'data' in payload ? payload.data : payload);
+        const payload = (await response.json()) as { data?: unknown };
+        const claim = claimSchema.parse(
+          payload && typeof payload === 'object' && 'data' in payload ? payload.data : payload
+        );
         activeUntil = Date.now() + HOUR_MS;
         currentClaim = claim;
-        Object.assign(status, { phase: 'working', job: claim.id, productSlug: claim.productSlug, imageIndex: claim.imageIndex,
-          sourceWidth: claim.sourceWidth, sourceHeight: claim.sourceHeight, progress: 5, error: '', activity: 'Preuzimanje originala' });
+        Object.assign(status, {
+          phase: 'working',
+          job: claim.id,
+          productSlug: claim.productSlug,
+          imageIndex: claim.imageIndex,
+          sourceWidth: claim.sourceWidth,
+          sourceHeight: claim.sourceHeight,
+          progress: 5,
+          error: '',
+          activity: 'Preuzimanje originala'
+        });
         await publishStatus();
-        await handleClaim(config, claim, shutdown.signal, claim.profile, activity => {
+        await handleClaim(config, claim, shutdown.signal, claim.profile, (activity) => {
           status.activity = activity;
-          status.progress = activity.startsWith('Obrada') ? 35 : activity.startsWith('Slanje') ? 45 + Number(/\((\d+)/.exec(activity)?.[1] ?? 0) * 12 : 95;
+          status.progress = activity.startsWith('Obrada')
+            ? 35
+            : activity.startsWith('Slanje')
+              ? 45 + Number(/\((\d+)/.exec(activity)?.[1] ?? 0) * 12
+              : 95;
           void publishStatus();
         });
         status.completed = new Date().toISOString();
@@ -357,28 +476,46 @@ async function work(configPath: string, statusPath?: string) {
         imageJobFailed = false;
         console.log('Obrađene su četiri verzije slike.');
       }
-      Object.assign(status, { phase: remotelyPaused ? 'paused' : 'ready', job: '', progress: 0, activity: '', error: '' });
+      Object.assign(status, {
+        phase: remotelyPaused ? 'paused' : 'ready',
+        job: '',
+        progress: 0,
+        activity: '',
+        error: ''
+      });
     } catch (error) {
       if (shutdown.signal.aborted) return;
-      const detail = error instanceof Error
-        ? `${error.name}: ${error.message}`.replace(/https?:\/\/[^\s)]+/g, '[URL]').slice(0, 220)
-        : 'Nepoznata greška.';
-      const reason = error instanceof Error && /^(DAJA API|R2) je vratio HTTP \d+\.$/.test(error.message)
-        ? error.message
-        : detail;
+      const detail =
+        error instanceof Error
+          ? `${error.name}: ${error.message}`.replace(/https?:\/\/[^\s)]+/g, '[URL]').slice(0, 220)
+          : 'Nepoznata greška.';
+      const reason =
+        error instanceof Error && /^(DAJA API|R2) je vratio HTTP \d+\.$/.test(error.message)
+          ? error.message
+          : detail;
       retryDelay = 15_000;
-      if (requestingClaim && (!(error instanceof HttpFailure) || error.status >= 500 || error.status === 429)) {
+      if (
+        requestingClaim &&
+        (!(error instanceof HttpFailure) || error.status >= 500 || error.status === 429)
+      ) {
         retryDelay = Math.min(60_000, claimErrorDelay + Math.floor(Math.random() * 1_000));
         claimErrorDelay = Math.min(60_000, claimErrorDelay * 2);
       }
-      const deferred = error instanceof HttpFailure &&
-        (error.code === 'IMAGE_PROCESSING_BUSY' || (error.status === 429 && error.message.startsWith('DAJA API')));
+      const deferred =
+        error instanceof HttpFailure &&
+        (error.code === 'IMAGE_PROCESSING_BUSY' ||
+          (error.status === 429 && error.message.startsWith('DAJA API')));
       if (currentClaim) {
-        const reported = await api(config, 'fail', {
-          id: currentClaim.id,
-          leaseToken: currentClaim.leaseToken,
-          reason: deferred ? 'deferred' : 'processing_failed'
-        }, shutdown.signal).catch(() => null);
+        const reported = await api(
+          config,
+          'fail',
+          {
+            id: currentClaim.id,
+            leaseToken: currentClaim.leaseToken,
+            reason: deferred ? 'deferred' : 'processing_failed'
+          },
+          shutdown.signal
+        ).catch(() => null);
         if (reported?.status === 204) retryDelay = 0;
       }
       claimErrorMessage = reason;
@@ -386,12 +523,21 @@ async function work(configPath: string, statusPath?: string) {
         imageError = reason;
         imageJobFailed ||= jobClaimed;
       }
-      Object.assign(status, { phase: deferred ? 'ready' : 'error', job: '', progress: 0, activity: '', error: deferred ? '' : reason });
+      Object.assign(status, {
+        phase: deferred ? 'ready' : 'error',
+        job: '',
+        progress: 0,
+        activity: '',
+        error: deferred ? '' : reason
+      });
     }
     const now = Date.now();
     const pause = Math.max(retryDelay, imagePollDelay(now, activeUntil));
     nextClaimAt = now + pause;
-    if (claimErrorMessage) console.error(claimErrorMessage + ' Novi pokušaj za ' + Math.ceil(pause / 1_000) + ' sekundi.');
+    if (claimErrorMessage)
+      console.error(
+        claimErrorMessage + ' Novi pokušaj za ' + Math.ceil(pause / 1_000) + ' sekundi.'
+      );
     await publishStatus();
   }
 }
@@ -399,32 +545,59 @@ async function work(configPath: string, statusPath?: string) {
 async function queue(configPath: string, page: number, cachedKeys: string[]) {
   const config = await loadConfig(configPath);
   const response = await api(config, 'queue', { page }, AbortSignal.timeout(15_000));
-  const payload = await response.json() as { data?: unknown };
-  const snapshot = z.object({
-    total: z.number().int().nonnegative(),
-    items: z.array(z.object({
-      id: z.uuid(), slug: z.string().nullable(), image: z.string().nullable(), attempts: z.number(),
-      state: z.string(), bytes: z.number().nonnegative(), key: z.string(), preview: z.url()
-    })).max(8)
-  }).parse(payload && typeof payload === 'object' && 'data' in payload ? payload.data : payload);
+  const payload = (await response.json()) as { data?: unknown };
+  const snapshot = z
+    .object({
+      total: z.number().int().nonnegative(),
+      items: z
+        .array(
+          z.object({
+            id: z.uuid(),
+            slug: z.string().nullable(),
+            image: z.string().nullable(),
+            attempts: z.number(),
+            state: z.string(),
+            bytes: z.number().nonnegative(),
+            key: z.string(),
+            preview: z.url()
+          })
+        )
+        .max(8)
+    })
+    .parse(payload && typeof payload === 'object' && 'data' in payload ? payload.data : payload);
   const { default: sharp } = await import('sharp');
   sharp.concurrency(1);
   sharp.cache(false);
   async function preview(url: string) {
     try {
-      const image = await fetch(r2Url(url), { signal: AbortSignal.timeout(5_000), redirect: 'error' });
+      const image = await fetch(r2Url(url), {
+        signal: AbortSignal.timeout(5_000),
+        redirect: 'error'
+      });
       await requireR2Success(image);
       if (!image.body) return undefined;
       const input = await readImage(image.body);
-      return (await sharp(input, { limitInputPixels: 24_000_000 })
-        .rotate().resize(96, 96, { fit: 'inside', withoutEnlargement: true }).png().toBuffer()).toString('base64');
-    } catch { return undefined; }
+      return (
+        await sharp(input, { limitInputPixels: 24_000_000 })
+          .rotate()
+          .resize(96, 96, { fit: 'inside', withoutEnlargement: true })
+          .png()
+          .toBuffer()
+      ).toString('base64');
+    } catch {
+      return undefined;
+    }
   }
   const items = [];
   for (let i = 0; i < snapshot.items.length; i += 2) {
-    items.push(...await Promise.all(snapshot.items.slice(i, i + 2).map(async ({ preview: url, ...item }) => ({
-      ...item, thumbnail: cachedKeys.includes(item.key) ? undefined : await preview(url)
-    }))));
+    items.push(
+      ...(await Promise.all(
+        snapshot.items.slice(i, i + 2).map(async ({ preview: url, ...item }) => ({
+          ...item,
+          thumbnail: cachedKeys.includes(item.key) ? undefined : await preview(url)
+        }))
+      ))
+    );
   }
   return { total: snapshot.total, items };
 }
@@ -433,69 +606,127 @@ function startPanel(folder: string, status: { render: unknown }, shutdown: Abort
   const host = '127.0.0.1:41627';
   const origin = 'http://' + host;
   let encoding = false;
-  const server = createServer({ requestTimeout: 30_000, headersTimeout: 10_000 }, async (req, res) => {
-    res.setHeader('Cache-Control', 'no-store');
-    res.setHeader('X-Content-Type-Options', 'nosniff');
-    res.setHeader('Content-Security-Policy', "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'");
-    const reply = (code: number, body: unknown) => {
-      res.writeHead(code, { 'Content-Type': 'application/json; charset=utf-8' }).end(JSON.stringify(body));
-    };
-    if (req.headers.host !== host || (req.method === 'POST' &&
-        (req.headers.origin !== origin || req.headers['x-daja-panel'] !== '1'))) {
-      reply(403, { error: 'Otvori panel direktno na ' + origin });
-      return;
-    }
-    const route = req.url ?? '';
-    const assets: Record<string, [string, string]> = {
-      '/': ['index.html', 'text/html'], '/panel.js': ['panel.js', 'text/javascript'], '/panel.css': ['panel.css', 'text/css']
-    };
-    try {
-      const asset = Object.hasOwn(assets, route) ? assets[route] : undefined;
-      if (req.method === 'GET' && asset) {
-        const data = await readFile(join(folder, 'studio', asset[0]));
-        res.writeHead(200, { 'Content-Type': asset[1] + '; charset=utf-8' }).end(data);
-      } else if (req.method === 'GET' && route === '/state') {
-        reply(200, { status, render: status.render });
-      } else if (req.method === 'POST' && route === '/convert') {
-        if (encoding) return reply(409, { error: 'Lokalna proba je već u toku.' });
-        if (Number(req.headers['content-length']) > MAX_BYTES) return reply(413, { error: 'Najviše 25 MiB po slici.' });
-        encoding = true;
-        try {
-          const source = await readImage(req);
-          const id = randomUUID();
-          const output = join(folder, 'Rezultati', id);
-          await mkdir(dirname(output), { recursive: true });
-          const result = await saveOutputs(source, output, 95, defaultMediaWorkerProfile);
-          reply(200, { id, output, ...result });
-        } finally { encoding = false; }
-      } else {
-        const result = /^\/result\/([a-f0-9-]{36})\/(slika(?:-thumb)?\.(?:avif|webp))$/.exec(route);
-        if (req.method !== 'GET' || !result || !z.uuid().safeParse(result[1]).success) {
-          return reply(404, { error: 'Stranica nije pronađena.' });
-        }
-        const file = await readFile(join(folder, 'Rezultati', result[1], result[2]));
-        res.writeHead(200, { 'Content-Type': 'image/' + result[2].split('.').pop(),
-          'Content-Disposition': 'attachment; filename="' + result[2] + '"' }).end(file);
+  const server = createServer({ requestTimeout: 30_000, headersTimeout: 10_000 }, (req, res) => {
+    void (async () => {
+      res.setHeader('Cache-Control', 'no-store');
+      res.setHeader('X-Content-Type-Options', 'nosniff');
+      res.setHeader(
+        'Content-Security-Policy',
+        "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"
+      );
+      const reply = (code: number, body: unknown) => {
+        res
+          .writeHead(code, { 'Content-Type': 'application/json; charset=utf-8' })
+          .end(JSON.stringify(body));
+      };
+      if (
+        req.headers.host !== host ||
+        (req.method === 'POST' &&
+          (req.headers.origin !== origin || req.headers['x-daja-panel'] !== '1'))
+      ) {
+        reply(403, { error: 'Otvori panel direktno na ' + origin });
+        return;
       }
-    } catch (error) {
-      if (!res.headersSent && !res.destroyed) reply(400, { error:
-        error instanceof HttpFailure ? error.message : 'Zahtev nije obrađen. Proveri sliku, profil ili vezu.' });
-    }
+      const route = req.url ?? '';
+      const assets: Record<string, [string, string]> = {
+        '/': ['index.html', 'text/html'],
+        '/panel.js': ['panel.js', 'text/javascript'],
+        '/panel.css': ['panel.css', 'text/css']
+      };
+      try {
+        const asset = Object.hasOwn(assets, route) ? assets[route] : undefined;
+        if (req.method === 'GET' && asset) {
+          const data = await readFile(join(folder, 'studio', asset[0]));
+          res.writeHead(200, { 'Content-Type': asset[1] + '; charset=utf-8' }).end(data);
+        } else if (req.method === 'GET' && route === '/state') {
+          reply(200, { status, render: status.render });
+        } else if (req.method === 'POST' && route === '/convert') {
+          if (encoding) return reply(409, { error: 'Lokalna proba je već u toku.' });
+          if (Number(req.headers['content-length']) > MAX_BYTES)
+            return reply(413, { error: 'Najviše 25 MiB po slici.' });
+          encoding = true;
+          try {
+            const source = await readImage(req);
+            const id = randomUUID();
+            const output = join(folder, 'Rezultati', id);
+            await mkdir(dirname(output), { recursive: true });
+            const result = await saveOutputs(source, output, 95, defaultMediaWorkerProfile);
+            reply(200, { id, output, ...result });
+          } finally {
+            encoding = false;
+          }
+        } else {
+          const result = /^\/result\/([a-f0-9-]{36})\/(slika(?:-thumb)?\.(?:avif|webp))$/.exec(
+            route
+          );
+          if (req.method !== 'GET' || !result || !z.uuid().safeParse(result[1]).success) {
+            return reply(404, { error: 'Stranica nije pronađena.' });
+          }
+          const file = await readFile(join(folder, 'Rezultati', result[1], result[2]));
+          res
+            .writeHead(200, {
+              'Content-Type': 'image/' + result[2].split('.').pop(),
+              'Content-Disposition': 'attachment; filename="' + result[2] + '"'
+            })
+            .end(file);
+        }
+      } catch (error) {
+        if (!res.headersSent && !res.destroyed)
+          reply(400, {
+            error:
+              error instanceof HttpFailure
+                ? error.message
+                : 'Zahtev nije obrađen. Proveri sliku, profil ili vezu.'
+          });
+      }
+    })().catch(() => res.destroy());
   });
   server.on('error', () => console.error('Lokalni panel nije mogao da se pokrene na ' + origin));
   server.listen(41627, '127.0.0.1');
   shutdown.addEventListener('abort', () => server.close(), { once: true });
 }
 
-async function local(inputPath: string, outputDirectory: string, quality: number, profile?: ProductImageProfile) {
-  const result = await saveOutputs(await readImage(createReadStream(inputPath)), outputDirectory, quality, profile);
+async function local(
+  inputPath: string,
+  outputDirectory: string,
+  quality: number,
+  profile?: ProductImageProfile
+) {
+  const result = await saveOutputs(
+    await readImage(createReadStream(inputPath)),
+    outputDirectory,
+    quality,
+    profile
+  );
   for (const { filename, width, height, bytes, savings } of result.files) {
-    console.log(filename + '  ·  ' + width + ' × ' + height + ' px  ·  ' + (bytes / 1024).toFixed(1) + ' KiB  ·  ušteda ' + savings.toFixed(1) + '%');
+    console.log(
+      filename +
+        '  ·  ' +
+        width +
+        ' × ' +
+        height +
+        ' px  ·  ' +
+        (bytes / 1024).toFixed(1) +
+        ' KiB  ·  ušteda ' +
+        savings.toFixed(1) +
+        '%'
+    );
   }
-  console.log('Original: ' + (result.original / 1024).toFixed(1) + ' KiB  ·  Obrada: ' + result.seconds.toFixed(1) + ' s');
+  console.log(
+    'Original: ' +
+      (result.original / 1024).toFixed(1) +
+      ' KiB  ·  Obrada: ' +
+      result.seconds.toFixed(1) +
+      ' s'
+  );
 }
 
-async function saveOutputs(source: Buffer, outputDirectory: string, quality: number, profile?: ProductImageProfile) {
+async function saveOutputs(
+  source: Buffer,
+  outputDirectory: string,
+  quality: number,
+  profile?: ProductImageProfile
+) {
   const started = Date.now();
   const outputs = await encode(source, quality, undefined, profile);
   const target = resolve(outputDirectory);
@@ -509,9 +740,15 @@ async function saveOutputs(source: Buffer, outputDirectory: string, quality: num
   } finally {
     await rm(stage, { recursive: true, force: true });
   }
-  const files = VARIANTS.map(variant => {
+  const files = VARIANTS.map((variant) => {
     const { filename, data, width, height } = outputs[variant];
-    return { filename, width, height, bytes: data.length, savings: 100 * (1 - data.length / source.length) };
+    return {
+      filename,
+      width,
+      height,
+      bytes: data.length,
+      savings: 100 * (1 - data.length / source.length)
+    };
   });
   return { files, original: source.length, seconds: (Date.now() - started) / 1000 };
 }
@@ -520,15 +757,45 @@ const [mode, first, second, quality] = process.argv.slice(2);
 try {
   if (mode === 'encode-child') runEncoderChild();
   else if (mode === 'local' && first && second) {
-    await local(first, second, z.number().int().min(1).max(100).parse(quality === undefined ? 95 : Number(quality)));
+    await local(
+      first,
+      second,
+      z
+        .number()
+        .int()
+        .min(1)
+        .max(100)
+        .parse(quality === undefined ? 95 : Number(quality))
+    );
   } else if (mode === 'local-profile' && first && second && quality) {
-    await local(first, second, 95, profileSchema.parse(JSON.parse(Buffer.from(quality, 'base64').toString('utf8'))));
+    await local(
+      first,
+      second,
+      95,
+      profileSchema.parse(JSON.parse(Buffer.from(quality, 'base64').toString('utf8')))
+    );
   } else if (mode === 'queue' && first && second) {
-    const keys = z.array(z.string()).max(8).parse(JSON.parse(Buffer.from(quality ?? 'W10=', 'base64').toString('utf8')));
-    console.log(JSON.stringify(await queue(first, z.coerce.number().int().min(0).max(10000).parse(second), keys)));
+    const keys = z
+      .array(z.string())
+      .max(8)
+      .parse(JSON.parse(Buffer.from(quality ?? 'W10=', 'base64').toString('utf8')));
+    console.log(
+      JSON.stringify(
+        await queue(first, z.coerce.number().int().min(0).max(10000).parse(second), keys)
+      )
+    );
   } else if (mode === 'run' && first) await work(first, second);
-  else throw new Error('Upotreba: worker.mjs local <original> <novi-folder> | worker.mjs run <config.json>');
+  else
+    throw new Error(
+      'Upotreba: worker.mjs local <original> <novi-folder> | worker.mjs run <config.json>'
+    );
 } catch (error) {
-  console.error(mode === 'run' ? 'Worker nije pokrenut. Proveri konfiguraciju.' : error instanceof Error ? error.message : error);
+  console.error(
+    mode === 'run'
+      ? 'Worker nije pokrenut. Proveri konfiguraciju.'
+      : error instanceof Error
+        ? error.message
+        : error
+  );
   process.exitCode = 1;
 }

@@ -2,12 +2,11 @@ import { fork } from 'node:child_process';
 import { setPriority, constants } from 'node:os';
 import { AppError, ValidationFailedError } from '@daja/security';
 import { mediaProcessingSignal } from './media-processing.js';
+import type * as Encoder from './image-encoder-core.js';
 import type { ImageOutputOptions } from './image-encoder-core.js';
 export type { ImageOutputOptions } from './image-encoder-core.js';
 
-type ImageVariants = Awaited<
-  ReturnType<typeof import('./image-encoder-core.js').prepareImageVariants>
->;
+type ImageVariants = Awaited<ReturnType<typeof Encoder.prepareImageVariants>>;
 type ProductVariants = { webp: ImageVariants; avif: ImageVariants };
 let active = false;
 const waiting: Array<() => void> = [];
@@ -19,7 +18,7 @@ async function isolatedEncode<T>(
   deadline?: AbortSignal
 ): Promise<T> {
   const lease = mediaProcessingSignal();
-  const signal = deadline && lease ? AbortSignal.any([deadline, lease]) : deadline ?? lease;
+  const signal = deadline && lease ? AbortSignal.any([deadline, lease]) : (deadline ?? lease);
   signal?.throwIfAborted();
   if (!source.length || source.length > 25 * 1024 * 1024)
     throw new ValidationFailedError('Image must be 25 MiB or smaller');
@@ -54,7 +53,7 @@ async function isolatedEncode<T>(
         env: {
           ...Object.fromEntries(
             ['PATH', 'SystemRoot', 'TEMP', 'TMP', 'TMPDIR'].flatMap((key) =>
-              process.env[key] ? [[key, process.env[key]!]] : []
+              process.env[key] ? [[key, process.env[key]]] : []
             )
           ),
           UV_THREADPOOL_SIZE: '1',
@@ -122,8 +121,11 @@ async function isolatedEncode<T>(
       );
       child.once('exit', (exitCode, terminationSignal) =>
         finish(
-          new AppError('IMAGE_PROCESSING_FAILED', 'Image processor stopped. Please retry.', 503,
-            { encoderFailure: 'exit', exitCode, terminationSignal })
+          new AppError('IMAGE_PROCESSING_FAILED', 'Image processor stopped. Please retry.', 503, {
+            encoderFailure: 'exit',
+            exitCode,
+            terminationSignal
+          })
         )
       );
       child.once('message', (message: { ok?: boolean; result?: T }) => {
@@ -160,18 +162,20 @@ export function prepareProductImageVariants(source: Buffer): Promise<ProductVari
   return isolatedEncode(source, true);
 }
 
-export function inspectImageSourceMetadata(source: Buffer, deadline?: AbortSignal):
-  Promise<Awaited<ReturnType<typeof import('./image-encoder-core.js').inspectImageSource>>> {
+export function inspectImageSourceMetadata(
+  source: Buffer,
+  deadline?: AbortSignal
+): Promise<Awaited<ReturnType<typeof Encoder.inspectImageSource>>> {
   return isolatedEncode(source, 'inspect', undefined, deadline);
 }
 
 export function prepareAvifMainImage(
   source: Buffer
-): Promise<Awaited<ReturnType<typeof import('./image-encoder-core.js').prepareAvifMain>>> {
+): Promise<Awaited<ReturnType<typeof Encoder.prepareAvifMain>>> {
   return isolatedEncode(source, 'avif-main');
 }
 export function prepareRemainingImageVariants(
   source: Buffer
-): Promise<Awaited<ReturnType<typeof import('./image-encoder-core.js').prepareRemainingVariants>>> {
+): Promise<Awaited<ReturnType<typeof Encoder.prepareRemainingVariants>>> {
   return isolatedEncode(source, 'remaining');
 }

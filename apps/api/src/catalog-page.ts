@@ -1,5 +1,11 @@
+import { scalarText } from './scalar-text.js';
 import { invalidatePublicCatalogCache } from './public-catalog-cache.js';
-import { catalogLandings, catalogLanding, matchesLanding, withWatchSeries } from './catalog-landings.js';
+import {
+  catalogLandings,
+  catalogLanding,
+  matchesLanding,
+  withWatchSeries
+} from './catalog-landings.js';
 import { catalogUrlSlug, publicListingParams } from './catalog-page-params.js';
 import { createHash } from 'node:crypto';
 import type { Pool } from 'pg';
@@ -9,35 +15,108 @@ import { automaticFilterOptions } from './catalog-filter-options.js';
 import { initializeCatalogFilters } from './catalog-filters-defaults.js';
 import { departmentBrandNames } from './catalog-department-brands.js';
 
-export interface Option { urlSlug?: string; id: string; label: string; visible: boolean; color: string; image: string; conditions: Array<{ source: string; values: string[] }> }
-export interface Node { urlSlug?: string; id: string; title: string; visible: boolean; priority: number; mode: string; style: string; match: string; unit: string; sources: string[]; options: Option[]; children: Node[]; autoAddOptions?: boolean | undefined }
-export interface Configuration { schemaVersion: number; filters: Node[] }
+export interface Option {
+  urlSlug?: string;
+  id: string;
+  label: string;
+  visible: boolean;
+  color: string;
+  image: string;
+  conditions: Array<{ source: string; values: string[] }>;
+}
+export interface Node {
+  urlSlug?: string;
+  id: string;
+  title: string;
+  visible: boolean;
+  priority: number;
+  mode: string;
+  style: string;
+  match: string;
+  unit: string;
+  sources: string[];
+  options: Option[];
+  children: Node[];
+  autoAddOptions?: boolean | undefined;
+}
+export interface Configuration {
+  schemaVersion: number;
+  filters: Node[];
+}
 interface Product {
-  id: string; name: string; slug: string; department: string; brand: string | null; category: string | null;
-  gender: string | null; price: number; attributes: Record<string, unknown>; features: Array<{title: string}>;
-  active: boolean; published: boolean; publicationTime: number;
+  id: string;
+  name: string;
+  slug: string;
+  department: string;
+  brand: string | null;
+  category: string | null;
+  gender: string | null;
+  price: number;
+  attributes: Record<string, unknown>;
+  features: Array<{ title: string }>;
+  active: boolean;
+  published: boolean;
+  publicationTime: number;
 }
 export const catalogPageSchema = z.object({
   department: z.enum(['satovi', 'daljinski', 'baterije', 'naocare']).default('satovi'),
   page: z.coerce.number().int().min(1).max(100000).default(1),
   params: z.string().max(16000).default(''),
-  pathname: z.string().max(200).refine(path => /^\/(?:catalog|muski-satovi|zenski-satovi|naocare|baterije|daljinski|brend\/[^/]+)\/?$/.test(path) || Boolean(catalogLanding(path))).optional(),
+  pathname: z
+    .string()
+    .max(200)
+    .refine(
+      (path) =>
+        /^\/(?:catalog|muski-satovi|zenski-satovi|naocare|baterije|daljinski|brend\/[^/]+)\/?$/.test(
+          path
+        ) || Boolean(catalogLanding(path))
+    )
+    .optional(),
   fixedGender: z.enum(['Muški', 'Ženski']).optional(),
   configurationVersion: z.string().max(64).optional(),
   prepareOnly: z.enum(['0', '1']).optional()
 });
-export const catalogPreparationSchema = z.object({ requests: z.array(catalogPageSchema).min(1).max(32) });
+export const catalogPreparationSchema = z.object({
+  requests: z.array(catalogPageSchema).min(1).max(32)
+});
 type Query = z.infer<typeof catalogPageSchema>;
-const normalize = (value: unknown) => String(value ?? '').normalize('NFKD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[_\s-]+/g, ' ').trim();
-const specKey = (value: string) => normalize(value).replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '');
-const gender = (value: unknown) => { const text = normalize(value); return !text || text === 'unisex' ? 'unisex' : ['muski','m'].includes(text) ? 'muski' : ['zenski','z'].includes(text) ? 'zenski' : text; };
-const numeric = (value: unknown) => { const match = String(value ?? '').trim().replace(',', '.').match(/^(\d+(?:\.\d+)?)\s*([^\d]*)$/); return match ? { number: Number(match[1]), unit: match[2]!.trim().toLowerCase() } : null; };
+const normalize = (value: unknown) =>
+  scalarText(value)
+    .normalize('NFKD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/[_\s-]+/g, ' ')
+    .trim();
+const specKey = (value: string) =>
+  normalize(value)
+    .replace(/[^a-z0-9]+/g, '_')
+    .replace(/^_+|_+$/g, '');
+const gender = (value: unknown) => {
+  const text = normalize(value);
+  return !text || text === 'unisex'
+    ? 'unisex'
+    : ['muski', 'm'].includes(text)
+      ? 'muski'
+      : ['zenski', 'z'].includes(text)
+        ? 'zenski'
+        : text;
+};
+const numeric = (value: unknown) => {
+  const match = scalarText(value)
+    .trim()
+    .replace(',', '.')
+    .match(/^(\d+(?:\.\d+)?)\s*([^\d]*)$/);
+  return match ? { number: Number(match[1]), unit: match[2]!.trim().toLowerCase() } : null;
+};
 const productValues = new WeakMap<Product, Map<string, string[]>>();
 const attributeIndexes = new WeakMap<Product, Map<string, unknown>>();
 const optionResults = new WeakMap<Product, WeakMap<Option, boolean>>();
 function values(product: Product, source: string): string[] {
   let cached = productValues.get(product);
-  if (!cached) { cached = new Map(); productValues.set(product, cached); }
+  if (!cached) {
+    cached = new Map();
+    productValues.set(product, cached);
+  }
   const known = cached.get(source);
   if (known) return known;
   const result = readValues(product, source);
@@ -45,8 +124,25 @@ function values(product: Product, source: string): string[] {
   return result;
 }
 function readValues(product: Product, source: string): string[] {
-  if (source.startsWith('feature:')) return product.features.some(feature => feature.title?.trim() === source.slice(8) && !feature.title.startsWith('_') && !/^rfid\b/i.test(feature.title)) ? ['Da'] : [];
-  if (source === 'gender') { const value = gender(product.gender); return value === 'unisex' ? ['Muški','Ženski'] : value === 'muski' ? ['Muški'] : value === 'zenski' ? ['Ženski'] : [String(product.gender ?? '')]; }
+  if (source.startsWith('feature:'))
+    return product.features.some(
+      (feature) =>
+        feature.title?.trim() === source.slice(8) &&
+        !feature.title.startsWith('_') &&
+        !/^rfid\b/i.test(feature.title)
+    )
+      ? ['Da']
+      : [];
+  if (source === 'gender') {
+    const value = gender(product.gender);
+    return value === 'unisex'
+      ? ['Muški', 'Ženski']
+      : value === 'muski'
+        ? ['Muški']
+        : value === 'zenski'
+          ? ['Ženski']
+          : [String(product.gender ?? '')];
+  }
   const key = source.slice(5);
   let attributes = attributeIndexes.get(product);
   if (source.startsWith('spec:') && !attributes) {
@@ -57,40 +153,84 @@ function readValues(product: Product, source: string): string[] {
     }
     attributeIndexes.set(product, attributes);
   }
-  const raw = source.startsWith('spec:') ? product.attributes[key] ?? attributes?.get(specKey(key)) : product[source as 'brand' | 'category' | 'price'];
-  return (Array.isArray(raw) ? raw : [raw]).filter(value => value !== null && value !== undefined && typeof value !== 'object').map(value => String(value).trim()).filter(Boolean);
+  const raw = source.startsWith('spec:')
+    ? (product.attributes[key] ?? attributes?.get(specKey(key)))
+    : product[source as 'brand' | 'category' | 'price'];
+  return (Array.isArray(raw) ? raw : [raw])
+    .filter((value) => value !== null && value !== undefined && typeof value !== 'object')
+    .map((value) => String(value).trim())
+    .filter(Boolean);
 }
-const leaves = (nodes: Node[]): Node[] => [...nodes].sort((a,b) => a.priority-b.priority).flatMap(node => !node.visible ? [] : node.mode === 'group' ? leaves(node.children) : [node]);
+const leaves = (nodes: Node[]): Node[] =>
+  [...nodes]
+    .sort((a, b) => a.priority - b.priority)
+    .flatMap((node) =>
+      !node.visible ? [] : node.mode === 'group' ? leaves(node.children) : [node]
+    );
 function optionMatches(product: Product, option: Option) {
   let cached = optionResults.get(product);
-  if (!cached) { cached = new WeakMap(); optionResults.set(product, cached); }
+  if (!cached) {
+    cached = new WeakMap();
+    optionResults.set(product, cached);
+  }
   const known = cached.get(option);
   if (known !== undefined) return known;
-  const result = option.conditions.some(condition => condition.values.some(value => values(product, condition.source).includes(value)));
+  const result = option.conditions.some((condition) =>
+    condition.values.some((value) => values(product, condition.source).includes(value))
+  );
   cached.set(option, result);
   return result;
 }
-function activeFilters(params: URLSearchParams, nodes: Node[], fixedGender?: string, matches = optionMatches) {
-  return nodes.flatMap(node => {
+function activeFilters(
+  params: URLSearchParams,
+  nodes: Node[],
+  fixedGender?: string,
+  matches = optionMatches
+) {
+  return nodes.flatMap((node) => {
     if (fixedGender && node.sources.includes('gender')) return [];
     if (node.style === 'range') {
-      const min = params.get(`cf_min_${node.id}`); const max = params.get(`cf_max_${node.id}`);
+      const min = params.get(`cf_min_${node.id}`);
+      const max = params.get(`cf_max_${node.id}`);
       if (min === null && max === null) return [];
-      const lower = min === null ? -Infinity : Number(min), upper = max === null ? Infinity : Number(max);
-      return [{ id: node.id, test: (product: Product) => values(product, node.sources[0]!).some(value => {
-        const number = numeric(value)?.number;
-        return number !== undefined && number >= lower && number <= upper;
-      }) }];
+      const lower = min === null ? -Infinity : Number(min),
+        upper = max === null ? Infinity : Number(max);
+      return [
+        {
+          id: node.id,
+          test: (product: Product) =>
+            values(product, node.sources[0]!).some((value) => {
+              const number = numeric(value)?.number;
+              return number !== undefined && number >= lower && number <= upper;
+            })
+        }
+      ];
     }
     const ids = params.getAll(`cf_${node.id}`);
-    const selected = node.options.filter(option => option.visible && ids.includes(option.id));
-    return selected.length ? [{ id: node.id, test: (product: Product) => node.match === 'all'
-      ? selected.every(option => matches(product, option)) : selected.some(option => matches(product, option)) }] : [];
+    const selected = node.options.filter((option) => option.visible && ids.includes(option.id));
+    return selected.length
+      ? [
+          {
+            id: node.id,
+            test: (product: Product) =>
+              node.match === 'all'
+                ? selected.every((option) => matches(product, option))
+                : selected.some((option) => matches(product, option))
+          }
+        ]
+      : [];
   });
 }
-async function productsSnapshot(pool: Pool, organizationId: string, department?: string, includeHidden = false, limit?: number): Promise<Product[]> {
+async function productsSnapshot(
+  pool: Pool,
+  organizationId: string,
+  department?: string,
+  includeHidden = false,
+  limit?: number
+): Promise<Product[]> {
   // Filter/sort metadata stays on the server. Only selected cards load media.
-  const result = await pool.query<Product>(`SELECT p.id, p.name, p.slug, COALESCE(d.slug,'satovi') AS department,
+  const result = await pool.query<Product>(
+    `SELECT p.id, p.name, p.slug, COALESCE(d.slug,'satovi') AS department,
     b.name AS brand, c.name AS category, v.gender, v.current_price_amount::double precision / 100 AS price,
     COALESCE(v.attributes,'{}'::jsonb) AS attributes, COALESCE(p.features,'[]'::jsonb) AS features,
     p.active, p.published,
@@ -104,46 +244,86 @@ async function productsSnapshot(pool: Pool, organizationId: string, department?:
     LEFT JOIN categories c ON c.id=p.primary_category_id AND c.organization_id=p.organization_id AND c.deleted_at IS NULL
     WHERE p.organization_id=$1 AND p.deleted_at IS NULL AND ($3::boolean OR (p.active AND p.published))
       AND ($2::text IS NULL OR COALESCE(d.slug,'satovi')=$2)
-    ORDER BY p.updated_at DESC, p.id DESC LIMIT $4`, [organizationId, department ?? null, includeHidden, limit ?? null]);
+    ORDER BY p.updated_at DESC, p.id DESC LIMIT $4`,
+    [organizationId, department ?? null, includeHidden, limit ?? null]
+  );
   return result.rows;
 }
 async function cards(pool: Pool, organizationId: string, ids: string[], includeHidden = false) {
   if (!ids.length) return [];
-  const result = await new CatalogRepository(pool).listPublicProducts({organizationId}, {productIds: ids, limit: ids.length, includeHidden});
-  const order = new Map(ids.map((id,index) => [id,index]));
+  const result = await new CatalogRepository(pool).listPublicProducts(
+    { organizationId },
+    { productIds: ids, limit: ids.length, includeHidden }
+  );
+  const order = new Map(ids.map((id, index) => [id, index]));
   // Preserve card galleries, prices, availability and cart identity, without
   // serializing every specification and feature twice in the initial HTML.
-  return result.items.sort((a,b) => order.get(a.productId)!-order.get(b.productId)!).map(card => {
-    const { attributes: _attributes, features: _features, ...compact } = card;
-    return { ...compact, images: compact.images.map(image => ({ url: image.url, thumb: image.thumb, sources: image.sources })) };
-  });
+  return result.items
+    .sort((a, b) => order.get(a.productId)! - order.get(b.productId)!)
+    .map((card) => {
+      const { attributes: _attributes, features: _features, ...compact } = card;
+      return {
+        ...compact,
+        images: compact.images.map((image) => ({
+          url: image.url,
+          thumb: image.thumb,
+          sources: image.sources
+        }))
+      };
+    });
 }
-type Facet = { values: Array<{value: string; label: string; color: string; image: string; count: number}>; selected: string[]; numbers: number[] };
-interface Selection { products: Product[]; facets?: Record<string, Facet> }
-interface Snapshot { products: Product[]; brands: string[]; configuration: Configuration; version: string; nodes: Node[]; selections: Map<string, Selection>; orders: Map<string, Product[]> }
+type Facet = {
+  values: Array<{ value: string; label: string; color: string; image: string; count: number }>;
+  selected: string[];
+  numbers: number[];
+};
+interface Selection {
+  products: Product[];
+  facets?: Record<string, Facet>;
+}
+interface Snapshot {
+  products: Product[];
+  brands: string[];
+  configuration: Configuration;
+  version: string;
+  nodes: Node[];
+  selections: Map<string, Selection>;
+  orders: Map<string, Product[]>;
+}
 // Reuse source-value posting lists across all combinations of facets.
 const sourcePostings = new WeakMap<Snapshot, Map<string, Map<string, Set<Product>>>>();
 const optionPostings = new WeakMap<Snapshot, Map<Option, Set<Product>>>();
 function indexedOptionMatches(data: Snapshot, product: Product, option: Option): boolean {
   let options = optionPostings.get(data);
-  if (!options) { options = new Map(); optionPostings.set(data, options); }
+  if (!options) {
+    options = new Map();
+    optionPostings.set(data, options);
+  }
   let members = options.get(option);
   if (!members) {
     members = new Set();
     let sources = sourcePostings.get(data);
-    if (!sources) { sources = new Map(); sourcePostings.set(data, sources); }
+    if (!sources) {
+      sources = new Map();
+      sourcePostings.set(data, sources);
+    }
     for (const condition of option.conditions) {
       let posting = sources.get(condition.source);
       if (!posting) {
         posting = new Map();
-        for (const entry of data.products) for (const value of values(entry, condition.source)) {
-          let products = posting.get(value);
-          if (!products) { products = new Set(); posting.set(value, products); }
-          products.add(entry);
-        }
+        for (const entry of data.products)
+          for (const value of values(entry, condition.source)) {
+            let products = posting.get(value);
+            if (!products) {
+              products = new Set();
+              posting.set(value, products);
+            }
+            products.add(entry);
+          }
         sources.set(condition.source, posting);
       }
-      for (const value of condition.values) for (const entry of posting.get(value) || []) members.add(entry);
+      for (const value of condition.values)
+        for (const entry of posting.get(value) || []) members.add(entry);
     }
     options.set(option, members);
   }
@@ -153,38 +333,84 @@ const snapshots = new Map<string, { pool: Pool; expires: number; promise: Promis
 const SNAPSHOT_TTL = 60_000;
 export function invalidateCatalogPages(organizationId: string) {
   invalidatePublicCatalogCache(organizationId);
-  for (const key of snapshots.keys()) if (key.startsWith(`${organizationId}:`)) snapshots.delete(key);
+  for (const key of snapshots.keys())
+    if (key.startsWith(`${organizationId}:`)) snapshots.delete(key);
 }
-async function loadSnapshot(pool: Pool, organizationId: string, department: string, includeHidden: boolean): Promise<Snapshot> {
+async function loadSnapshot(
+  pool: Pool,
+  organizationId: string,
+  department: string,
+  includeHidden: boolean
+): Promise<Snapshot> {
   const [products, configResult, brands] = await Promise.all([
-    productsSnapshot(pool,organizationId,department,includeHidden),
-    pool.query<{configuration: Configuration}>('SELECT published AS configuration FROM catalog_filter_configurations WHERE organization_id=$1 AND department=$2',[organizationId,department]),
+    productsSnapshot(pool, organizationId, department, includeHidden),
+    pool.query<{ configuration: Configuration }>(
+      'SELECT published AS configuration FROM catalog_filter_configurations WHERE organization_id=$1 AND department=$2',
+      [organizationId, department]
+    ),
     departmentBrandNames(pool, organizationId, department)
   ]);
   let saved = configResult.rows[0]?.configuration;
   // Initialization is a one-time fallback, not a transaction on every read.
   if (!saved) {
     const client = await pool.connect();
-    try { await client.query('BEGIN'); await initializeCatalogFilters(client,organizationId,department); await client.query('COMMIT'); }
-    catch (error) { await client.query('ROLLBACK'); throw error; } finally { client.release(); }
-    saved = (await pool.query<{configuration: Configuration}>('SELECT published AS configuration FROM catalog_filter_configurations WHERE organization_id=$1 AND department=$2',[organizationId,department])).rows[0]?.configuration;
+    try {
+      await client.query('BEGIN');
+      await initializeCatalogFilters(client, organizationId, department);
+      await client.query('COMMIT');
+    } catch (error) {
+      await client.query('ROLLBACK');
+      throw error;
+    } finally {
+      client.release();
+    }
+    saved = (
+      await pool.query<{ configuration: Configuration }>(
+        'SELECT published AS configuration FROM catalog_filter_configurations WHERE organization_id=$1 AND department=$2',
+        [organizationId, department]
+      )
+    ).rows[0]?.configuration;
   }
   if (!saved) throw new Error('Published catalog filters unavailable');
   const derived = withWatchSeries(products, saved.filters);
   const sources = new Map<string, string[]>();
-  const configuration = {...saved,filters: automaticFilterOptions(derived.filters,source => {
-    let known = sources.get(source);
-    if (!known) {
-      known = [...new Set([...(source === 'brand' ? brands : []), ...derived.products.flatMap(product => values(product,source))])];
-      sources.set(source, known);
-    }
-    return known;
-  }, department)};
-  return { products: derived.products, brands, configuration, nodes: leaves(configuration.filters), selections: new Map(), orders: new Map(),
-    version: createHash('sha256').update(JSON.stringify(configuration)).digest('hex') };
+  const configuration = {
+    ...saved,
+    filters: automaticFilterOptions(
+      derived.filters,
+      (source) => {
+        let known = sources.get(source);
+        if (!known) {
+          known = [
+            ...new Set([
+              ...(source === 'brand' ? brands : []),
+              ...derived.products.flatMap((product) => values(product, source))
+            ])
+          ];
+          sources.set(source, known);
+        }
+        return known;
+      },
+      department
+    )
+  };
+  return {
+    products: derived.products,
+    brands,
+    configuration,
+    nodes: leaves(configuration.filters),
+    selections: new Map(),
+    orders: new Map(),
+    version: createHash('sha256').update(JSON.stringify(configuration)).digest('hex')
+  };
 }
-function snapshot(pool: Pool, organizationId: string, department: string, includeHidden = false,
-  observe?: (cache: 'warm' | 'cold') => void) {
+function snapshot(
+  pool: Pool,
+  organizationId: string,
+  department: string,
+  includeHidden = false,
+  observe?: (cache: 'warm' | 'cold') => void
+) {
   const key = `${organizationId}:${department}:${includeHidden ? 'admin' : 'public'}`;
   const cached = snapshots.get(key);
   if (cached && cached.pool === pool && cached.expires > Date.now()) {
@@ -192,19 +418,36 @@ function snapshot(pool: Pool, organizationId: string, department: string, includ
     return cached.promise;
   }
   observe?.('cold');
-  const entry = { pool, expires: Date.now() + SNAPSHOT_TTL, promise: loadSnapshot(pool,organizationId,department,includeHidden) };
+  const entry = {
+    pool,
+    expires: Date.now() + SNAPSHOT_TTL,
+    promise: loadSnapshot(pool, organizationId, department, includeHidden)
+  };
   snapshots.set(key, entry);
   while (snapshots.size > 40) snapshots.delete(snapshots.keys().next().value!);
-  void entry.promise.catch(() => { if (snapshots.get(key) === entry) snapshots.delete(key); });
+  void entry.promise.catch(() => {
+    if (snapshots.get(key) === entry) snapshots.delete(key);
+  });
   return entry.promise;
 }
-export async function publicCatalogConfiguration(pool: Pool, organizationId: string, department: string) {
+export async function publicCatalogConfiguration(
+  pool: Pool,
+  organizationId: string,
+  department: string
+) {
   const data = await snapshot(pool, organizationId, department);
   return { configuration: data.configuration, version: data.version };
 }
-function selectProducts(data: Snapshot, params: URLSearchParams, fixedGender?: string, withFacets = true): Selection {
+function selectProducts(
+  data: Snapshot,
+  params: URLSearchParams,
+  fixedGender?: string,
+  withFacets = true
+): Selection {
   // Pagination and sorting cannot change facet counts. Ignore tracking keys too.
-  const selectionParams = new URLSearchParams([...params].filter(([key]) => key === 'q' || key === 'landing' || key.startsWith('cf_')));
+  const selectionParams = new URLSearchParams(
+    [...params].filter(([key]) => key === 'q' || key === 'landing' || key.startsWith('cf_'))
+  );
   selectionParams.sort();
   const key = JSON.stringify([fixedGender, selectionParams.toString()]);
   const cached = data.selections.get(key);
@@ -215,65 +458,124 @@ function selectProducts(data: Snapshot, params: URLSearchParams, fixedGender?: s
   const query = params.get('q')?.trim().toLowerCase();
   const failures = new Map<Product, string[]>();
   const landing = catalogLanding('/' + params.get('landing'));
-  const eligible = products.filter(product => {
+  const eligible = products.filter((product) => {
     if (landing && !matchesLanding(product, landing)) return false;
-    if (query && !`${product.brand || ''} ${product.name}`.toLowerCase().includes(query)) return false;
-    if (fixedGender && !values(product, 'gender').some(value => gender(value) === gender(fixedGender))) return false;
-    failures.set(product, tests.filter(test => !test.test(product)).map(test => test.id));
+    if (query && !`${product.brand || ''} ${product.name}`.toLowerCase().includes(query))
+      return false;
+    if (
+      fixedGender &&
+      !values(product, 'gender').some((value) => gender(value) === gender(fixedGender))
+    )
+      return false;
+    failures.set(
+      product,
+      tests.filter((test) => !test.test(product)).map((test) => test.id)
+    );
     return true;
   });
-  const filtered = cached?.products || eligible.filter(product => failures.get(product)!.length === 0);
+  const filtered =
+    cached?.products || eligible.filter((product) => failures.get(product)!.length === 0);
   if (!withFacets) {
     const selection = { products: filtered };
     data.selections.set(key, selection);
     while (data.selections.size > 64) data.selections.delete(data.selections.keys().next().value!);
     return selection;
   }
-  const facets = Object.fromEntries(nodes.map(node => {
-    const candidates = eligible.filter(product => {
-      const failed = failures.get(product)!;
-      return failed.length === 0 || (failed.length === 1 && failed[0] === node.id);
-    });
-    const options = node.options.filter(option => option.visible);
-    const selected = params.getAll(`cf_${node.id}`);
-    const selectedOptions = options.filter(option => selected.includes(option.id));
-    const choices = options.map(option => {
-      const others = node.match === 'all' ? selectedOptions.filter(other => other.id !== option.id) : [];
-      let count = 0;
-      for (const product of candidates) if (matches(product,option) && others.every(other => matches(product,other))) count++;
-      return {value:option.id,label:option.label,color:option.color,image:option.image,count};
-    }).filter(value => value.count > 0 || selected.includes(value.value));
-    const approved = options.flatMap(option => option.conditions.flatMap(condition => condition.values)).map(numeric).filter(value => value !== null);
-    const numbers = node.style === 'range' ? [...new Set(candidates.flatMap(product => values(product,node.sources[0]!)).map(numeric).filter(value => value !== null)
-      .filter(value => node.sources[0] === 'price' || approved.some(number => number.number === value.number && number.unit === value.unit)).map(value => value.number))].sort((a,b) => a-b) : [];
-    return [node.id,{values:choices,selected,numbers}];
-  }));
+  const facets = Object.fromEntries(
+    nodes.map((node) => {
+      const candidates = eligible.filter((product) => {
+        const failed = failures.get(product)!;
+        return failed.length === 0 || (failed.length === 1 && failed[0] === node.id);
+      });
+      const options = node.options.filter((option) => option.visible);
+      const selected = params.getAll(`cf_${node.id}`);
+      const selectedOptions = options.filter((option) => selected.includes(option.id));
+      const choices = options
+        .map((option) => {
+          const others =
+            node.match === 'all' ? selectedOptions.filter((other) => other.id !== option.id) : [];
+          let count = 0;
+          for (const product of candidates)
+            if (matches(product, option) && others.every((other) => matches(product, other)))
+              count++;
+          return {
+            value: option.id,
+            label: option.label,
+            color: option.color,
+            image: option.image,
+            count
+          };
+        })
+        .filter((value) => value.count > 0 || selected.includes(value.value));
+      const approved = options
+        .flatMap((option) => option.conditions.flatMap((condition) => condition.values))
+        .map(numeric)
+        .filter((value) => value !== null);
+      const numbers =
+        node.style === 'range'
+          ? [
+              ...new Set(
+                candidates
+                  .flatMap((product) => values(product, node.sources[0]!))
+                  .map(numeric)
+                  .filter((value) => value !== null)
+                  .filter(
+                    (value) =>
+                      node.sources[0] === 'price' ||
+                      approved.some(
+                        (number) => number.number === value.number && number.unit === value.unit
+                      )
+                  )
+                  .map((value) => value.number)
+              )
+            ].sort((a, b) => a - b)
+          : [];
+      return [node.id, { values: choices, selected, numbers }];
+    })
+  );
   const result = { products: filtered, facets };
   data.selections.set(key, result);
   while (data.selections.size > 64) data.selections.delete(data.selections.keys().next().value!);
   return result;
 }
-function planCatalogPage(data: Snapshot, params: URLSearchParams, fixedGender?: string, includeHidden = false, withFacets = true) {
+function planCatalogPage(
+  data: Snapshot,
+  params: URLSearchParams,
+  fixedGender?: string,
+  includeHidden = false,
+  withFacets = true
+) {
   const selection = selectProducts(data, params, fixedGender, withFacets);
   const sort = params.get('sort') || 'newest';
-  const orderParams = new URLSearchParams([...params].filter(([key]) => key === 'sort' || key === 'q' || key === 'landing' || key.startsWith('cf_')));
+  const orderParams = new URLSearchParams(
+    [...params].filter(
+      ([key]) => key === 'sort' || key === 'q' || key === 'landing' || key.startsWith('cf_')
+    )
+  );
   orderParams.set('sort', sort);
   orderParams.sort();
   const orderKey = JSON.stringify([fixedGender, orderParams.toString()]);
   const preparedOrder = data.orders.get(orderKey);
   const filtered = preparedOrder || [...selection.products];
-  const collator = new Intl.Collator('sr-RS',{sensitivity:'base'});
-  if (!preparedOrder) filtered.sort((a,b) => {
-    if (includeHidden) {
-      const aHidden = !a.active || !a.published;
-      const bHidden = !b.active || !b.published;
-      if (aHidden !== bHidden) return aHidden ? 1 : -1;
-    }
-    if (sort === 'newest') {
-      return b.publicationTime - a.publicationTime || b.id.localeCompare(a.id);
-    }
-    return sort === 'price-asc' ? a.price-b.price : sort === 'price-desc' ? b.price-a.price : sort === 'name' ? collator.compare(a.name,b.name) : 0;
-  });
+  const collator = new Intl.Collator('sr-RS', { sensitivity: 'base' });
+  if (!preparedOrder)
+    filtered.sort((a, b) => {
+      if (includeHidden) {
+        const aHidden = !a.active || !a.published;
+        const bHidden = !b.active || !b.published;
+        if (aHidden !== bHidden) return aHidden ? 1 : -1;
+      }
+      if (sort === 'newest') {
+        return b.publicationTime - a.publicationTime || b.id.localeCompare(a.id);
+      }
+      return sort === 'price-asc'
+        ? a.price - b.price
+        : sort === 'price-desc'
+          ? b.price - a.price
+          : sort === 'name'
+            ? collator.compare(a.name, b.name)
+            : 0;
+    });
   if (!preparedOrder) {
     data.orders.set(orderKey, filtered);
     while (data.orders.size > 64) data.orders.delete(data.orders.keys().next().value!);
@@ -282,44 +584,92 @@ function planCatalogPage(data: Snapshot, params: URLSearchParams, fixedGender?: 
 }
 
 const CATALOG_PAGE_SIZE = 32;
-function catalogPageMetadata(data: Snapshot, total: number, requestedPage: number, facets: Record<string, Facet>) {
+function catalogPageMetadata(
+  data: Snapshot,
+  total: number,
+  requestedPage: number,
+  facets: Record<string, Facet>
+) {
   const page = Math.min(requestedPage, Math.max(1, Math.ceil(total / CATALOG_PAGE_SIZE)));
-  return { total, page, perPage: CATALOG_PAGE_SIZE, landingPages: availableLandings(data.products),
-    configurationVersion: data.version, facets };
+  return {
+    total,
+    page,
+    perPage: CATALOG_PAGE_SIZE,
+    landingPages: availableLandings(data.products),
+    configurationVersion: data.version,
+    facets
+  };
 }
-type CachedBrandPage = ReturnType<typeof catalogPageMetadata> & { items: Awaited<ReturnType<typeof cards>> };
+type CachedBrandPage = ReturnType<typeof catalogPageMetadata> & {
+  items: Awaited<ReturnType<typeof cards>>;
+};
 type CachedBrandPages = Map<number, CachedBrandPage>;
 
-export async function publicCatalogPage(pool: Pool, organizationId: string, input: Query,
-  includeHidden = false, observe?: (data: {
-    cache: 'warm' | 'cold'; snapshotMs: number; cardQueryMs: number; productCount: number;
-  }) => void) {
+export async function publicCatalogPage(
+  pool: Pool,
+  organizationId: string,
+  input: Query,
+  includeHidden = false,
+  observe?: (data: {
+    cache: 'warm' | 'cold';
+    snapshotMs: number;
+    cardQueryMs: number;
+    productCount: number;
+  }) => void
+) {
   const started = performance.now();
   let cache: 'warm' | 'cold' = 'cold';
-  const data = await snapshot(pool, organizationId, input.department, includeHidden, value => { cache = value; });
+  const data = await snapshot(pool, organizationId, input.department, includeHidden, (value) => {
+    cache = value;
+  });
   const snapshotMs = performance.now() - started;
   const rawParams = new URLSearchParams(input.params);
-  const params = input.pathname ? publicListingParams(rawParams, data.configuration, input.pathname) : rawParams;
-  const { filtered, facets } = planCatalogPage(data, params, input.fixedGender, includeHidden, input.prepareOnly !== '1');
+  const params = input.pathname
+    ? publicListingParams(rawParams, data.configuration, input.pathname)
+    : rawParams;
+  const { filtered, facets } = planCatalogPage(
+    data,
+    params,
+    input.fixedGender,
+    includeHidden,
+    input.prepareOnly !== '1'
+  );
   const metadata = catalogPageMetadata(data, filtered.length, input.page, facets);
   const { page, perPage } = metadata;
   const hiddenCount = includeHidden
-    ? filtered.filter(product => !product.active || !product.published).length
+    ? filtered.filter((product) => !product.active || !product.published).length
     : undefined;
-  const productIds = filtered.slice((page-1)*perPage,page*perPage).map(product => product.id);
+  const productIds = filtered
+    .slice((page - 1) * perPage, page * perPage)
+    .map((product) => product.id);
   // Planning resolves membership/order only. No card, gallery or stock query.
   const cardQueryStarted = performance.now();
-  const items = input.prepareOnly === '1' ? [] : await cards(pool,organizationId,productIds,includeHidden);
-  observe?.({ cache, snapshotMs, cardQueryMs: performance.now() - cardQueryStarted, productCount: data.products.length });
-  return { ...metadata, items, ...(input.pathname ? { pathname: input.pathname } : {}),
-    ...(input.configurationVersion === data.version ? {} : {configuration:data.configuration}),
-    ...(input.prepareOnly === '1' ? {productIds} : {}),...(hiddenCount === undefined ? {} : {hiddenCount})};
+  const items =
+    input.prepareOnly === '1' ? [] : await cards(pool, organizationId, productIds, includeHidden);
+  observe?.({
+    cache,
+    snapshotMs,
+    cardQueryMs: performance.now() - cardQueryStarted,
+    productCount: data.products.length
+  });
+  return {
+    ...metadata,
+    items,
+    ...(input.pathname ? { pathname: input.pathname } : {}),
+    ...(input.configurationVersion === data.version ? {} : { configuration: data.configuration }),
+    ...(input.prepareOnly === '1' ? { productIds } : {}),
+    ...(hiddenCount === undefined ? {} : { hiddenCount })
+  };
 }
 
-export async function prepareNewestBrandPages(pool: Pool, organizationId: string, signal: AbortSignal) {
+export async function prepareNewestBrandPages(
+  pool: Pool,
+  organizationId: string,
+  signal: AbortSignal
+) {
   const data = await snapshot(pool, organizationId, 'satovi');
-  const brandNodes = data.nodes.filter(node => node.sources.includes('brand'));
-  const paths = new Set(data.brands.map(brand => `/brend/${catalogUrlSlug(brand)}`));
+  const brandNodes = data.nodes.filter((node) => node.sources.includes('brand'));
+  const paths = new Set(data.brands.map((brand) => `/brend/${catalogUrlSlug(brand)}`));
   for (const node of brandNodes) {
     const optionSlugs = new Set<string>();
     for (const option of node.options) {
@@ -336,14 +686,16 @@ export async function prepareNewestBrandPages(pool: Pool, organizationId: string
   for (const path of paths) {
     signal.throwIfAborted();
     const params = publicListingParams(new URLSearchParams(), data.configuration, path);
-    if (!brandNodes.some(node => params.has(`cf_${node.id}`))) continue;
+    if (!brandNodes.some((node) => params.has(`cf_${node.id}`))) continue;
     params.sort();
     const key = params.toString();
     let brandPages = byFilter.get(key);
     if (!brandPages) {
       const { filtered, facets } = planCatalogPage(data, params);
-      const ids = filtered.slice(0, CATALOG_PAGE_SIZE * 2).map(product => product.id);
-      const itemsById = new Map((await cards(pool, organizationId, ids)).map(item => [item.productId, item]));
+      const ids = filtered.slice(0, CATALOG_PAGE_SIZE * 2).map((product) => product.id);
+      const itemsById = new Map(
+        (await cards(pool, organizationId, ids)).map((item) => [item.productId, item])
+      );
       for (const item of itemsById.values()) {
         if (item.saleValidUntil) expiresAt = Math.min(expiresAt, Date.parse(item.saleValidUntil));
       }
@@ -351,7 +703,9 @@ export async function prepareNewestBrandPages(pool: Pool, organizationId: string
       for (const requestedPage of [1, 2]) {
         const metadata = catalogPageMetadata(data, filtered.length, requestedPage, facets);
         const start = (metadata.page - 1) * metadata.perPage;
-        const items = ids.slice(start, start + metadata.perPage).flatMap(id => itemsById.get(id) ?? []);
+        const items = ids
+          .slice(start, start + metadata.perPage)
+          .flatMap((id) => itemsById.get(id) ?? []);
         brandPages.set(requestedPage, { ...metadata, items });
       }
       byFilter.set(key, brandPages);
@@ -361,47 +715,109 @@ export async function prepareNewestBrandPages(pool: Pool, organizationId: string
   return { pages, byFilter, configuration: data.configuration, expiresAt };
 }
 // Batch the options of an opened filter into bounded, read-only planning work.
-export async function prepareCatalogPages(pool: Pool, organizationId: string,
-  input: z.infer<typeof catalogPreparationSchema>, includeHidden = false) {
+export async function prepareCatalogPages(
+  pool: Pool,
+  organizationId: string,
+  input: z.infer<typeof catalogPreparationSchema>,
+  includeHidden = false
+) {
   const plans = [];
   for (const request of input.requests) {
-    const plan = await publicCatalogPage(pool, organizationId, { ...request, prepareOnly: '1' }, includeHidden);
-    plans.push({ productIds: plan.productIds || [], page: plan.page, total: plan.total,
-      perPage: plan.perPage, configurationVersion: plan.configurationVersion });
+    const plan = await publicCatalogPage(
+      pool,
+      organizationId,
+      { ...request, prepareOnly: '1' },
+      includeHidden
+    );
+    plans.push({
+      productIds: plan.productIds || [],
+      page: plan.page,
+      total: plan.total,
+      perPage: plan.perPage,
+      configurationVersion: plan.configurationVersion
+    });
   }
   return { plans };
 }
-const homeSlugs = ['casio-mtp-1314pl-8a','daniel-3271','qq-classic-qw12','ga-100-1a1','orient-diver','daniel-klein-dk13965-4'];
+const homeSlugs = [
+  'casio-mtp-1314pl-8a',
+  'daniel-3271',
+  'qq-classic-qw12',
+  'ga-100-1a1',
+  'orient-diver',
+  'daniel-klein-dk13965-4'
+];
 export async function publicHomeProducts(pool: Pool, organizationId: string) {
   // Same selection as the former 64-card homepage seed; send only the six
   // cards that its public recommendations section actually renders.
   const products = await productsSnapshot(pool, organizationId, undefined, false, 64);
-  const curated = homeSlugs.flatMap(slug => products.filter(product => product.slug === slug));
-  const chosen = [...curated,...products.filter(product => !curated.some(item => item.id === product.id))].slice(0,6);
-  return {items:await cards(pool,organizationId,chosen.map(product => product.id))};
+  const curated = homeSlugs.flatMap((slug) => products.filter((product) => product.slug === slug));
+  const chosen = [
+    ...curated,
+    ...products.filter((product) => !curated.some((item) => item.id === product.id))
+  ].slice(0, 6);
+  return {
+    items: await cards(
+      pool,
+      organizationId,
+      chosen.map((product) => product.id)
+    )
+  };
 }
 
-const landingLists = new WeakMap<Product[], Array<{path:string;title:string;count:number}>>();
+const landingLists = new WeakMap<
+  Product[],
+  Array<{ path: string; title: string; count: number }>
+>();
 function availableLandings(products: Product[]) {
   let cached = landingLists.get(products);
-  if (!cached) { cached = catalogLandings.map(page=>({path:page.path,title:page.title,count:products.filter(product=>product.active && product.published && matchesLanding(product,page)).length})).filter(page=>page.count>0); landingLists.set(products,cached); }
+  if (!cached) {
+    cached = catalogLandings
+      .map((page) => ({
+        path: page.path,
+        title: page.title,
+        count: products.filter(
+          (product) => product.active && product.published && matchesLanding(product, page)
+        ).length
+      }))
+      .filter((page) => page.count > 0);
+    landingLists.set(products, cached);
+  }
   return cached;
 }
 export async function publicLandingPages(pool: Pool, organizationId: string) {
-  return availableLandings((await snapshot(pool,organizationId,'satovi')).products);
+  return availableLandings((await snapshot(pool, organizationId, 'satovi')).products);
 }
 
 // One public snapshot and one batched media lookup, rather than one request per tile.
 export async function publicCollectionPreviews(pool: Pool, organizationId: string) {
   const data = await snapshot(pool, organizationId, 'satovi');
-  const visible = data.products.filter(product => product.active && product.published);
+  const visible = data.products.filter((product) => product.active && product.published);
   const groups = [
-    ...['ORIENT', 'ORIENT STAR', 'DANIEL KLEIN', 'CASIO', 'Q&Q'].map(brand => ({path:`/brend/${brand.toLowerCase().replace(/&/g,'-').replace(/ /g,'-')}`,title:brand,brand,
-      products:visible.filter(product=>normalize(product.brand)===normalize(brand))})),
-    ...catalogLandings.map(page=>({...page,products:visible.filter(product=>matchesLanding(product,page))}))
-  ].filter(group=>group.products.length);
-  const ids = [...new Set(groups.flatMap(group=>group.products.slice(0,3).map(product=>product.id)))];
-  const previews = await cards(pool,organizationId,ids);
-  const byId = new Map(previews.map(product=>[product.productId,product]));
-  return {groups:groups.map(({products,...group})=>({...group,count:products.length,items:products.slice(0,3).flatMap(product=>{const card=byId.get(product.id);return card?[card]:[];})}))};
+    ...['ORIENT', 'ORIENT STAR', 'DANIEL KLEIN', 'CASIO', 'Q&Q'].map((brand) => ({
+      path: `/brend/${brand.toLowerCase().replace(/&/g, '-').replace(/ /g, '-')}`,
+      title: brand,
+      brand,
+      products: visible.filter((product) => normalize(product.brand) === normalize(brand))
+    })),
+    ...catalogLandings.map((page) => ({
+      ...page,
+      products: visible.filter((product) => matchesLanding(product, page))
+    }))
+  ].filter((group) => group.products.length);
+  const ids = [
+    ...new Set(groups.flatMap((group) => group.products.slice(0, 3).map((product) => product.id)))
+  ];
+  const previews = await cards(pool, organizationId, ids);
+  const byId = new Map(previews.map((product) => [product.productId, product]));
+  return {
+    groups: groups.map(({ products, ...group }) => ({
+      ...group,
+      count: products.length,
+      items: products.slice(0, 3).flatMap((product) => {
+        const card = byId.get(product.id);
+        return card ? [card] : [];
+      })
+    }))
+  };
 }

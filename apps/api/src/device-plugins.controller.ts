@@ -1,6 +1,5 @@
 import { Body, Controller, Get, Inject, Param, Post, Put, Req, Res } from '@nestjs/common';
 import type { Request, Response } from 'express';
-import type { Readable } from 'node:stream';
 import { ValidationFailedError } from '@daja/security';
 import { parseWithSchema } from '@daja/validation';
 import {
@@ -64,7 +63,7 @@ export class DevicePluginsController {
       resolveRequestContext(request),
       pluginId,
       version,
-      request as unknown as Readable
+      request
     );
   }
 

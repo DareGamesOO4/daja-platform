@@ -229,7 +229,12 @@ export class CatalogBulkService implements OnModuleInit, OnModuleDestroy {
     ).rows[0];
     if (!row) throw new TenantAccessDeniedError();
     const items = (
-      await this.database.pool.query(
+      await this.database.pool.query<{
+        position: number;
+        productId: string | null;
+        status: string;
+        result: unknown;
+      }>(
         `SELECT position, input->>'productId' AS "productId", status, result
       FROM catalog_bulk_items WHERE job_id=$1 AND position>$2 ORDER BY position LIMIT 50`,
         [id, after]

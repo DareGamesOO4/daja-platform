@@ -20,7 +20,9 @@ export type SupplierOutcome =
   | { status: 'missing' | 'error'; message?: string; accessFailed?: boolean };
 
 function pageAccessFailed(outcome: SupplierOutcome): boolean {
-  return outcome.status === 'missing' || (outcome.status === 'error' && outcome.accessFailed === true);
+  return (
+    outcome.status === 'missing' || (outcome.status === 'error' && outcome.accessFailed === true)
+  );
 }
 type QueryClient = Pick<pg.PoolClient, 'query'>;
 type QueueLink = {
@@ -62,12 +64,20 @@ const ORDER_CHECK_REQUEST = `LEFT JOIN LATERAL (
   WHERE c.link_id=l.id AND c.generation=l.generation AND c.url=l.url AND c.checked_at IS NULL
 ) order_check ON true`;
 
-async function recordOrderSupplierCheck(client: QueryClient, token: string, outcome: SupplierOutcome) {
-  const result = outcome.status === 'available' ? outcome.stockStatus ?? 'unknown' : outcome.status;
-  await client.query(`UPDATE order_supplier_checks c SET result=$2, checked_at=clock_timestamp()
+async function recordOrderSupplierCheck(
+  client: QueryClient,
+  token: string,
+  outcome: SupplierOutcome
+) {
+  const result =
+    outcome.status === 'available' ? (outcome.stockStatus ?? 'unknown') : outcome.status;
+  await client.query(
+    `UPDATE order_supplier_checks c SET result=$2, checked_at=clock_timestamp()
     FROM supplier_check_leases lease JOIN supplier_product_links l ON l.id=lease.link_id
     WHERE lease.token=$1 AND c.link_id=l.id AND c.generation=lease.generation AND c.url=l.url
-      AND c.checked_at IS NULL AND c.requested_at<=lease.started_at`, [token, result]);
+      AND c.checked_at IS NULL AND c.requested_at<=lease.started_at`,
+    [token, result]
+  );
 }
 
 export async function supplierTransaction<T>(
@@ -76,7 +86,9 @@ export async function supplierTransaction<T>(
 ): Promise<T> {
   const client = await pool.connect();
   let connectionError: Error | undefined;
-  const onError = (error: Error) => { connectionError = error; };
+  const onError = (error: Error) => {
+    connectionError = error;
+  };
   client.on('error', onError);
   try {
     await client.query('BEGIN');
@@ -86,9 +98,11 @@ export async function supplierTransaction<T>(
     await client.query('COMMIT');
     return result;
   } catch (error) {
-    if (!connectionError) await client.query('ROLLBACK').catch(rollbackError => {
-      connectionError = rollbackError instanceof Error ? rollbackError : new Error('Rollback failed');
-    });
+    if (!connectionError)
+      await client.query('ROLLBACK').catch((rollbackError) => {
+        connectionError =
+          rollbackError instanceof Error ? rollbackError : new Error('Rollback failed');
+      });
     throw error;
   } finally {
     client.release(connectionError);
@@ -229,6 +243,17 @@ export async function reactivateSupplierLink(
   });
 }
 
+export interface SupplierState extends Record<string, unknown> {
+  productId: string;
+  providerCode: string;
+  revision: string;
+  url: string | null;
+  status: string;
+  stockStatus: string | null;
+  priceAmount: string | null;
+  priceCurrency: string | null;
+  lastCheckedAt: Date | null;
+}
 export const STATE_SELECT = `SELECT l.id, l.product_id AS "productId", l.provider_code AS "providerCode", l.url,
   l.removed, l.checks_enabled AS "checksEnabled", l.queue_position AS "queuePosition", l.state_revision::text AS revision,
   CASE WHEN l.removed THEN 'removed' WHEN NOT l.checks_enabled THEN 'disabled'
@@ -268,7 +293,7 @@ async function loadSupplierStates(
     [organizationId]
   );
   const highWater = Number(counter.rows[0]?.revision ?? 0);
-  const result = await pool.query(
+  const result = await pool.query<SupplierState>(
     STATE_SELECT +
       ` WHERE l.organization_id=$1 AND l.provider_code=ANY($2::text[]) AND l.state_revision>$3
        AND ($5::uuid IS NULL OR EXISTS (
@@ -276,7 +301,13 @@ async function loadSupplierStates(
            AND created_by_user_id=$5 AND deleted_at IS NULL
        ))
     ORDER BY l.state_revision LIMIT $4`,
-    [organizationId, includeLegacy ? ALL_PROVIDERS : NUMBERED_PROVIDERS, afterRevision, limit + 1, contributorId ?? null]
+    [
+      organizationId,
+      includeLegacy ? ALL_PROVIDERS : NUMBERED_PROVIDERS,
+      afterRevision,
+      limit + 1,
+      contributorId ?? null
+    ]
   );
   const items = result.rows.slice(0, limit);
   const hasMore = result.rows.length > limit;
@@ -290,7 +321,11 @@ async function loadSupplierStates(
 }
 
 type SupplierStatesResult = Awaited<ReturnType<typeof loadSupplierStates>>;
-type SupplierStatesCacheEntry = { expiresAt: number; data?: SupplierStatesResult; pending?: Promise<SupplierStatesResult> };
+type SupplierStatesCacheEntry = {
+  expiresAt: number;
+  data?: SupplierStatesResult;
+  pending?: Promise<SupplierStatesResult>;
+};
 
 // Multiple open staff screens and connected devices often ask for the same
 // revision at once. The data is a short-lived status feed, so sharing it for a
@@ -318,13 +353,23 @@ export async function supplierStates(
     const oldest = supplierStatesCache.keys().next();
     if (!oldest.done) supplierStatesCache.delete(oldest.value);
   }
-  const pending = loadSupplierStates(pool, organizationId, afterRevision, limit, includeLegacy, contributorId);
+  const pending = loadSupplierStates(
+    pool,
+    organizationId,
+    afterRevision,
+    limit,
+    includeLegacy,
+    contributorId
+  );
   const entry = { expiresAt: 0, pending };
   supplierStatesCache.set(key, entry);
   try {
     const result = await pending;
     if (supplierStatesCache.get(key) === entry) {
-      supplierStatesCache.set(key, { expiresAt: Date.now() + supplierStatesCacheTtlMs, data: result });
+      supplierStatesCache.set(key, {
+        expiresAt: Date.now() + supplierStatesCacheTtlMs,
+        data: result
+      });
     }
     return structuredClone(result);
   } catch (error) {
@@ -341,7 +386,7 @@ export async function supplierStatesForProducts(
 ) {
   if (!productIds.length) return [];
   return (
-    await pool.query(
+    await pool.query<SupplierState>(
       STATE_SELECT +
         ` WHERE l.organization_id=$1 AND l.provider_code=ANY($2::text[]) AND l.product_id=ANY($3::uuid[])`,
       [organizationId, ALL_PROVIDERS, productIds]
@@ -351,7 +396,7 @@ export async function supplierStatesForProducts(
 
 export async function supplierProviderSummary(pool: pg.Pool, organizationId: string) {
   return (
-    await pool.query(
+    await pool.query<Record<string, unknown>>(
       `SELECT p.provider_code AS "providerCode", p.interval_seconds AS "intervalSeconds", p.capacity,
     p.regular_interval_seconds AS "regularIntervalSeconds",
     p.cycle_seconds / 86400 AS "cycleDays",
@@ -468,7 +513,10 @@ async function healthProbe(
   for (const control of controls.rows) {
     try {
       const result = await adapters.page(provider, control.url, signal);
-      if (result.status !== 'available' && !(provider === 'timezone' && result.status === 'missing')) {
+      if (
+        result.status !== 'available' &&
+        !(provider === 'timezone' && result.status === 'missing')
+      ) {
         logger.warn(
           { provider, stage: 'control_page', url: control.url, outcome: result.status },
           'Supplier health probe failed'
@@ -489,11 +537,17 @@ async function healthProbe(
 const OUT_OF_STOCK_CYCLE_LIMIT = 10;
 
 async function updateOutOfStockCycles(
-  client: QueryClient, link: QueueLink, outcome: SupplierOutcome, countCycle: boolean
+  client: QueryClient,
+  link: QueueLink,
+  outcome: SupplierOutcome,
+  countCycle: boolean
 ) {
   if (outcome.status !== 'available') return;
   if (outcome.stockStatus === 'in_stock') {
-    await client.query('UPDATE supplier_product_links SET out_of_stock_cycles=0 WHERE id=$1 AND out_of_stock_cycles>0', [link.id]);
+    await client.query(
+      'UPDATE supplier_product_links SET out_of_stock_cycles=0 WHERE id=$1 AND out_of_stock_cycles>0',
+      [link.id]
+    );
   } else if (outcome.stockStatus === 'out_of_stock' && countCycle) {
     const updated = await client.query<{ disabled: boolean }>(
       `UPDATE supplier_product_links SET
@@ -505,17 +559,29 @@ async function updateOutOfStockCycles(
       [link.id, OUT_OF_STOCK_CYCLE_LIMIT, 'Nema na stanju tokom 10 redovnih ciklusa']
     );
     if (updated.rows[0]?.disabled) {
-      await recordSupplierStatistics(client, link.organization_id, link.provider_code, { disabled: 1 });
+      await recordSupplierStatistics(client, link.organization_id, link.provider_code, {
+        disabled: 1
+      });
     }
   }
 }
 
 async function finishLink(
-  database: Database, lease: Lease, link: QueueLink, outcome: SupplierOutcome, duration: number
+  database: Database,
+  lease: Lease,
+  link: QueueLink,
+  outcome: SupplierOutcome,
+  duration: number
 ) {
   const started = Date.now() - duration;
   await supplierTransaction(database.pool, async (client) => {
-    const current = await client.query<QueueLink & { lease_started_at: Date; timezone_missing_since: Date | null; timezone_missing_due: boolean }>(
+    const current = await client.query<
+      QueueLink & {
+        lease_started_at: Date;
+        timezone_missing_since: Date | null;
+        timezone_missing_due: boolean;
+      }
+    >(
       `SELECT l.*,lease.started_at AS lease_started_at,
         CASE WHEN l.provider_code='timezone' AND l.check_status='missing'
           AND l.first_problem_reason='Stranica proizvoda ne postoji' THEN l.first_problem_at END AS timezone_missing_since,
@@ -556,7 +622,11 @@ async function finishLink(
     });
     await client.query(
       `UPDATE supplier_product_links SET window_observed_at=now(), window_bad=$2 WHERE id=$1`,
-      [row.id, !(['timezone', 'qandq'].includes(row.provider_code) && outcome.status === 'missing') && pageAccessFailed(outcome)]
+      [
+        row.id,
+        !(['timezone', 'qandq'].includes(row.provider_code) && outcome.status === 'missing') &&
+          pageAccessFailed(outcome)
+      ]
     );
     const provider = await client.query<{
       paused_until: Date | null;
@@ -565,9 +635,11 @@ async function finishLink(
       `SELECT paused_until,manual_pause_mode FROM supplier_provider_checks WHERE provider_code=$1`,
       [row.provider_code]
     );
+    if (!provider) throw new Error('Supplier provider configuration is missing');
     let paused = provider.rows[0]?.paused_until != null;
     const manuallyPaused = provider.rows[0]?.manual_pause_mode != null;
-    if (!paused && !manuallyPaused) paused = await pauseForAccessFailures(client, row.provider_code);
+    if (!paused && !manuallyPaused)
+      paused = await pauseForAccessFailures(client, row.provider_code);
     if (outcome.status === 'available') {
       await client.query(
         `UPDATE supplier_product_links SET check_status='available',stock_status=$2,price_amount=$3,price_currency=$4,
@@ -590,13 +662,22 @@ async function finishLink(
           })
         ]
       );
-      await updateOutOfStockCycles(client, row, outcome, Boolean(link.stock_cycle_due) && !paused && !manuallyPaused);
+      await updateOutOfStockCycles(
+        client,
+        row,
+        outcome,
+        Boolean(link.stock_cycle_due) && !paused && !manuallyPaused
+      );
       return;
     }
-    const reason = outcome.status === 'missing' ? 'Stranica proizvoda ne postoji'
-      : outcome.message || 'Pristup sajtu ili čitanje proizvoda nije uspelo';
+    const reason =
+      outcome.status === 'missing'
+        ? 'Stranica proizvoda ne postoji'
+        : outcome.message || 'Pristup sajtu ili čitanje proizvoda nije uspelo';
     if (row.provider_code === 'timezone' && outcome.status === 'missing') {
-      const disable = Boolean(row.timezone_missing_since && row.timezone_missing_due && !paused && !manuallyPaused);
+      const disable = Boolean(
+        row.timezone_missing_since && row.timezone_missing_due && !paused && !manuallyPaused
+      );
       await client.query(
         `UPDATE supplier_product_links SET check_status='missing',stock_status=NULL,
          negative_count=1,first_problem_at=COALESCE($2,now()),first_problem_reason=$3,
@@ -610,7 +691,10 @@ async function finishLink(
          WHERE id=$1 AND checks_enabled`,
         [row.id, row.timezone_missing_since, reason, disable]
       );
-      if (disable) await recordSupplierStatistics(client, row.organization_id, row.provider_code, { disabled: 1 });
+      if (disable)
+        await recordSupplierStatistics(client, row.organization_id, row.provider_code, {
+          disabled: 1
+        });
       return;
     }
     await client.query(
@@ -648,11 +732,12 @@ async function finishLegacy(
   const healthStarted = Date.now();
   let healthy = true;
   const prior = (
-    await database.pool.query(
+    await database.pool.query<{ consecutive_errors: number; manual_pause_mode: string | null }>(
       'SELECT consecutive_errors,manual_pause_mode FROM supplier_provider_checks WHERE provider_code=$1',
       [link.provider_code]
     )
   ).rows[0];
+  if (!prior) throw new Error('Supplier provider configuration is missing');
   const probeNeeded =
     outcome.status === 'missing' || (outcome.status === 'error' && prior.consecutive_errors >= 2);
   if (probeNeeded && prior.manual_pause_mode !== 'all') {
@@ -663,10 +748,12 @@ async function finishLegacy(
     }
   }
   const snapshot = await supplierTransaction(database.pool, async (client) => {
-    const found = await client.query<QueueLink & {
-      stock_status: 'in_stock' | 'out_of_stock' | null;
-      stock_confirmation_due: boolean;
-    }>(
+    const found = await client.query<
+      QueueLink & {
+        stock_status: 'in_stock' | 'out_of_stock' | null;
+        stock_confirmation_due: boolean;
+      }
+    >(
       `SELECT l.*,l.negative_count>0 AND l.first_problem_at<=active.started_at-interval '24 hours' AS stock_confirmation_due
       FROM supplier_product_links l JOIN supplier_check_leases active ON active.link_id=l.id AND active.token=$3
       WHERE l.id=$1 AND l.generation=$2 AND l.checks_enabled AND NOT l.removed AND active.expires_at>now()
@@ -678,10 +765,12 @@ async function finishLegacy(
     await recordOrderSupplierCheck(client, lease.token, outcome);
     await client.query('DELETE FROM supplier_check_leases WHERE token=$1', [lease.token]);
     const provider = (
-      await client.query(`SELECT * FROM supplier_provider_checks WHERE provider_code=$1`, [
-        row.provider_code
-      ])
+      await client.query<{ manual_pause_mode: string | null; paused_until: Date | null }>(
+        `SELECT * FROM supplier_provider_checks WHERE provider_code=$1`,
+        [row.provider_code]
+      )
     ).rows[0];
+    if (!provider) throw new Error('Supplier provider configuration is missing');
     let paused =
       provider.manual_pause_mode != null ||
       (provider.paused_until && new Date(provider.paused_until).getTime() > Date.now());
@@ -700,11 +789,19 @@ async function finishLegacy(
     const isLinkel = row.provider_code === 'linkel';
     const reportedStock = outcome.status === 'available' ? outcome.stockStatus : null;
     // A negative observation needs a second explicit result at least 24 hours later.
-    const confirmedStock = isLinkel && reportedStock === 'out_of_stock'
-      && (paused || (row.stock_status !== 'out_of_stock' && !row.stock_confirmation_due))
-      ? null : reportedStock;
+    const confirmedStock =
+      isLinkel &&
+      reportedStock === 'out_of_stock' &&
+      (paused || (row.stock_status !== 'out_of_stock' && !row.stock_confirmation_due))
+        ? null
+        : reportedStock;
     await recordSupplierStatistics(client, row.organization_id, row.provider_code, {
-      outcome: outcome.status === 'available' ? confirmedStock === 'out_of_stock' ? 'out_of_stock' : 'available' : outcome.status,
+      outcome:
+        outcome.status === 'available'
+          ? confirmedStock === 'out_of_stock'
+            ? 'out_of_stock'
+            : 'available'
+          : outcome.status,
       duration
     });
     const regular = link.legacy_due || (!isLinkel && lease.kind === 'initial');
@@ -736,7 +833,9 @@ async function finishLegacy(
         WHERE l.id=$1`,
         [row.id, stockStatus, priceAmount ?? null, priceCurrency ?? null, next, confirmedStock]
       );
-      await client.query("UPDATE supplier_provider_checks SET consecutive_errors=0 WHERE provider_code='linkel'");
+      await client.query(
+        "UPDATE supplier_provider_checks SET consecutive_errors=0 WHERE provider_code='linkel'"
+      );
     } else if (outcome.status === 'available') {
       if (regular) next = await legacyNextSlot(client, row);
       await client.query(
@@ -753,7 +852,8 @@ async function finishLegacy(
           outcome.priceCurrency ?? null,
           next,
           JSON.stringify({
-            checkedAt: new Date().toISOString(), stockStatus: outcome.stockStatus,
+            checkedAt: new Date().toISOString(),
+            stockStatus: outcome.stockStatus,
             regularPrice: outcome.priceAmount != null
           })
         ]
@@ -776,7 +876,8 @@ async function finishLegacy(
           ? Math.min(row.missing_count + 1, paused ? 2 : 3)
           : row.missing_count;
       const final = count >= 3 && !paused && healthy;
-      if (regular && !isLinkel) next = final ? await legacyNextSlot(client, row) : new Date(Date.now() + 86400000);
+      if (regular && !isLinkel)
+        next = final ? await legacyNextSlot(client, row) : new Date(Date.now() + 86400000);
       await client.query(
         `UPDATE supplier_product_links SET missing_count=$2,check_status=CASE WHEN $3 THEN 'missing' ELSE check_status END,
         stock_status=CASE WHEN $3 THEN NULL ELSE stock_status END,last_checked_at=now(),last_error=$4,next_check_at=$5,
@@ -793,9 +894,13 @@ async function finishLegacy(
           [row.provider_code]
         );
     }
-    await updateOutOfStockCycles(client, row, outcome,
-      !paused && (isLinkel ? Boolean(link.legacy_due) : Boolean(link.stock_cycle_due)));
-    return (await client.query(STATE_SELECT + ' WHERE l.id=$1', [row.id])).rows[0];
+    await updateOutOfStockCycles(
+      client,
+      row,
+      outcome,
+      !paused && (isLinkel ? Boolean(link.legacy_due) : Boolean(link.stock_cycle_due))
+    );
+    return (await client.query<SupplierState>(STATE_SELECT + ' WHERE l.id=$1', [row.id])).rows[0];
   });
   // Legacy clients retain their existing event protocol; numbered providers use current revisions only.
   if (snapshot) {
@@ -831,36 +936,56 @@ async function finishLegacy(
 }
 
 export async function claimLocalLinkel(pool: pg.Pool, organizationId: string, workerId?: string) {
-  return supplierTransaction(pool, async client => {
+  return supplierTransaction(pool, async (client) => {
     await expireSupplierLeases(client);
     if (workerId) {
-      await client.query(`INSERT INTO supplier_linkel_workers(worker_id) VALUES ($1)
-        ON CONFLICT (worker_id) DO UPDATE SET last_seen_at=now()`, [workerId]);
+      await client.query(
+        `INSERT INTO supplier_linkel_workers(worker_id) VALUES ($1)
+        ON CONFLICT (worker_id) DO UPDATE SET last_seen_at=now()`,
+        [workerId]
+      );
     }
-    const active = (await client.query<{ worker_id: string | null }>(
-      "SELECT worker_id FROM supplier_check_leases WHERE provider_code='linkel'"
-    )).rows;
-    if (active.some(lease => !lease.worker_id || lease.worker_id === workerId) || active.length >= 2) return null;
-    const provider = (await client.query<{ probe: boolean; automatic: boolean; initial: boolean; manual_turn: boolean; bulk: boolean }>(
-      `SELECT (next_request_at<=now() AND (probe_requested_at IS NOT NULL OR
+    const active = (
+      await client.query<{ worker_id: string | null }>(
+        "SELECT worker_id FROM supplier_check_leases WHERE provider_code='linkel'"
+      )
+    ).rows;
+    if (
+      active.some((lease) => !lease.worker_id || lease.worker_id === workerId) ||
+      active.length >= 2
+    )
+      return null;
+    const provider = (
+      await client.query<{
+        probe: boolean;
+        automatic: boolean;
+        initial: boolean;
+        manual_turn: boolean;
+        bulk: boolean;
+      }>(
+        `SELECT (next_request_at<=now() AND (probe_requested_at IS NOT NULL OR
           (COALESCE(paused_until<=now(), false) AND COALESCE(manual_pause_mode,'')<>'all'))) AS probe,
         (last_manual_claim_at IS NULL OR last_manual_claim_at<=now()-interval '780 seconds') AS manual_turn,
         (next_request_at<=now() AND manual_pause_mode IS NULL AND paused_until IS NULL) AS automatic,
         (next_request_at<=now() AND COALESCE(manual_pause_mode,'')<>'all' AND paused_until IS NULL) AS initial,
         (manual_pause_mode IS NULL AND paused_until IS NULL AND probe_requested_at IS NULL) AS bulk
        FROM supplier_provider_checks WHERE provider_code='linkel' AND next_bulk_request_at<=now()`
-    )).rows[0];
+      )
+    ).rows[0];
     if (!provider || (!provider.probe && !provider.initial && !provider.bulk)) return null;
     if (provider.probe) {
       if (active.length) return null;
-      const lease = (await client.query<Lease>(
-        "INSERT INTO supplier_check_leases(provider_code,kind) VALUES ('linkel','health') RETURNING *"
-      )).rows[0]!;
+      const lease = (
+        await client.query<Lease>(
+          "INSERT INTO supplier_check_leases(provider_code,kind) VALUES ('linkel','health') RETURNING *"
+        )
+      ).rows[0]!;
       await reserveLinkelSlot(client);
       return { token: lease.token, kind: 'health' as const, url: 'https://www.linkel.rs/sr/' };
     }
-    const regular = (await client.query<QueueLink & { confirmation_due: boolean }>(
-      `SELECT l.*,order_check.order_requested_at,COALESCE(l.confirmation_due_at<=now(),false) AS confirmation_due
+    const regular = (
+      await client.query<QueueLink & { confirmation_due: boolean }>(
+        `SELECT l.*,order_check.order_requested_at,COALESCE(l.confirmation_due_at<=now(),false) AS confirmation_due
        FROM supplier_product_links l JOIN products p ON p.id=l.product_id AND p.organization_id=l.organization_id
        ${ORDER_CHECK_REQUEST}
        WHERE l.organization_id=$1 AND l.provider_code='linkel' AND l.checks_enabled AND NOT l.removed
@@ -874,13 +999,15 @@ export async function claimLocalLinkel(pool: pg.Pool, organizationId: string, wo
          WHEN $2 AND l.manual_requested_at IS NOT NULL THEN 4 ELSE 5 END,
         order_check.order_requested_at,
         LEAST(l.initial_requested_at,l.manual_requested_at,l.confirmation_due_at,l.next_check_at),l.id LIMIT 1`,
-      [organizationId, provider.automatic, provider.initial, provider.manual_turn]
-    )).rows[0];
+        [organizationId, provider.automatic, provider.initial, provider.manual_turn]
+      )
+    ).rows[0];
     if (regular && active.length) return null;
     let bulkTurn = false;
     if (!regular && provider.bulk) {
       // Alternate between the two online computers, even when one finishes faster.
-      const turn = (await client.query<{ worker_id: string; ready: boolean }>(`
+      const turn = (
+        await client.query<{ worker_id: string; ready: boolean }>(`
         SELECT worker_id, last_bulk_claim_at IS NULL OR last_bulk_claim_at<=now()-interval '3 seconds' AS ready
         FROM (
           SELECT w.* FROM supplier_linkel_workers w
@@ -889,32 +1016,51 @@ export async function claimLocalLinkel(pool: pg.Pool, organizationId: string, wo
           )
           ORDER BY w.worker_id LIMIT 2
         ) online
-        ORDER BY last_bulk_claim_at NULLS FIRST, worker_id LIMIT 1`
-      )).rows[0];
+        ORDER BY last_bulk_claim_at NULLS FIRST, worker_id LIMIT 1`)
+      ).rows[0];
       bulkTurn = turn ? turn.worker_id === workerId && turn.ready : !workerId && !active.length;
     }
     // Due regular work drains the active bulk leases before another bulk job starts.
-    const bulk = bulkTurn ? (await client.query<QueueLink>(
-      `SELECT l.* FROM supplier_product_links l JOIN products p ON p.id=l.product_id AND p.organization_id=l.organization_id
+    const bulk = bulkTurn
+      ? (
+          await client.query<QueueLink>(
+            `SELECT l.* FROM supplier_product_links l JOIN products p ON p.id=l.product_id AND p.organization_id=l.organization_id
        WHERE l.organization_id=$1 AND l.provider_code='linkel' AND l.checks_enabled AND NOT l.removed
          AND l.url IS NOT NULL AND p.deleted_at IS NULL AND l.bulk_requested_at IS NOT NULL
          AND l.next_check_at>now() AND (l.confirmation_due_at IS NULL OR l.confirmation_due_at>now())
          AND NOT EXISTS (SELECT 1 FROM supplier_check_leases active WHERE active.link_id=l.id)
-       ORDER BY l.bulk_requested_at,l.id LIMIT 1`, [organizationId]
-    )).rows[0] : undefined;
+       ORDER BY l.bulk_requested_at,l.id LIMIT 1`,
+            [organizationId]
+          )
+        ).rows[0]
+      : undefined;
     const link = regular ?? bulk;
     if (!link) return null;
-    const kind = bulk ? 'bulk' : link.initial_requested_at ? 'initial'
-      : link.manual_requested_at || link.order_requested_at ? 'manual' : regular?.confirmation_due ? 'confirmation' : 'regular';
-    const lease = (await client.query<Lease>(
-      `INSERT INTO supplier_check_leases(provider_code,link_id,generation,kind,worker_id)
-       VALUES ('linkel',$1,$2,$3,$4) RETURNING *`, [link.id, link.generation, kind, bulk ? workerId ?? null : null]
-    )).rows[0]!;
+    const kind = bulk
+      ? 'bulk'
+      : link.initial_requested_at
+        ? 'initial'
+        : link.manual_requested_at || link.order_requested_at
+          ? 'manual'
+          : regular?.confirmation_due
+            ? 'confirmation'
+            : 'regular';
+    const lease = (
+      await client.query<Lease>(
+        `INSERT INTO supplier_check_leases(provider_code,link_id,generation,kind,worker_id)
+       VALUES ('linkel',$1,$2,$3,$4) RETURNING *`,
+        [link.id, link.generation, kind, bulk ? (workerId ?? null) : null]
+      )
+    ).rows[0]!;
     await client.query(
-      `UPDATE supplier_product_links SET initial_requested_at=NULL,manual_requested_at=NULL,bulk_requested_at=NULL WHERE id=$1`, [link.id]
+      `UPDATE supplier_product_links SET initial_requested_at=NULL,manual_requested_at=NULL,bulk_requested_at=NULL WHERE id=$1`,
+      [link.id]
     );
     if (bulk && workerId) {
-      await client.query('UPDATE supplier_linkel_workers SET last_bulk_claim_at=clock_timestamp() WHERE worker_id=$1', [workerId]);
+      await client.query(
+        'UPDATE supplier_linkel_workers SET last_bulk_claim_at=clock_timestamp() WHERE worker_id=$1',
+        [workerId]
+      );
     } else {
       await reserveLinkelSlot(client, link.manual_requested_at !== null, Boolean(bulk));
     }
@@ -923,19 +1069,24 @@ export async function claimLocalLinkel(pool: pg.Pool, organizationId: string, wo
 }
 
 async function reserveLinkelSlot(client: QueryClient, manual = false, bulk = false) {
-  await client.query(`UPDATE supplier_provider_checks
+  await client.query(
+    `UPDATE supplier_provider_checks
     SET next_bulk_request_at=now()+interval '3 seconds',
       next_request_at=CASE WHEN $2 THEN next_request_at ELSE now()+interval '390 seconds' END,
       last_manual_claim_at=CASE WHEN $1 THEN now() ELSE last_manual_claim_at END
-    WHERE provider_code='linkel'`, [manual, bulk]);
+    WHERE provider_code='linkel'`,
+    [manual, bulk]
+  );
 }
 
 export async function localLinkelQueueStatus(pool: pg.Pool, organizationId: string) {
-  const row = (await pool.query<{
-    state: 'paused' | 'protection' | 'running' | 'bulk' | 'waiting' | 'empty';
-    next_at: Date | null;
-    wait_ms: number;
-  }>(`SELECT CASE
+  const row = (
+    await pool.query<{
+      state: 'paused' | 'protection' | 'running' | 'bulk' | 'waiting' | 'empty';
+      next_at: Date | null;
+      wait_ms: number;
+    }>(
+      `SELECT CASE
       WHEN lease.expires_at IS NOT NULL THEN 'running'
       WHEN p.probe_requested_at IS NOT NULL THEN 'protection'
       WHEN p.manual_pause_mode='all' THEN 'paused'
@@ -970,74 +1121,121 @@ export async function localLinkelQueueStatus(pool: pg.Pool, organizationId: stri
         AND product.organization_id=l.organization_id AND product.deleted_at IS NULL
       WHERE l.organization_id=$1 AND l.provider_code=p.provider_code AND l.checks_enabled AND NOT l.removed AND l.url IS NOT NULL
     ) pending ON p.paused_until IS NULL AND p.probe_requested_at IS NULL
-    WHERE p.provider_code='linkel'`, [organizationId])).rows[0];
+    WHERE p.provider_code='linkel'`,
+      [organizationId]
+    )
+  ).rows[0];
   return row ?? { state: 'empty' as const, next_at: null, wait_ms: 30000 };
 }
 
 export async function completeLocalLinkel(
-  database: Database, organizationId: string, token: string,
-  outcome: SupplierOutcome, homeHealthy: boolean, blocked: boolean, duration: number
+  database: Database,
+  organizationId: string,
+  token: string,
+  outcome: SupplierOutcome,
+  homeHealthy: boolean,
+  blocked: boolean,
+  duration: number
 ) {
-  const result = (await database.pool.query<Lease & { legacy_due: boolean }>(
-    `SELECT lease.*,COALESCE(l.next_check_at<=lease.started_at, false) AS legacy_due
+  const result = (
+    await database.pool.query<Lease & { legacy_due: boolean }>(
+      `SELECT lease.*,COALESCE(l.next_check_at<=lease.started_at, false) AS legacy_due
      FROM supplier_check_leases lease LEFT JOIN supplier_product_links l ON l.id=lease.link_id
      WHERE lease.token=$1 AND lease.provider_code='linkel' AND lease.expires_at>now()
        AND ((lease.kind='health' AND lease.link_id IS NULL) OR (l.organization_id=$2 AND l.generation=lease.generation))`,
-    [token, organizationId]
-  )).rows[0];
+      [token, organizationId]
+    )
+  ).rows[0];
   if (!result) return;
   if (result.kind === 'health') {
-    await supplierTransaction(database.pool, async client => {
-      const released = await client.query('DELETE FROM supplier_check_leases WHERE token=$1 AND expires_at>now()', [token]);
+    await supplierTransaction(database.pool, async (client) => {
+      const released = await client.query(
+        'DELETE FROM supplier_check_leases WHERE token=$1 AND expires_at>now()',
+        [token]
+      );
       if (!released.rowCount) return;
       await recordSupplierStatistics(client, 'site', 'linkel', {
-        outcome: homeHealthy ? 'available' : 'error', duration
+        outcome: homeHealthy ? 'available' : 'error',
+        duration
       });
-      if (!homeHealthy) await pauseProvider(client, 'linkel', 'Studio ne može da pristupi Linkelu.');
-      else await client.query(`UPDATE supplier_provider_checks SET paused_until=NULL,pause_reason=NULL,
+      if (!homeHealthy)
+        await pauseProvider(client, 'linkel', 'Studio ne može da pristupi Linkelu.');
+      else
+        await client.query(`UPDATE supplier_provider_checks SET paused_until=NULL,pause_reason=NULL,
         health_ok=true,health_checked_at=now(),probe_requested_at=NULL,updated_at=now() WHERE provider_code='linkel'`);
     });
     return;
   }
   if (blocked) {
-    await supplierTransaction(database.pool, async client => {
-      const active = await client.query('SELECT 1 FROM supplier_check_leases WHERE token=$1 AND expires_at>now()', [token]);
-      if (active.rowCount) await pauseProvider(client, 'linkel', 'Linkel je odbio automatizovanu proveru sa računara.');
+    await supplierTransaction(database.pool, async (client) => {
+      const active = await client.query(
+        'SELECT 1 FROM supplier_check_leases WHERE token=$1 AND expires_at>now()',
+        [token]
+      );
+      if (active.rowCount)
+        await pauseProvider(
+          client,
+          'linkel',
+          'Linkel je odbio automatizovanu proveru sa računara.'
+        );
     });
   }
-  const link = (await database.pool.query<QueueLink>(
-    'SELECT * FROM supplier_product_links WHERE id=$1 AND organization_id=$2', [result.link_id, organizationId]
-  )).rows[0];
-  if (link) await finishLegacy(database, {
-    page: async () => outcome, home: async () => homeHealthy
-  }, result, { ...link, generation: result.generation!, legacy_due: result.legacy_due },
-    blocked ? { status: 'error', accessFailed: true } : outcome, AbortSignal.timeout(60_000), duration);
+  const link = (
+    await database.pool.query<QueueLink>(
+      'SELECT * FROM supplier_product_links WHERE id=$1 AND organization_id=$2',
+      [result.link_id, organizationId]
+    )
+  ).rows[0];
+  if (link)
+    await finishLegacy(
+      database,
+      {
+        page: () => Promise.resolve(outcome),
+        home: () => Promise.resolve(homeHealthy)
+      },
+      result,
+      { ...link, generation: result.generation!, legacy_due: result.legacy_due },
+      blocked ? { status: 'error', accessFailed: true } : outcome,
+      AbortSignal.timeout(60_000),
+      duration
+    );
 }
 
 export async function claimLocalStilius(pool: pg.Pool, organizationId: string) {
-  return supplierTransaction(pool, async client => {
+  return supplierTransaction(pool, async (client) => {
     await expireSupplierLeases(client);
-    const provider = (await client.query<{
-      automatic: boolean; initial: boolean; probe: boolean; ready: boolean;
-    }>(`UPDATE supplier_provider_checks SET dispatcher_seen_at=now() WHERE provider_code='qandq'
+    const provider = (
+      await client.query<{
+        automatic: boolean;
+        initial: boolean;
+        probe: boolean;
+        ready: boolean;
+      }>(`UPDATE supplier_provider_checks SET dispatcher_seen_at=now() WHERE provider_code='qandq'
       RETURNING (manual_pause_mode IS NULL AND paused_until IS NULL) AS automatic,
         (manual_pause_mode IS DISTINCT FROM 'all' AND paused_until IS NULL) AS initial,
         (probe_requested_at IS NOT NULL OR (paused_until<=now() AND manual_pause_mode IS DISTINCT FROM 'all')) IS TRUE AS probe,
-        (next_request_at<=now()) AS ready`)).rows[0];
+        (next_request_at<=now()) AS ready`)
+    ).rows[0];
     if (!provider?.ready) return null;
-    const active = (await client.query<{ busy: boolean }>(`
+    const active = (
+      await client.query<{ busy: boolean }>(`
       SELECT count(*)>=20 OR COALESCE(bool_or(provider_code='qandq'),false) AS busy
-      FROM supplier_check_leases`)).rows[0]?.busy;
+      FROM supplier_check_leases`)
+    ).rows[0]?.busy;
     if (active) return null;
 
     if (provider.probe) {
-      const lease = (await client.query<Lease>(`
-        INSERT INTO supplier_check_leases(provider_code,kind) VALUES ('qandq','health') RETURNING token`)).rows[0]!;
+      const lease = (
+        await client.query<Lease>(`
+        INSERT INTO supplier_check_leases(provider_code,kind) VALUES ('qandq','health') RETURNING token`)
+      ).rows[0]!;
       return { token: lease.token, kind: 'health' as const };
     }
     if (!provider.initial) return null;
 
-    const link = (await client.query<QueueLink>(`
+    const link = (
+      await client.query<QueueLink>(
+        `
       SELECT l.*,order_check.order_requested_at
       FROM supplier_product_links l JOIN products p ON p.id=l.product_id AND p.organization_id=l.organization_id
       ${ORDER_CHECK_REQUEST}
@@ -1050,47 +1248,91 @@ export async function claimLocalStilius(pool: pg.Pool, organizationId: string) {
       ORDER BY CASE WHEN order_check.order_requested_at IS NOT NULL THEN 0 WHEN l.initial_requested_at IS NOT NULL THEN 1
         WHEN l.manual_requested_at IS NOT NULL THEN 2 WHEN l.confirmation_due_at<=now() THEN 3 ELSE 4 END,
         LEAST(order_check.order_requested_at,l.initial_requested_at,l.manual_requested_at,l.confirmation_due_at,l.next_regular_at),l.id
-      LIMIT 1`, [organizationId, provider.automatic])).rows[0];
+      LIMIT 1`,
+        [organizationId, provider.automatic]
+      )
+    ).rows[0];
     if (!link) return null;
 
-    const kind = link.initial_requested_at ? 'initial' : link.manual_requested_at || link.order_requested_at ? 'manual'
-      : link.confirmation_due_at && link.confirmation_due_at <= new Date() ? 'confirmation' : 'regular';
-    const lease = (await client.query<Lease>(`
+    const kind = link.initial_requested_at
+      ? 'initial'
+      : link.manual_requested_at || link.order_requested_at
+        ? 'manual'
+        : link.confirmation_due_at && link.confirmation_due_at <= new Date()
+          ? 'confirmation'
+          : 'regular';
+    const lease = (
+      await client.query<Lease>(
+        `
       INSERT INTO supplier_check_leases(provider_code,link_id,generation,kind)
-      VALUES ('qandq',$1,$2,$3) RETURNING token`, [link.id, link.generation, kind])).rows[0]!;
-    await client.query("UPDATE supplier_provider_checks SET next_request_at=now()+interval '6 seconds' WHERE provider_code='qandq'");
+      VALUES ('qandq',$1,$2,$3) RETURNING token`,
+        [link.id, link.generation, kind]
+      )
+    ).rows[0]!;
+    await client.query(
+      "UPDATE supplier_provider_checks SET next_request_at=now()+interval '6 seconds' WHERE provider_code='qandq'"
+    );
     return { token: lease.token, kind: 'product' as const, url: link.url };
   });
 }
 
 export async function completeLocalStilius(
-  database: Database, organizationId: string, token: string, outcome: SupplierOutcome, duration: number
+  database: Database,
+  organizationId: string,
+  token: string,
+  outcome: SupplierOutcome,
+  duration: number
 ) {
-  const lease = (await database.pool.query<Lease & { stock_cycle_due: boolean }>(`
+  const lease = (
+    await database.pool.query<Lease & { stock_cycle_due: boolean }>(
+      `
     SELECT lease.*,COALESCE(l.next_regular_at<=lease.started_at
       AND (l.first_problem_at IS NULL OR l.first_problem_at<=lease.started_at-interval '24 hours'),false) AS stock_cycle_due
     FROM supplier_check_leases lease LEFT JOIN supplier_product_links l ON l.id=lease.link_id
     WHERE lease.token=$1 AND lease.provider_code='qandq' AND lease.expires_at>now()
-      AND (lease.kind='health' OR (l.organization_id=$2 AND l.generation=lease.generation))`, [token, organizationId])).rows[0];
+      AND (lease.kind='health' OR (l.organization_id=$2 AND l.generation=lease.generation))`,
+      [token, organizationId]
+    )
+  ).rows[0];
   if (!lease) return;
   if (lease.kind !== 'health') {
-    const link = (await database.pool.query<QueueLink>(
-      'SELECT * FROM supplier_product_links WHERE id=$1 AND organization_id=$2', [lease.link_id, organizationId]
-    )).rows[0];
-    if (link) await finishLink(database, lease, { ...link, generation: lease.generation!, stock_cycle_due: lease.stock_cycle_due }, outcome, duration);
+    const link = (
+      await database.pool.query<QueueLink>(
+        'SELECT * FROM supplier_product_links WHERE id=$1 AND organization_id=$2',
+        [lease.link_id, organizationId]
+      )
+    ).rows[0];
+    if (link)
+      await finishLink(
+        database,
+        lease,
+        { ...link, generation: lease.generation!, stock_cycle_due: lease.stock_cycle_due },
+        outcome,
+        duration
+      );
     return;
   }
 
-  const healthy = outcome.status === 'available' && outcome.stockStatus !== null && outcome.priceAmount != null;
-  await supplierTransaction(database.pool, async client => {
-    const released = await client.query('DELETE FROM supplier_check_leases WHERE token=$1 AND expires_at>now()', [token]);
+  const healthy =
+    outcome.status === 'available' && outcome.stockStatus !== null && outcome.priceAmount != null;
+  await supplierTransaction(database.pool, async (client) => {
+    const released = await client.query(
+      'DELETE FROM supplier_check_leases WHERE token=$1 AND expires_at>now()',
+      [token]
+    );
     if (!released.rowCount) return;
-    await recordSupplierStatistics(client, 'site', 'qandq', { outcome: healthy ? 'available' : 'error', duration });
-    await client.query(`UPDATE supplier_provider_checks
+    await recordSupplierStatistics(client, 'site', 'qandq', {
+      outcome: healthy ? 'available' : 'error',
+      duration
+    });
+    await client.query(
+      `UPDATE supplier_provider_checks
       SET paused_until=CASE WHEN $1 THEN NULL ELSE now()+interval '15 minutes' END,
         pause_reason=CASE WHEN $1 THEN NULL ELSE 'DAJA Studio nije potvrdio pristup i podatke Stilius artikla.' END,
         health_ok=$1,health_checked_at=now(),probe_requested_at=NULL,updated_at=now()
-      WHERE provider_code='qandq'`, [healthy]);
+      WHERE provider_code='qandq'`,
+      [healthy]
+    );
     if (healthy) {
       await client.query(`UPDATE supplier_product_links SET window_observed_at=NULL,window_bad=NULL
         WHERE provider_code='qandq' AND window_bad`);

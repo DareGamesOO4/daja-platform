@@ -1,3 +1,4 @@
+import { scalarText } from './scalar-text.js';
 import type pg from 'pg';
 import { ValidationFailedError } from '@daja/security';
 import {
@@ -73,12 +74,26 @@ export async function resumeSuppliers(pool: pg.Pool, providers: string[]) {
 export async function supplierLinkActions(
   pool: pg.Pool,
   organizationId: string,
-  input: { ids: string[]; action: 'check' | 'disable' | 'reactivate'; reason?: string | undefined; bulk?: boolean | undefined }
+  input: {
+    ids: string[];
+    action: 'check' | 'disable' | 'reactivate';
+    reason?: string | undefined;
+    bulk?: boolean | undefined;
+  }
 ) {
   return supplierTransaction(pool, async (client) => {
     const items = [];
     for (const id of [...new Set(input.ids)]) {
-      const found = await client.query(
+      const found = await client.query<{
+        checks_enabled: boolean;
+        running: boolean;
+        manual_requested_at: Date | null;
+        bulk_requested_at: Date | null;
+        initial_requested_at: Date | null;
+        provider_code: string;
+        recently_checked: boolean;
+        last_error: string | null;
+      }>(
         `SELECT l.*, (l.last_checked_at>now()-interval '1 hour') AS recently_checked, EXISTS(SELECT 1 FROM supplier_check_leases WHERE link_id=l.id AND expires_at>now()) AS running
         FROM supplier_product_links l JOIN products p ON p.id=l.product_id WHERE l.id=$1 AND l.organization_id=$2
         AND p.organization_id=l.organization_id AND p.deleted_at IS NULL AND NOT l.removed AND l.url IS NOT NULL AND l.provider_code=ANY($3::text[]) FOR UPDATE OF l`,
@@ -94,7 +109,12 @@ export async function supplierLinkActions(
         if (!link.checks_enabled) {
           status = 'skipped';
           reason = 'Prvo vrati link u proveru';
-        } else if (link.running || link.manual_requested_at || link.bulk_requested_at || link.initial_requested_at) {
+        } else if (
+          link.running ||
+          link.manual_requested_at ||
+          link.bulk_requested_at ||
+          link.initial_requested_at
+        ) {
           status = 'already_queued';
           reason = 'Provera već radi ili čeka';
         } else if (link.provider_code === 'linkel' && link.recently_checked && !link.last_error) {
@@ -120,7 +140,7 @@ export async function supplierLinkActions(
           status = 'skipped';
           reason = 'Link je već uključen';
         } else {
-          const updated = await client.query(
+          const updated = await client.query<{ checks_enabled: boolean }>(
             `UPDATE supplier_product_links l SET checks_enabled=true,disabled_at=NULL,disabled_reason=NULL,
             check_status='unverified',stock_status=NULL,last_error=NULL,negative_count=0,missing_count=0,
             first_problem_at=NULL,first_problem_reason=NULL,confirmation_due_at=NULL,manual_requested_at=now(),
@@ -132,7 +152,7 @@ export async function supplierLinkActions(
             RETURNING l.checks_enabled`,
             [id]
           );
-          if (!updated.rows[0].checks_enabled) {
+          if (!updated.rows[0]?.checks_enabled) {
             status = 'skipped';
             reason = 'Red dobavljača je popunjen';
           }
@@ -144,9 +164,12 @@ export async function supplierLinkActions(
   });
 }
 
-const LINK_SOURCE = `${STATE_SELECT.replace('SELECT l.id,', `SELECT product.name AS "productName", product.slug AS "productSlug",
+const LINK_SOURCE = `${STATE_SELECT.replace(
+  'SELECT l.id,',
+  `SELECT product.name AS "productName", product.slug AS "productSlug",
  product.active AS "productActive", product.published AS "productPublished",
- product.brand_id AS "brandId", product.department_id AS "departmentId", l.id,`)}
+ product.brand_id AS "brandId", product.department_id AS "departmentId", l.id,`
+)}
  JOIN products product ON product.id=l.product_id AND product.organization_id=l.organization_id AND product.deleted_at IS NULL
  WHERE l.organization_id=$1 AND NOT l.removed AND l.url IS NOT NULL`;
 const STOCK = `CASE WHEN "stockConfirmationPending" OR "lastError" IS NOT NULL
@@ -160,7 +183,9 @@ const FACETS = [
   { key: 'stock', value: STOCK, parameter: '$8::text' },
   { key: 'visibility', value: VISIBILITY, parameter: '$9::text' }
 ] as const;
-const FACET_MATCHES = FACETS.map(({ value, parameter }) => `(${parameter} IS NULL OR (${value})=${parameter})`);
+const FACET_MATCHES = FACETS.map(
+  ({ value, parameter }) => `(${parameter} IS NULL OR (${value})=${parameter})`
+);
 const SHARED_FILTERS = `($4::text IS NULL OR "productName" ILIKE '%'||$4||'%' OR url ILIKE '%'||$4||'%')
  AND (NOT $5::boolean OR status IN ('disabled','waiting_confirmation','unverified','missing') OR "lastError" IS NOT NULL OR "stockStatus"='out_of_stock')
  AND (NOT $10::boolean OR EXISTS (
@@ -210,7 +235,9 @@ export async function supplierLinksList(
       items: (await pool.query(LINK_VIEW + ` ORDER BY ${order} ${direction} NULLS LAST,id`, values))
         .rows
     };
-  const summary = await pool.query<{ total: number } & Record<(typeof FACETS)[number]['key'], string[]>>(
+  const summary = await pool.query<
+    { total: number } & Record<(typeof FACETS)[number]['key'], string[]>
+  >(
     `WITH links AS (${LINK_SOURCE})
      SELECT count(*) FILTER (WHERE ${FACET_MATCHES.join(' AND ')})::integer AS total,
        ${FACET_COLUMNS.join(',\n')}
@@ -241,7 +268,7 @@ export async function supplierStatistics(
   period: string
 ) {
   const hours = period === '30d' ? 720 : period === '7d' ? 168 : 24;
-  const rows = await pool.query(
+  const rows = await pool.query<Record<string, unknown>>(
     `SELECT hour_at AS "hourAt",SUM(completed)::float AS completed,SUM(available)::float AS available,
     SUM(missing)::float AS missing,SUM(out_of_stock)::float AS "outOfStock",SUM(errors)::float AS errors,
     SUM(duration_ms)::float AS "durationMs",MAX(max_duration_ms)::float AS "maxDurationMs",SUM(skipped)::float AS skipped,SUM(disabled)::float AS disabled
@@ -249,21 +276,31 @@ export async function supplierStatistics(
     AND hour_at>=date_trunc('hour',now())-make_interval(hours=>$3-1) GROUP BY hour_at ORDER BY hour_at`,
     [organizationId, code, hours]
   );
-  const health = await pool.query(
+  const health = await pool.query<Record<string, unknown>>(
     `SELECT SUM(completed)::float AS completed,SUM(available)::float AS available,SUM(errors)::float AS errors
     FROM supplier_hourly_statistics WHERE scope_id='site' AND ($1='all' OR provider_code=$1) AND hour_at>=now()-make_interval(hours=>$2)`,
     [code, hours]
   );
-  const started = await pool.query(
+  const started = await pool.query<{ startedAt: Date | null }>(
     `SELECT min(statistics_started_at) AS "startedAt" FROM supplier_provider_checks WHERE $1='all' OR provider_code=$1`,
     [code]
   );
-  return { items: rows.rows, health: health.rows[0], startedAt: started.rows[0].startedAt, hours };
+  return {
+    items: rows.rows,
+    health: health.rows[0],
+    startedAt: started.rows[0]?.startedAt ?? null,
+    hours
+  };
 }
 export async function supplierTimeline(pool: pg.Pool, organizationId: string, minutes: number) {
   const result = await pool.query<{
-    id: string; productId: string; providerCode: string; queuePosition: number | null;
-    nextCheckAt: Date | null; status: string; productName: string;
+    id: string;
+    productId: string;
+    providerCode: string;
+    queuePosition: number | null;
+    nextCheckAt: Date | null;
+    status: string;
+    productName: string;
   }>(
     `SELECT links.*,product.name AS "productName" FROM (${STATE_SELECT} WHERE l.organization_id=$1) links JOIN products product ON product.id=links."productId" WHERE product.organization_id=$1 AND product.deleted_at IS NULL
     AND "checksEnabled" AND NOT removed AND status NOT IN ('paused','disabled') AND NOT EXISTS(SELECT 1 FROM supplier_check_leases lease WHERE lease.link_id=links.id AND lease.expires_at>now()) AND "nextCheckAt"<date_trunc('minute',now())+make_interval(mins=>$2)
@@ -271,7 +308,7 @@ export async function supplierTimeline(pool: pg.Pool, organizationId: string, mi
     [organizationId, minutes]
   );
   const now = new Date();
-  const overdue = result.rows.filter(row => row.nextCheckAt && row.nextCheckAt < now);
+  const overdue = result.rows.filter((row) => row.nextCheckAt && row.nextCheckAt < now);
   return {
     now: now.toISOString(),
     minutes,
@@ -306,7 +343,7 @@ export function supplierCsv(items: Record<string, unknown>[]) {
     'manualRequestedAt'
   ];
   const escape = (value: unknown) => {
-    let s = value instanceof Date ? value.toISOString() : String(value ?? '');
+    let s = value instanceof Date ? value.toISOString() : scalarText(value);
     if (/^[=+@-]/.test(s)) s = "'" + s;
     return '"' + s.replace(/"/g, '""') + '"';
   };

@@ -53,12 +53,15 @@ export class PrivacyController {
     @Inject(WishlistAlertService) private readonly wishlistAlerts: WishlistAlertService,
     private readonly customerAuth: CustomerAuthService,
     private readonly publications: PolicyPublicationService,
-    @Inject(WhatsAppNotificationsService) private readonly whatsappAlerts: WhatsAppNotificationsService
+    @Inject(WhatsAppNotificationsService)
+    private readonly whatsappAlerts: WhatsAppNotificationsService
   ) {}
 
   @Get('current')
   async current() {
-    const { documents: _documents, ...policy } = await this.privacy.currentPolicy(publicOrganizationId(this.config));
+    const { documents: _documents, ...policy } = await this.privacy.currentPolicy(
+      publicOrganizationId(this.config)
+    );
     return policy;
   }
 
@@ -96,7 +99,8 @@ export class PrivacyController {
     const [policy, snapshot, whatsapp] = await Promise.all([
       this.privacy.currentPolicy(organizationId),
       this.privacy.customerSnapshot({
-        organizationId, customerId: customer.customerId,
+        organizationId,
+        customerId: customer.customerId,
         email: customer.emailVerified ? customer.email : null
       }),
       this.whatsappAlerts.accountAlerts(customer)
@@ -107,25 +111,45 @@ export class PrivacyController {
   @Post('me/alerts/unsubscribe')
   async unsubscribeMyAlerts(@Req() request: Request, @Body() body: unknown) {
     const customer = await this.requiredCustomer(request);
-    const input = parseWithSchema(z.object({
-      channel: z.enum(['email', 'whatsapp', 'both']),
-      scope: z.discriminatedUnion('kind', [
-        z.object({ kind: z.literal('all') }),
-        z.object({ kind: z.literal('watch'), productId: uuidSchema, variantId: uuidSchema })
-      ])
-    }), body);
-    const scope = input.scope.kind === 'watch'
-      ? { productId: input.scope.productId, variantId: input.scope.variantId } : {};
-    return new TransactionManager(this.database.pool, this.logger).run(async client => {
+    const input = parseWithSchema(
+      z.object({
+        channel: z.enum(['email', 'whatsapp', 'both']),
+        scope: z.discriminatedUnion('kind', [
+          z.object({ kind: z.literal('all') }),
+          z.object({ kind: z.literal('watch'), productId: uuidSchema, variantId: uuidSchema })
+        ])
+      }),
+      body
+    );
+    const scope =
+      input.scope.kind === 'watch'
+        ? { productId: input.scope.productId, variantId: input.scope.variantId }
+        : {};
+    return new TransactionManager(this.database.pool, this.logger).run(async (client) => {
       await this.wishlistAlerts.lockAccount(client, customer);
-      const whatsapp = input.channel === 'email' ? 0 : await this.whatsappAlerts.unsubscribeAccountAlerts(customer, scope, client);
-      const email = input.channel === 'whatsapp' ? 0 : await this.privacy.unsubscribeEmailAlerts({
-        organizationId: customer.organizationId, customerId: customer.customerId,
-        email: customer.emailVerified ? customer.email : null, source: 'account', ...scope
-      }, client);
+      const whatsapp =
+        input.channel === 'email'
+          ? 0
+          : await this.whatsappAlerts.unsubscribeAccountAlerts(customer, scope, client);
+      const email =
+        input.channel === 'whatsapp'
+          ? 0
+          : await this.privacy.unsubscribeEmailAlerts(
+              {
+                organizationId: customer.organizationId,
+                customerId: customer.customerId,
+                email: customer.emailVerified ? customer.email : null,
+                source: 'account',
+                ...scope
+              },
+              client
+            );
       if (input.scope.kind === 'all') {
-        await client.query(`DELETE FROM wishlist_alert_preferences WHERE organization_id=$1 AND customer_id=$2
-          AND ($3='both' OR channel=$3)`, [customer.organizationId,customer.customerId,input.channel]);
+        await client.query(
+          `DELETE FROM wishlist_alert_preferences WHERE organization_id=$1 AND customer_id=$2
+          AND ($3='both' OR channel=$3)`,
+          [customer.organizationId, customer.customerId, input.channel]
+        );
       }
       return { email, whatsapp };
     });
@@ -135,7 +159,8 @@ export class PrivacyController {
   async unsubscribeMyNewsletter(@Req() request: Request) {
     const customer = await this.requiredCustomer(request);
     if (!customer.email) throw new ValidationFailedError('Nalog nema email adresu.');
-    if (!customer.emailVerified) throw new ValidationFailedError('Prvo potvrdite email adresu naloga.');
+    if (!customer.emailVerified)
+      throw new ValidationFailedError('Prvo potvrdite email adresu naloga.');
     const result = await this.privacy.newsletterSubscriber({
       organizationId: customer.organizationId,
       email: customer.email
@@ -166,7 +191,7 @@ export class PrivacyController {
   }
 
   @Get('unsubscribe/newsletter')
-  async newsletterUnsubscribe(@Query('token') token: string | undefined, @Res() response: Response) {
+  newsletterUnsubscribe(@Query('token') token: string | undefined, @Res() response: Response) {
     return response.redirect(this.unsubscribeRedirect('newsletter', token));
   }
 
@@ -182,16 +207,20 @@ export class PrivacyController {
 
   @Post('unsubscribe/product-alert-watch')
   async unsubscribeEmailWatch(@Query('token') token: string | undefined) {
-    return { unsubscribed: token ? await this.privacy.unsubscribeProductAlertToken(token, 'watch') : false };
+    return {
+      unsubscribed: token ? await this.privacy.unsubscribeProductAlertToken(token, 'watch') : false
+    };
   }
 
   @Post('unsubscribe/product-alert-all')
   async unsubscribeAllEmailProductAlerts(@Query('token') token: string | undefined) {
-    return { unsubscribed: token ? await this.privacy.unsubscribeProductAlertToken(token, 'all') : false };
+    return {
+      unsubscribed: token ? await this.privacy.unsubscribeProductAlertToken(token, 'all') : false
+    };
   }
 
   @Get('unsubscribe/product-alert')
-  async productAlertUnsubscribe(@Query('token') token: string | undefined, @Res() response: Response) {
+  productAlertUnsubscribe(@Query('token') token: string | undefined, @Res() response: Response) {
     return response.redirect(this.unsubscribeRedirect('product-alert', token));
   }
 

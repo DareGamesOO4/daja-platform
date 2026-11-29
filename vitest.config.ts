@@ -34,7 +34,11 @@ export default defineConfig({
         extends: true,
         test: {
           name: 'unit',
-          include: ['packages/**/*.unit.test.ts', 'apps/**/*.unit.test.ts'],
+          include: [
+            'packages/**/*.unit.test.ts',
+            'apps/**/*.unit.test.ts',
+            'scripts/**/*.unit.test.ts'
+          ],
           environment: 'node',
           env: {
             NODE_ENV: 'test',

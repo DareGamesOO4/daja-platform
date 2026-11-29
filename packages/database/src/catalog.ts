@@ -91,11 +91,7 @@ export class CatalogRepository {
     }
   ): Promise<{ items: PublicProductCard[]; nextCursor: string | null }> {
     const params: unknown[] = [ctx.organizationId, filters.limit + 1];
-    const where = [
-      'p.organization_id = $1',
-      'p.deleted_at IS NULL',
-      'v.deleted_at IS NULL'
-    ];
+    const where = ['p.organization_id = $1', 'p.deleted_at IS NULL', 'v.deleted_at IS NULL'];
     if (filters.hiddenWatches) {
       params.push(filters.hiddenWatches.contributorId ?? null);
       where.push(`((p.active AND p.published AND v.active AND v.published) OR (NOT (p.active AND p.published) AND d.slug='satovi'
@@ -105,11 +101,16 @@ export class CatalogRepository {
       if (!filters.includeHidden) where.push('p.active', 'p.published');
     }
     if (filters.relatedTo) {
-      const source = (await this.client.query<{
-        id: string; brand_id: string | null; department_id: string | null;
-        gender: string | null; price: number; currency: string;
-      }>(
-        `SELECT p.id, p.brand_id, p.department_id, v.gender, v.currency,
+      const source = (
+        await this.client.query<{
+          id: string;
+          brand_id: string | null;
+          department_id: string | null;
+          gender: string | null;
+          price: number;
+          currency: string;
+        }>(
+          `SELECT p.id, p.brand_id, p.department_id, v.gender, v.currency,
                 COALESCE(sale.amount_minor, v.current_price_amount) AS price
          FROM products p
          JOIN LATERAL (
@@ -127,18 +128,28 @@ export class CatalogRepository {
          ) sale ON true
          WHERE p.organization_id = $1 AND p.slug = $2
            AND p.deleted_at IS NULL AND p.active AND p.published`,
-        [ctx.organizationId, filters.relatedTo]
-      )).rows[0];
+          [ctx.organizationId, filters.relatedTo]
+        )
+      ).rows[0];
       if (!source) return { items: [], nextCursor: null };
-      params.push(source.id, source.brand_id, source.department_id, source.gender || '', source.currency,
-        Math.max(0, Number(source.price) - 100_000), Number(source.price) + 100_000);
+      params.push(
+        source.id,
+        source.brand_id,
+        source.department_id,
+        source.gender || '',
+        source.currency,
+        Math.max(0, Number(source.price) - 100_000),
+        Number(source.price) + 100_000
+      );
       const start = params.length - 6;
-      where.push(`p.id <> $${start}::uuid`,
+      where.push(
+        `p.id <> $${start}::uuid`,
         `p.brand_id IS NOT DISTINCT FROM $${start + 1}::uuid`,
         `p.department_id IS NOT DISTINCT FROM $${start + 2}::uuid`,
         `COALESCE(v.gender, '') = $${start + 3}`,
         `v.currency = $${start + 4}`,
-        `COALESCE(active_sale.amount_minor, v.current_price_amount) BETWEEN $${start + 5} AND $${start + 6}`);
+        `COALESCE(active_sale.amount_minor, v.current_price_amount) BETWEEN $${start + 5} AND $${start + 6}`
+      );
     }
     if (filters.brand) {
       params.push(filters.brand);
@@ -268,15 +279,25 @@ export class CatalogRepository {
     const rows = result.rows.slice(0, filters.limit);
     const lastRow = rows.at(-1);
     return {
-      items: rows.map(row => publicCatalogValue(mapPublicProduct(row)) as ReturnType<typeof mapPublicProduct>),
-      nextCursor: result.rows.length > filters.limit && lastRow
-        ? encodeCursor(cursorKey, newest ? lastRow.published_at : lastRow.updated_at, lastRow.product_id)
-        : null
+      items: rows.map(
+        (row) => publicCatalogValue(mapPublicProduct(row)) as ReturnType<typeof mapPublicProduct>
+      ),
+      nextCursor:
+        result.rows.length > filters.limit && lastRow
+          ? encodeCursor(
+              cursorKey,
+              newest ? lastRow.published_at : lastRow.updated_at,
+              lastRow.product_id
+            )
+          : null
     };
   }
 
-  async getPublicProductBySlug(ctx: Pick<RequestContext, 'organizationId'>, slug: string,
-    hiddenWatches?: { contributorId?: string | undefined }) {
+  async getPublicProductBySlug(
+    ctx: Pick<RequestContext, 'organizationId'>,
+    slug: string,
+    hiddenWatches?: { contributorId?: string | undefined }
+  ) {
     const result = await this.client.query(
       `SELECT p.id, p.name, p.slug, p.description, p.brand_id, p.primary_category_id,
               p.active, p.published, p.version, p.created_at, p.updated_at,
@@ -378,16 +399,26 @@ export class CatalogRepository {
          WHERE pm.organization_id = p.organization_id AND pm.product_id = p.id
        ) media ON true
        WHERE p.organization_id = $1 AND p.slug = $2 AND p.deleted_at IS NULL
-         AND ${hiddenWatches
-           ? "(d.slug='satovi' AND ($4::uuid IS NULL OR p.created_by_user_id=$4))"
-           : "(p.published AND (p.active OR d.slug='satovi'))"}
+         AND ${
+           hiddenWatches
+             ? "(d.slug='satovi' AND ($4::uuid IS NULL OR p.created_by_user_id=$4))"
+             : "(p.published AND (p.active OR d.slug='satovi'))"
+         }
        LIMIT 1`,
-      [ctx.organizationId, slug, INTERNAL_CATALOG_ATTRIBUTE_KEYS, ...(hiddenWatches ? [hiddenWatches.contributorId ?? null] : [])]
+      [
+        ctx.organizationId,
+        slug,
+        INTERNAL_CATALOG_ATTRIBUTE_KEYS,
+        ...(hiddenWatches ? [hiddenWatches.contributorId ?? null] : [])
+      ]
     );
     const product = result.rows[0] as Record<string, unknown> | undefined;
     if (!product) return null;
 
-    const reviewStats = await this.client.query<{ rating_count: number; average_rating: number | null }>(
+    const reviewStats = await this.client.query<{
+      rating_count: number;
+      average_rating: number | null;
+    }>(
       `SELECT count(*)::int AS rating_count, avg(rating)::numeric(3,2) AS average_rating
        FROM product_reviews
        WHERE organization_id = $1 AND product_id = $2
@@ -417,18 +448,22 @@ export class CatalogRepository {
       createdAt: review.created_at
     }));
     const ratingCount = Number(reviewStats.rows[0]?.rating_count ?? 0);
-    const averageRating = reviewStats.rows[0]?.average_rating === null || reviewStats.rows[0]?.average_rating === undefined
-      ? null
-      : Number(Number(reviewStats.rows[0].average_rating).toFixed(1));
+    const averageRating =
+      reviewStats.rows[0]?.average_rating === null ||
+      reviewStats.rows[0]?.average_rating === undefined
+        ? null
+        : Number(Number(reviewStats.rows[0].average_rating).toFixed(1));
 
     return {
       ...(publicCatalogValue(product) as typeof product),
       procurementUnavailable: product.active === false,
-      ...(product.active === false ? {
-        inStock: false,
-        availableQuantity: 0,
-        availability: { inStock: false, availableQuantity: 0 },
-      } : {}),
+      ...(product.active === false
+        ? {
+            inStock: false,
+            availableQuantity: 0,
+            availability: { inStock: false, availableQuantity: 0 }
+          }
+        : {}),
       reviews: publishedReviews,
       reviewSummary: ratingCount ? { ratingCount, averageRating } : null
     };
@@ -499,7 +534,12 @@ export class CatalogRepository {
     if (input.published && !input.departmentId) {
       throw new ValidationFailedError('A department is required before publishing a product');
     }
-    await this.assertCatalogHierarchy(ctx.organizationId, input.departmentId, input.brandId, input.primaryCategoryId);
+    await this.assertCatalogHierarchy(
+      ctx.organizationId,
+      input.departmentId,
+      input.brandId,
+      input.primaryCategoryId
+    );
     try {
       const result = await this.client.query<ProductRow>(
         `INSERT INTO products (organization_id, name, slug, description, item_condition, department_id, brand_id, primary_category_id, seo, features, model_3d_url, marketing_flags, active, published, legacy_firestore_id, external_id)
@@ -572,8 +612,17 @@ export class CatalogRepository {
     if (input.published === true && !next.departmentId) {
       throw new ValidationFailedError('A department is required before publishing a product');
     }
-    if (input.departmentId !== undefined || input.brandId !== undefined || input.primaryCategoryId !== undefined) {
-      await this.assertCatalogHierarchy(ctx.organizationId, next.departmentId, next.brandId, next.primaryCategoryId);
+    if (
+      input.departmentId !== undefined ||
+      input.brandId !== undefined ||
+      input.primaryCategoryId !== undefined
+    ) {
+      await this.assertCatalogHierarchy(
+        ctx.organizationId,
+        next.departmentId,
+        next.brandId,
+        next.primaryCategoryId
+      );
     }
     try {
       const result = await this.client.query<ProductRow>(
@@ -775,7 +824,8 @@ export class CatalogRepository {
         `SELECT 1 FROM departments WHERE organization_id = $1 AND id = $2 AND deleted_at IS NULL AND active`,
         [organizationId, departmentId]
       );
-      if (result.rowCount !== 1) throw new ValidationFailedError('Department does not belong to organization');
+      if (result.rowCount !== 1)
+        throw new ValidationFailedError('Department does not belong to organization');
     }
     if (brandId) {
       const result = await this.client.query(
@@ -978,7 +1028,10 @@ function mapPublicProduct(row: PublicProductRow): PublicProductCard {
     isVisible: row.product_active,
     published: row.product_published,
     publishedAt: row.published_at,
-    features: (row.features ?? []).filter((feature) => feature.title && !feature.title.startsWith('_') && !/^rfid\b/i.test(feature.title)),
+    features: (row.features ?? []).filter(
+      (feature) =>
+        feature.title && !feature.title.startsWith('_') && !/^rfid\b/i.test(feature.title)
+    ),
     brand: row.brand,
     category: row.category,
     gender: row.gender,
@@ -999,13 +1052,18 @@ function encodeCursor(key: 'publishedAt' | 'updatedAt', date: string, id: string
   return Buffer.from(JSON.stringify({ [key]: date, id })).toString('base64url');
 }
 
-function decodeCursor(cursor: string | undefined, key: 'publishedAt' | 'updatedAt'): { date: string; id: string } | null {
+function decodeCursor(
+  cursor: string | undefined,
+  key: 'publishedAt' | 'updatedAt'
+): { date: string; id: string } | null {
   if (!cursor) {
     return null;
   }
   try {
-    const parsed = JSON.parse(Buffer.from(cursor, 'base64url').toString('utf8'));
-    return typeof parsed?.[key] === 'string' && typeof parsed?.id === 'string'
+    const data: unknown = JSON.parse(Buffer.from(cursor, 'base64url').toString('utf8'));
+    if (!data || typeof data !== 'object') return null;
+    const parsed = data as Record<string, unknown>;
+    return typeof parsed[key] === 'string' && typeof parsed?.id === 'string'
       ? { date: parsed[key], id: parsed.id }
       : null;
   } catch {

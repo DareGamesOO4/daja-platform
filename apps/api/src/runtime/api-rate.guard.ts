@@ -54,7 +54,7 @@ export class ApiRateGuard extends ThrottlerGuard {
         ...props,
         limit: Math.min(props.limit, budget),
         getTracker: sync
-          ? async () => `device:${ctx.organizationId}:${ctx.deviceId ?? ctx.userId}`
+          ? () => Promise.resolve(`device:${ctx.organizationId}:${ctx.deviceId ?? ctx.userId}`)
           : props.getTracker
       });
       response.setHeader(

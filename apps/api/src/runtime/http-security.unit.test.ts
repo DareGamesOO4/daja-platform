@@ -46,8 +46,14 @@ describe('production HTTP security configuration without external services', () 
     const module = await Test.createTestingModule({
       controllers: [SecurityProbeController],
       providers: [
-        { provide: SharedRateStorage, useValue: { window: async () => ({ allowed: true }) } },
-        { provide: BrowserSessionInterceptor, useValue: { intercept: (_: unknown, next: { handle: () => unknown }) => next.handle() } }
+        {
+          provide: SharedRateStorage,
+          useValue: { window: () => Promise.resolve({ allowed: true }) }
+        },
+        {
+          provide: BrowserSessionInterceptor,
+          useValue: { intercept: (_: unknown, next: { handle: () => unknown }) => next.handle() }
+        }
       ]
     }).compile();
     app = module.createNestApplication();

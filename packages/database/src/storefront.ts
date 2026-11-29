@@ -89,7 +89,12 @@ export interface StorefrontItemSnapshot {
 }
 
 export interface CheckoutInput {
-  legalSnapshot?: { version: string; presentedVersion: string | null; recordedAt: string; documents: unknown[] };
+  legalSnapshot?: {
+    version: string;
+    presentedVersion: string | null;
+    recordedAt: string;
+    documents: unknown[];
+  };
   note?: string;
   customerId?: string | null;
   customer: Record<string, unknown>;
@@ -473,16 +478,25 @@ export class StorefrontRepository {
   }
 
   /** Call only inside a transaction after proving control of the customer's email. */
-  async invalidateUnverifiedCustomerCredentials(organizationId: string, customerId: string): Promise<void> {
+  async invalidateUnverifiedCustomerCredentials(
+    organizationId: string,
+    customerId: string
+  ): Promise<void> {
     const customer = await this.client.query<{ email_verified: boolean }>(
       'SELECT email_verified FROM customers WHERE organization_id=$1 AND id=$2 FOR UPDATE',
       [organizationId, customerId]
     );
     if (!customer.rows[0] || customer.rows[0].email_verified) return;
-    await this.client.query(`UPDATE customer_identities SET active=false, updated_at=now()
-      WHERE organization_id=$1 AND customer_id=$2 AND provider='password'`, [organizationId, customerId]);
-    await this.client.query(`UPDATE customers SET phone=NULL, phone_verified=false, updated_at=now(), version=version+1
-      WHERE organization_id=$1 AND id=$2`, [organizationId, customerId]);
+    await this.client.query(
+      `UPDATE customer_identities SET active=false, updated_at=now()
+      WHERE organization_id=$1 AND customer_id=$2 AND provider='password'`,
+      [organizationId, customerId]
+    );
+    await this.client.query(
+      `UPDATE customers SET phone=NULL, phone_verified=false, updated_at=now(), version=version+1
+      WHERE organization_id=$1 AND id=$2`,
+      [organizationId, customerId]
+    );
     await this.revokeCustomerSessions(organizationId, customerId, 'unverified_account_recovery');
   }
 
@@ -703,11 +717,7 @@ export class StorefrontRepository {
     return serializeCustomer(requireRow(result));
   }
 
-  async verifyCustomerPhone(input: {
-    organizationId: string;
-    customerId: string;
-    phone: string;
-  }) {
+  async verifyCustomerPhone(input: { organizationId: string; customerId: string; phone: string }) {
     const existing = await this.client.query<{ id: string }>(
       `SELECT id
        FROM customers
@@ -899,7 +909,11 @@ export class StorefrontRepository {
     return this.listWishlist(input);
   }
 
-  async removeWishlistItem(input: { organizationId: string; customerId: string; productId: string }) {
+  async removeWishlistItem(input: {
+    organizationId: string;
+    customerId: string;
+    productId: string;
+  }) {
     await this.client.query(
       `DELETE FROM customer_wishlist_items WHERE organization_id=$1 AND customer_id=$2 AND product_id=$3`,
       [input.organizationId, input.customerId, input.productId]
@@ -955,12 +969,7 @@ export class StorefrontRepository {
            OR customer_id = $3
            OR ($4::text IS NOT NULL AND normalized_email = lower($4))
          )`,
-      [
-        input.organizationId,
-        input.productId,
-        input.customerId ?? null,
-        input.email ?? null
-      ]
+      [input.organizationId, input.productId, input.customerId ?? null, input.email ?? null]
     );
   }
 
@@ -1147,7 +1156,13 @@ export class StorefrontRepository {
        WHERE organization_id = $1 AND customer_id = $2 AND deleted_at IS NULL
          AND ($3::timestamptz IS NULL OR (created_at, id) < ($3::timestamptz, $4::uuid))
        ORDER BY created_at DESC, id DESC LIMIT $5`,
-      [organizationId, customerId, page.cursor?.createdAt ?? null, page.cursor?.id ?? null, page.limit + 1]
+      [
+        organizationId,
+        customerId,
+        page.cursor?.createdAt ?? null,
+        page.cursor?.id ?? null,
+        page.limit + 1
+      ]
     );
     return {
       items: rows.slice(0, page.limit).map(serializeOrder),
@@ -1168,11 +1183,13 @@ export class StorefrontRepository {
   }
 
   private async queryAdminOrders(organizationId: string, page?: OrderPageOptions) {
-    const result = await this.client.query<OrderPageRow & {
-      email_deliveries: unknown[];
-      supplier_checks: unknown[];
-      status_changed_at: Date | null;
-    }>(
+    const result = await this.client.query<
+      OrderPageRow & {
+        email_deliveries: unknown[];
+        supplier_checks: unknown[];
+        status_changed_at: Date | null;
+      }
+    >(
       `WITH recent AS (
          SELECT *, ${orderCursorColumn} AS cursor_created_at FROM orders
          WHERE organization_id = $1 AND deleted_at IS NULL
@@ -1223,20 +1240,36 @@ export class StorefrontRepository {
          WHERE c.order_id = o.id
        ) suppliers ON true
        ORDER BY o.created_at DESC, o.id DESC`,
-      [organizationId, page?.cursor?.createdAt ?? null, page?.cursor?.id ?? null,
-        page?.orderNumber ?? null, page?.status ?? null, page ? page.limit + 1 : 200]
+      [
+        organizationId,
+        page?.cursor?.createdAt ?? null,
+        page?.cursor?.id ?? null,
+        page?.orderNumber ?? null,
+        page?.status ?? null,
+        page ? page.limit + 1 : 200
+      ]
     );
     return result.rows;
   }
 
-  async getOrder(input: { organizationId: string; orderIdOrDisplayId: string; customerId?: string; guestOnly?: boolean }) {
+  async getOrder(input: {
+    organizationId: string;
+    orderIdOrDisplayId: string;
+    customerId?: string;
+    guestOnly?: boolean;
+  }) {
     const result = await this.client.query<OrderRow>(
       `SELECT * FROM orders
        WHERE organization_id = $1 AND (id::text = $2 OR display_id = $2) AND deleted_at IS NULL
          AND ($3::uuid IS NULL OR customer_id = $3)
          AND (NOT $4::boolean OR customer_id IS NULL)
        LIMIT 1`,
-      [input.organizationId, input.orderIdOrDisplayId, input.customerId ?? null, input.guestOnly === true]
+      [
+        input.organizationId,
+        input.orderIdOrDisplayId,
+        input.customerId ?? null,
+        input.guestOnly === true
+      ]
     );
     return serializeOrder(requireRow(result));
   }
@@ -1260,7 +1293,8 @@ export class StorefrontRepository {
         currentStatus: previous.status
       });
     }
-    if (previous.status === input.status) return { ...serializeOrder(previous), statusChanged: false };
+    if (previous.status === input.status)
+      return { ...serializeOrder(previous), statusChanged: false };
     const order = await this.client.query<OrderRow>(
       `UPDATE orders
        SET status = $3, updated_at = now(), version = version + 1
@@ -1399,8 +1433,8 @@ export class StorefrontRepository {
         input.customerId ?? null,
         input.contactId ?? null,
         input.deliveryChannel,
-        input.deliveryChannel === 'email' ? input.email?.trim().toLowerCase() ?? null : null,
-        input.deliveryChannel === 'sms' ? input.phone?.trim() ?? null : null,
+        input.deliveryChannel === 'email' ? (input.email?.trim().toLowerCase() ?? null) : null,
+        input.deliveryChannel === 'sms' ? (input.phone?.trim() ?? null) : null,
         input.type,
         input.type === 'price_change' ? current.current_price_amount : null
       ]
@@ -1615,12 +1649,7 @@ export class StorefrontRepository {
                  product.slug, primary_asset.public_url AS image_url,
                  variant.currency, $3::integer AS previous_price_amount,
                  $4::integer AS current_price_amount`,
-      [
-        input.organizationId,
-        input.variantId,
-        input.previousPriceAmount,
-        input.currentPriceAmount
-      ]
+      [input.organizationId, input.variantId, input.previousPriceAmount, input.currentPriceAmount]
     );
     return result.rows.map(mapProductAlertNotification);
   }
@@ -2064,13 +2093,19 @@ function pageBoundary(rows: OrderPageRow[], limit: number) {
   return last ? { createdAt: last.cursor_created_at, id: last.id } : null;
 }
 
-function serializeAdminOrder(row: OrderRow & {
-  email_deliveries: unknown[];
-  supplier_checks: unknown[];
-  status_changed_at: Date | null;
-}) {
-  return { ...serializeOrder(row), emailDeliveries: row.email_deliveries,
-    supplierChecks: row.supplier_checks, statusChangedAt: row.status_changed_at };
+function serializeAdminOrder(
+  row: OrderRow & {
+    email_deliveries: unknown[];
+    supplier_checks: unknown[];
+    status_changed_at: Date | null;
+  }
+) {
+  return {
+    ...serializeOrder(row),
+    emailDeliveries: row.email_deliveries,
+    supplierChecks: row.supplier_checks,
+    statusChangedAt: row.status_changed_at
+  };
 }
 
 function serializeOrder(row: OrderRow) {
@@ -2080,7 +2115,7 @@ function serializeOrder(row: OrderRow) {
     version: row.version,
     displayId: row.display_id,
     customer: row.customer_payload,
-    note: String(row.shipping_payload?.note || ''),
+    note: typeof row.shipping_payload?.note === 'string' ? row.shipping_payload.note : '',
     customerEmailDisabled: row.customer_email_disabled,
     items: row.items_payload,
     subtotal: row.subtotal_amount / 100,

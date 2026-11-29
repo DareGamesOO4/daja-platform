@@ -9,7 +9,9 @@ export interface TransactionalSms {
 
 @Injectable()
 export class SmsDeliveryService {
-  async send(_input: TransactionalSms): Promise<void> {
-    throw new ValidationFailedError('SMS obaveštenja trenutno nisu dostupna. Izaberite email.');
+  send(_input: TransactionalSms): Promise<void> {
+    return Promise.reject(
+      new ValidationFailedError('SMS obaveštenja trenutno nisu dostupna. Izaberite email.')
+    );
   }
 }
