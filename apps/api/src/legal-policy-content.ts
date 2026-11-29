@@ -1,5 +1,5 @@
 /** Customer notices, source version shared with the storefront. Business facts confirmed 2026-11-23. */
-export const LEGAL_POLICY_VERSION = '2026-11-23-privacy-storage-v1';
+export const LEGAL_POLICY_VERSION = '2026-11-29-search-preferences-v2';
 export type LegalDocumentKind = 'privacy' | 'cookies' | 'terms' | 'withdrawal';
 export interface LegalDocument {
   kind: LegalDocumentKind;
@@ -12,7 +12,7 @@ export const LEGAL_DOCUMENTS: LegalDocument[] = [
   {
     kind: 'privacy',
     title: 'Politika privatnosti',
-    updatedAt: '2026-11-23',
+    updatedAt: '2026-11-29',
     ready: true,
     sections: [
       {
@@ -29,6 +29,10 @@ export const LEGAL_DOCUMENTS: LegalDocument[] = [
           'Za porudžbinu koristimo ime i prezime, email, telefon, adresu, izabrane artikle, količine, cenu, popust, način isporuke i plaćanja i napomenu koju sami unesete. Ovi podaci služe za prijem i izvršenje ugovora, potvrdu porudžbine, dostavu i podršku. Bez podataka potrebnih za dostavu ne možemo poslati paket. Kupovina je moguća bez otvaranja naloga.',
           'Račune, podatke o prometu, reklamacije i druga obavezna dokumenta obrađujemo i radi zakonskih obaveza. Za zahteve pre kupovine osnov je preduzimanje radnji na vaš zahtev; za druge upite koristimo legitimni interes da odgovorimo i rešimo problem. Nepotrebne osetljive podatke, lozinke i podatke sa platnih kartica nemojte unositi u napomene ili kontakt poruke. Trenutno se plaća pouzećem i sajt ne prikuplja brojeve platnih kartica.'
         ]
+      },
+      {
+        title: 'Pretraga i lokalna istorija',
+        body: ['Upit prosleđujemo našem serveru da bismo prikazali predloge i rezultate. Uz vaš pristanak na lokalno pamćenje, lista nedavnih potvrđenih upita ostaje samo u ovom pregledaču. Listu ne povezujemo sa nalogom, analitikom ili oglasima. Pretraga i kupovina rade i kada odbijete ovu opciju.']
       },
       {
         title: 'Nalog i bezbedna prijava',
@@ -101,7 +105,7 @@ export const LEGAL_DOCUMENTS: LegalDocument[] = [
   {
     kind: 'cookies',
     title: 'Politika kolačića i lokalne memorije',
-    updatedAt: '2026-11-23',
+    updatedAt: '2026-11-29',
     ready: true,
     sections: [
       {
@@ -132,6 +136,7 @@ export const LEGAL_DOCUMENTS: LegalDocument[] = [
       {
         title: 'Dobrovoljno lokalno pamćenje',
         body: [
+          'dajashop_recent_searches_v1 u localStorage čuva tekst i vreme izbora najviše pet potvrđenih upita. Svaka stavka važi 30 dana od poslednjeg izbora. U pretrazi možete ukloniti pojedinačan upit ili izabrati „Obriši sve“. Povlačenje dozvole briše listu. Istekle stavke se više ne prikazuju, a brišu se pri narednom pristupu. Istorijom posećenih stranica upravljate zasebno u pregledaču.',
           'theme, dajashop_newsletter_seen i engraving-auto-suggestions pamte temu, zatvaranje ponude za novosti i izbor automatskih predloga gravure do 180 dana od upisa. daja_last_login može pamtiti način prijave i prikaz poslednjeg naloga do 30 dana. Pomoćni daja:preference-expiry:* zapisi čuvaju samo rok tih vrednosti. Istekle vrednosti se ne koriste i uklanjaju se pri narednom čitanju ili povlačenju dozvole.',
           'catalog-scroll:* u sessionStorage pamti poziciju u katalogu do završetka sesije kartice. U IndexedDB bazi daja-public-catalog-v2 čuvamo samo dozvoljene javne stranice kataloga i proizvode bez javnih recenzija. Podatak važi najviše 5 minuta od serverske potvrde, a uobičajena svežina cene je kraća. Granice su 40 proizvoda, 3 početne liste i približno 4 MB. Nema kopije naloga, adrese ili porudžbine u toj bazi.',
           'Istek keša ograničava njegovo korišćenje. Čišćenje se obavlja dok sajt radi i pri sledećem pristupu; zatvoren pregledač ne može izvršavati naš kod, pa istekli bajtovi mogu ostati na disku do narednog čišćenja. Opoziv dozvole pokreće brisanje cele baze i zaustavlja nove upise. Ugrađeni HTTP keš pregledača za slike, fontove i programske fajlove ima rokove iz zaglavlja odgovora i može se obrisati ranije odlukom pregledača; nije naš IndexedDB keš.'
