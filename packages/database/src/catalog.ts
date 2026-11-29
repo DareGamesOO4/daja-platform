@@ -69,6 +69,14 @@ const INTERNAL_CATALOG_ATTRIBUTE_KEYS = [
   'supplier_url'
 ];
 
+function productMediaSelection(variantSelected: boolean) {
+  const order = 'pm.is_primary DESC, pm.position ASC, pm.id';
+  return {
+    filter: variantSelected ? 'AND (pm.variant_id = v.id OR pm.variant_id IS NULL)' : '',
+    order: variantSelected ? '(pm.variant_id IS NOT NULL) DESC, ' + order : order
+  };
+}
+
 export class CatalogRepository {
   constructor(private readonly client: Pick<pg.Pool | pg.PoolClient, 'query'>) {}
 
@@ -198,6 +206,7 @@ export class CatalogRepository {
     params.push(INTERNAL_CATALOG_ATTRIBUTE_KEYS);
     const internalAttributesParam = params.length;
     const selectedVariants = filters.variantIds?.length ? params.push(filters.variantIds) : null;
+    const media = productMediaSelection(Boolean(selectedVariants));
 
     const result = await this.client.query<PublicProductRow>(
       `SELECT p.id AS product_id, v.id AS variant_id, p.name, p.slug,
@@ -252,8 +261,8 @@ export class CatalogRepository {
              WHERE md.media_asset_id=ma.id AND md.mime_type=ma.mime_type
              ORDER BY md.width ASC LIMIT 1), ma.public_url) AS thumbnail_url
          FROM product_media pm JOIN media_assets ma ON ma.id=pm.media_asset_id AND ma.status='ready'
-         WHERE pm.organization_id=p.organization_id AND pm.product_id=p.id
-         ORDER BY pm.is_primary DESC,pm.position ASC,pm.id LIMIT 1` : `SELECT
+         WHERE pm.organization_id=p.organization_id AND pm.product_id=p.id ${media.filter}
+         ORDER BY ${media.order} LIMIT 1` : `SELECT
            jsonb_agg(
              jsonb_build_object(
                'linkId', pm.id,
@@ -266,10 +275,10 @@ export class CatalogRepository {
                'isPrimary', pm.is_primary,
                'altText', pm.alt_text
              )
-             ORDER BY pm.is_primary DESC, pm.position ASC, pm.id
+             ORDER BY ${media.order}
            ) FILTER (WHERE ma.id IS NOT NULL) AS items,
-           (array_agg(ma.public_url ORDER BY pm.is_primary DESC, pm.position ASC, pm.id))[1] AS primary_image_url,
-           (array_agg(COALESCE(thumb.public_url, ma.public_url) ORDER BY pm.is_primary DESC, pm.position ASC, pm.id))[1] AS thumbnail_url
+           (array_agg(ma.public_url ORDER BY ${media.order}))[1] AS primary_image_url,
+           (array_agg(COALESCE(thumb.public_url, ma.public_url) ORDER BY ${media.order}))[1] AS thumbnail_url
          FROM product_media pm
          JOIN media_assets ma ON ma.id = pm.media_asset_id AND ma.status = 'ready'
          LEFT JOIN LATERAL (
@@ -279,7 +288,7 @@ export class CatalogRepository {
            FROM media_derivatives md
            WHERE md.media_asset_id = pm.media_asset_id AND md.mime_type = ma.mime_type
          ) thumb ON true
-         WHERE pm.organization_id = p.organization_id AND pm.product_id = p.id`}
+         WHERE pm.organization_id = p.organization_id AND pm.product_id = p.id ${media.filter}`}
        ) media ON true
        WHERE ${where.join(' AND ')}
        ORDER BY ${orderDate} DESC, p.id DESC
@@ -310,6 +319,7 @@ export class CatalogRepository {
     variantId?: string
   ) {
     const variantParam = hiddenWatches ? '$5' : '$4';
+    const media = productMediaSelection(Boolean(variantId));
     const result = await this.client.query(
       `SELECT p.id, p.name, p.slug, p.description, p.brand_id, p.primary_category_id,
               p.active, p.published, p.version, p.created_at, p.updated_at,
@@ -397,10 +407,10 @@ export class CatalogRepository {
                'isPrimary', pm.is_primary,
                'altText', pm.alt_text
              )
-             ORDER BY pm.is_primary DESC, pm.position ASC, pm.id
+             ORDER BY ${media.order}
            ) FILTER (WHERE ma.id IS NOT NULL) AS items,
-           (array_agg(ma.public_url ORDER BY pm.is_primary DESC, pm.position ASC, pm.id))[1] AS primary_image_url,
-           (array_agg(COALESCE(thumb.public_url, ma.public_url) ORDER BY pm.is_primary DESC, pm.position ASC, pm.id))[1] AS thumbnail_url
+           (array_agg(ma.public_url ORDER BY ${media.order}))[1] AS primary_image_url,
+           (array_agg(COALESCE(thumb.public_url, ma.public_url) ORDER BY ${media.order}))[1] AS thumbnail_url
          FROM product_media pm
          JOIN media_assets ma ON ma.id = pm.media_asset_id AND ma.status = 'ready'
          LEFT JOIN LATERAL (
@@ -410,7 +420,7 @@ export class CatalogRepository {
            FROM media_derivatives md
            WHERE md.media_asset_id = pm.media_asset_id AND md.mime_type = ma.mime_type
          ) thumb ON true
-         WHERE pm.organization_id = p.organization_id AND pm.product_id = p.id
+         WHERE pm.organization_id = p.organization_id AND pm.product_id = p.id ${media.filter}
        ) media ON true
        WHERE p.organization_id = $1 AND p.slug = $2 AND p.deleted_at IS NULL
          AND ${

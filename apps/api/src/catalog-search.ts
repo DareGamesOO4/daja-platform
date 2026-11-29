@@ -713,15 +713,14 @@ async function loadSnapshot(
   // current public cards are loaded for the selected IDs, never for every keypress.
   const [products, initialConfigs, searchSettings, priceBoundary] = await Promise.all([
     pool.query<SearchRow>(
-      `SELECT p.id, p.name, p.slug, p.description, p.features,
+      `SELECT p.id, p.name, p.slug, p.description, p.features, v.id AS variant_id, v.name AS variant_name,
       v.sku, v.mpn, v.gender, v.attributes, b.name AS brand, c.name AS category, d.slug AS department,
       COALESCE(sale.amount_minor, v.current_price_amount) AS price,
       EXISTS (SELECT 1 FROM inventory_balances ib WHERE ib.organization_id = p.organization_id
         AND ib.variant_id = v.id AND ib.quantity > 0) AS in_stock
       FROM products p
-      JOIN LATERAL (SELECT * FROM product_variants pv WHERE pv.organization_id = p.organization_id AND pv.product_id = p.id
-        AND pv.deleted_at IS NULL AND ((pv.active AND pv.published) OR ($3::boolean AND NOT (p.active AND p.published)))
-        ORDER BY (pv.active AND pv.published) DESC, pv.current_price_amount DESC, pv.id LIMIT 1) v ON true
+      JOIN product_variants v ON v.organization_id=p.organization_id AND v.product_id=p.id AND v.deleted_at IS NULL
+        AND ((v.active AND v.published) OR ($3::boolean AND NOT (p.active AND p.published)))
       JOIN departments d ON d.id = p.department_id AND d.organization_id = p.organization_id AND d.deleted_at IS NULL
       LEFT JOIN brands b ON b.id = p.brand_id AND b.organization_id = p.organization_id AND b.deleted_at IS NULL
       LEFT JOIN categories c ON c.id = p.primary_category_id AND c.organization_id = p.organization_id AND c.deleted_at IS NULL
@@ -2156,10 +2155,10 @@ async function indexedModelSuggestions(
   const hiddenCandidates = staff
     ? `
       UNION ALL
-      SELECT p.id, greatest(
-        CASE WHEN codes.name=$2 THEN 3 WHEN codes.name LIKE $2 || '%' THEN 2 WHEN codes.name LIKE '%' || $2 || '%' THEN 1 ELSE 0 END,
-        CASE WHEN codes.sku=$2 THEN 3 WHEN codes.sku LIKE $2 || '%' THEN 2 WHEN codes.sku LIKE '%' || $2 || '%' THEN 1 ELSE 0 END,
-        CASE WHEN codes.mpn=$2 THEN 3 WHEN codes.mpn LIKE $2 || '%' THEN 2 WHEN codes.mpn LIKE '%' || $2 || '%' THEN 1 ELSE 0 END
+      SELECT p.id, v.id AS variant_id, greatest(
+        CASE WHEN codes.name=$2 THEN 5 WHEN codes.name LIKE $2 || '%' THEN 3 WHEN codes.name LIKE '%' || $2 || '%' THEN 1 ELSE 0 END,
+        CASE WHEN codes.sku=$2 THEN 6 WHEN codes.sku LIKE $2 || '%' THEN 4 WHEN codes.sku LIKE '%' || $2 || '%' THEN 2 ELSE 0 END,
+        CASE WHEN codes.mpn=$2 THEN 6 WHEN codes.mpn LIKE $2 || '%' THEN 4 WHEN codes.mpn LIKE '%' || $2 || '%' THEN 2 ELSE 0 END
       ) AS priority
       FROM products p
       JOIN departments d ON d.id=p.department_id AND d.organization_id=p.organization_id AND d.deleted_at IS NULL
@@ -2174,26 +2173,31 @@ async function indexedModelSuggestions(
         AND (codes.name LIKE '%' || $2 || '%' OR codes.sku LIKE '%' || $2 || '%' OR codes.mpn LIKE '%' || $2 || '%')
   `
     : '';
-  const matches = await pool.query<{ id: string; department: string; priority: number }>(
+  const matches = await pool.query<{ id: string; variant_id: string; department: string; priority: number }>(
     `
     WITH candidates AS (
-      SELECT product_id AS id, CASE WHEN regexp_replace(lower(sku), '[^a-z0-9]', '', 'g') = $2 THEN 3
-        WHEN regexp_replace(lower(sku), '[^a-z0-9]', '', 'g') LIKE $2 || '%' THEN 2 ELSE 1 END AS priority
+      SELECT product_id AS id, id AS variant_id, CASE WHEN regexp_replace(lower(sku), '[^a-z0-9]', '', 'g') = $2 THEN 6
+        WHEN regexp_replace(lower(sku), '[^a-z0-9]', '', 'g') LIKE $2 || '%' THEN 4 ELSE 2 END AS priority
       FROM product_variants WHERE organization_id = $1 AND deleted_at IS NULL AND active AND published
         AND regexp_replace(lower(sku), '[^a-z0-9]', '', 'g') LIKE '%' || $2 || '%'
       UNION ALL
-      SELECT product_id AS id, CASE WHEN regexp_replace(lower(mpn), '[^a-z0-9]', '', 'g') = $2 THEN 3
-        WHEN regexp_replace(lower(mpn), '[^a-z0-9]', '', 'g') LIKE $2 || '%' THEN 2 ELSE 1 END AS priority
+      SELECT product_id AS id, id AS variant_id, CASE WHEN regexp_replace(lower(mpn), '[^a-z0-9]', '', 'g') = $2 THEN 6
+        WHEN regexp_replace(lower(mpn), '[^a-z0-9]', '', 'g') LIKE $2 || '%' THEN 4 ELSE 2 END AS priority
       FROM product_variants WHERE organization_id = $1 AND deleted_at IS NULL AND active AND published
         AND regexp_replace(lower(mpn), '[^a-z0-9]', '', 'g') LIKE '%' || $2 || '%'
       UNION ALL
-      SELECT id, CASE WHEN regexp_replace(lower(name), '[^a-z0-9]', '', 'g') = $2 THEN 3
-        WHEN regexp_replace(lower(name), '[^a-z0-9]', '', 'g') LIKE $2 || '%' THEN 2 ELSE 1 END AS priority
-      FROM products WHERE organization_id = $1 AND deleted_at IS NULL AND active AND published
-        AND regexp_replace(lower(name), '[^a-z0-9]', '', 'g') LIKE '%' || $2 || '%'
+      SELECT p.id, v.id AS variant_id, CASE WHEN regexp_replace(lower(p.name), '[^a-z0-9]', '', 'g') = $2 THEN 5
+        WHEN regexp_replace(lower(p.name), '[^a-z0-9]', '', 'g') LIKE $2 || '%' THEN 3 ELSE 1 END AS priority
+      FROM products p JOIN LATERAL (
+        SELECT pv.id FROM product_variants pv WHERE pv.product_id=p.id AND pv.organization_id=p.organization_id
+          AND pv.deleted_at IS NULL AND pv.active AND pv.published ORDER BY pv.current_price_amount DESC,pv.id LIMIT 1
+      ) v ON true WHERE p.organization_id = $1 AND p.deleted_at IS NULL AND p.active AND p.published
+        AND regexp_replace(lower(p.name), '[^a-z0-9]', '', 'g') LIKE '%' || $2 || '%'
       ${hiddenCandidates}
     )
-    SELECT p.id, d.slug AS department, max(candidate.priority) AS priority FROM candidates candidate
+    SELECT p.id, d.slug AS department, max(candidate.priority) AS priority,
+      (array_agg(candidate.variant_id ORDER BY candidate.priority DESC, candidate.variant_id))[1] AS variant_id
+    FROM candidates candidate
     JOIN products p ON p.id = candidate.id AND p.organization_id = $1
     JOIN departments d ON d.id = p.department_id AND d.organization_id = p.organization_id AND d.deleted_at IS NULL
     WHERE p.deleted_at IS NULL
@@ -2216,7 +2220,8 @@ async function indexedModelSuggestions(
   const ids = selected.map((row) => row.id);
   const { items } = await new CatalogRepository(pool).listPublicProducts(
     { organizationId },
-    { productIds: ids, limit: ids.length, hiddenWatches: staff }
+    { productIds: ids, variantIds: selected.map((row) => row.variant_id), limit: ids.length,
+      hiddenWatches: staff, thumbnailOnly: input.compact === 'yes' }
   );
   if (!items.length) return null;
   const priority = new Map(selected.map((row) => [row.id, row.priority]));
@@ -2423,12 +2428,14 @@ export function searchResponseBody(data: CatalogSearchResponse, compact: boolean
       groups[kind] = take(data.groups[kind], 2);
   }
   if (data.intent !== 'products') groups.attributes = take(data.groups.attributes, 1);
+  const corrections = take(data.corrections);
   const completions = take(data.completions, remaining > 2 ? 1 : 0);
   const items = take(data.items).map(card);
   const similar = take(data.similar).map((item) => ({ ...item, product: card(item.product) }));
   return {
     ...data,
     groups,
+    corrections,
     completions,
     items,
     similar,
@@ -2470,8 +2477,12 @@ async function searchSnapshot(
   let ranked: readonly RankedEntry[];
   const exact = code ? scope.filter((entry) => entry.codes.includes(code)) : [];
   if (code && (exact.length || !parsed.conditions.length)) {
+    // A shared product name may also be a sibling's exact SKU. Keep the matching
+    // variant for that product even when the results are sorted by price.
+    const exactVariants = exact.filter(({ row }) => compact(row.sku) === code || compact(row.mpn) === code);
+    const specificProducts = new Set(exactVariants.map(({ row }) => row.id));
     const candidates = exact.length
-      ? exact
+      ? [...exactVariants, ...exact.filter(({ row }) => !specificProducts.has(row.id))]
       : scope.filter((entry) => entry.codes.some((value) => value.includes(code)));
     parsed = { tests: [], terms: [code], labels: [], conditions: [], model: code };
     effective = code;

@@ -1,3 +1,4 @@
+import { recordSearchTiming } from '../catalog-search-metrics.js';
 import { performance } from 'node:perf_hooks';
 import { json, raw, urlencoded } from 'express';
 import type { NextFunction, Request, Response } from 'express';
@@ -49,7 +50,11 @@ export function configureApiApp(app: INestApplication, config: AppConfig, logger
     req.id = requestId;
     req.headers['x-request-id'] = requestId;
     res.setHeader('x-request-id', requestId);
+    const isSearch = req.method === 'GET' && /^\/api\/v1\/(?:public|staff)\/catalog\/search\/?$/i.test(req.path);
+    const searchMetric = isSearch ? (req.query.mode === 'results' ? 'results' : 'suggestions') : null;
     res.on('finish', () => {
+      const durationMs = performance.now() - startedAt;
+      if (searchMetric) recordSearchTiming(searchMetric, durationMs);
       logger.info(
         {
           requestId,
@@ -60,7 +65,7 @@ export function configureApiApp(app: INestApplication, config: AppConfig, logger
           statusCode: res.statusCode,
           responseBytes: Number(res.getHeader('Content-Length')) || undefined,
           serverTiming: res.getHeader('Server-Timing'),
-          durationMs: performance.now() - startedAt
+          durationMs
         },
         'HTTP request completed'
       );

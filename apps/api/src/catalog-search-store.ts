@@ -1,4 +1,5 @@
 import type { Pool, PoolClient } from 'pg';
+import { recordSearchTiming } from './catalog-search-metrics.js';
 import type { Logger } from '@daja/observability';
 import type { Entry, SearchRow } from './catalog-search.js';
 
@@ -90,8 +91,9 @@ async function indexBatch(pool: Pool, prepare: (row: SearchRow) => Entry) {
       await client.query('COMMIT');
       return null;
     }
-    const jobs = await client.query<{ product_id: string; lag: number }>(
-      `SELECT product_id, extract(epoch FROM now()-due_at)::float8 AS lag FROM catalog_search_work
+    const startedJobs = performance.now();
+    const jobs = await client.query<{ product_id: string; queue_ms: number }>(
+      `SELECT product_id, extract(epoch FROM statement_timestamp()-due_at)::float8 * 1000 AS queue_ms FROM catalog_search_work
        WHERE organization_id=$1 AND due_at<=now() ORDER BY due_at,product_id LIMIT 100 FOR UPDATE SKIP LOCKED`,
       [org]
     );
@@ -130,7 +132,10 @@ async function indexBatch(pool: Pool, prepare: (row: SearchRow) => Entry) {
       [org]
     );
     await client.query('COMMIT');
-    return { org, count: ids.length, lagSeconds: jobs.rows[0]?.lag ?? 0 };
+    const writeMs = performance.now() - startedJobs;
+    for (const job of jobs.rows) recordSearchTiming('indexFreshness', job.queue_ms + writeMs);
+    const lagSeconds = jobs.rows.length ? (jobs.rows[0]!.queue_ms + writeMs) / 1000 : 0;
+    return { org, count: ids.length, lagSeconds };
   } catch (error) {
     await client.query('ROLLBACK');
     throw error;

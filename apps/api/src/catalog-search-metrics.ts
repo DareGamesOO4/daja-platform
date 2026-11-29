@@ -1,0 +1,40 @@
+import { createHistogram } from 'node:perf_hooks';
+import type { Logger } from '@daja/observability';
+
+// Fixed series per API process. Histograms keep counts without retaining requests.
+const histograms = {
+  suggestions: createHistogram(),
+  results: createHistogram(),
+  indexFreshness: createHistogram()
+};
+
+export function recordSearchTiming(metric: keyof typeof histograms, ms: number) {
+  if (Number.isFinite(ms)) histograms[metric].record(Math.max(1, Math.round(ms * 1000)));
+}
+
+export function startSearchMetrics(logger: Logger) {
+  function report() {
+    for (const [metric, histogram] of Object.entries(histograms)) {
+      if (!histogram.count) continue;
+      logger.info(
+        {
+          metric,
+          count: histogram.count,
+          p50Ms: histogram.percentile(50) / 1000,
+          p95Ms: histogram.percentile(95) / 1000,
+          p99Ms: histogram.percentile(99) / 1000,
+          maxMs: histogram.max / 1000
+        },
+        'Catalog search timings'
+      );
+      histogram.reset();
+    }
+  }
+
+  const timer = setInterval(report, 60_000);
+  timer.unref();
+  return () => {
+    clearInterval(timer);
+    report();
+  };
+}
