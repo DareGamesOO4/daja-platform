@@ -5,7 +5,12 @@ import type { Logger } from '@daja/observability';
 const histograms = {
   suggestions: createHistogram(),
   results: createHistogram(),
-  indexFreshness: createHistogram()
+  indexFreshness: createHistogram(),
+  matching: createHistogram(),
+  suggestionBuild: createHistogram(),
+  cards: createHistogram(),
+  firstSuggestion: createHistogram(),
+  firstProduct: createHistogram()
 };
 
 export function recordSearchTiming(metric: keyof typeof histograms, ms: number) {

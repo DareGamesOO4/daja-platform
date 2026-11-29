@@ -1,3 +1,5 @@
+import { contractBody } from './runtime/api-contract.js';
+import { recordSearchTiming } from './catalog-search-metrics.js';
 import { scalarText } from './scalar-text.js';
 import { publicCollectionPreviews, publicLandingPages } from './catalog-page.js';
 import { performance } from 'node:perf_hooks';
@@ -134,6 +136,7 @@ import {
 import {
   invalidateCatalogSearch,
   searchPublicCatalog,
+  publicSearchPhrases,
   publicSearchQuerySchema,
   searchResponseBody
 } from './catalog-search.js';
@@ -176,6 +179,13 @@ const catalogTimestamp = z
       new Date(milliseconds).toISOString().slice(0, 23) === value.slice(0, 23)
     );
   });
+const searchTimingsSchema = z.object({
+  samples: z.array(z.object({
+    metric: z.enum(['firstSuggestion', 'firstProduct']),
+    ms: z.number().int().min(0).max(120_000)
+  }).strict()).min(1).max(24)
+}).strict();
+
 const catalogPositionSchema = z.tuple([
   uuidSchema,
   catalogTimestamp,
@@ -409,7 +419,8 @@ export class PublicCatalogController {
       this.publicContext(request).organizationId,
       parseWithSchema(publicSearchQuerySchema, query),
       undefined,
-      timings
+      timings,
+      () => response.destroyed
     );
     response.setHeader(
       'Server-Timing',
@@ -417,6 +428,21 @@ export class PublicCatalogController {
     );
     response.setHeader('Cache-Control', 'private, no-store');
     return searchResponseBody(result, query.compact === 'yes');
+  }
+
+  @Get('search-phrases')
+  @Throttle({ default: { limit: 60, ttl: 60_000 } })
+  searchPhrases(@Req() request: Request) {
+    return publicSearchPhrases(this.database.pool, this.publicContext(request).organizationId);
+  }
+
+  @Post('search-timings')
+  @contractBody(searchTimingsSchema)
+  @Throttle({ default: { limit: 30, ttl: 60_000 } })
+  searchTimings(@Body() body: unknown) {
+    const { samples } = parseWithSchema(searchTimingsSchema, body);
+    for (const sample of samples) recordSearchTiming(sample.metric, sample.ms);
+    return { ok: true };
   }
 
   @Get('exchange-rates')
@@ -2051,7 +2077,8 @@ export class StaffCatalogController {
       ctx.organizationId,
       parseWithSchema(publicSearchQuerySchema, query),
       { contributorId: this.isCatalogContributor(ctx) ? ctx.userId : undefined },
-      timings
+      timings,
+      () => response.destroyed
     );
     response.setHeader(
       'Server-Timing',

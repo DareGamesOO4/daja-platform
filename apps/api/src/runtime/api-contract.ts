@@ -72,11 +72,12 @@ export function createApiDocument(app: INestApplication): OpenAPIObject {
       .addCookieAuth('__Host-daja_staff', { type: 'apiKey', in: 'cookie' }, 'staffCookie')
       .build()
   );
-  const product = document.paths['/api/v1/public/catalog/products/{slug}']?.get;
-  const realtimeHint = product?.parameters?.find(
-    (parameter) => 'name' in parameter && parameter.name === 'realtime' && parameter.in === 'query'
-  );
-  if (realtimeHint && 'required' in realtimeHint) realtimeHint.required = false;
+  for (const path of ['/api/v1/public/catalog/products/{slug}', '/api/v1/staff/catalog/products/{slug}']) {
+    for (const parameter of document.paths[path]?.get?.parameters ?? []) {
+      if ('in' in parameter && parameter.in === 'query' && ['variant', 'realtime'].includes(parameter.name))
+        parameter.required = false;
+    }
+  }
   const checkoutHeaders: ParameterObject[] = [
     { name: 'Idempotency-Key', in: 'header', required: true, schema: uuid },
     {

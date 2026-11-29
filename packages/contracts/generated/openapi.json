@@ -2484,6 +2484,50 @@
         "tags": ["PublicCatalog"]
       }
     },
+    "/api/v1/public/catalog/search-phrases": {
+      "get": {
+        "operationId": "PublicCatalogController_searchPhrases",
+        "parameters": [],
+        "responses": { "200": { "description": "" } },
+        "tags": ["PublicCatalog"]
+      }
+    },
+    "/api/v1/public/catalog/search-timings": {
+      "post": {
+        "operationId": "PublicCatalogController_searchTimings",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "samples": {
+                    "minItems": 1,
+                    "maxItems": 24,
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "metric": { "type": "string", "enum": ["firstSuggestion", "firstProduct"] },
+                        "ms": { "type": "integer", "minimum": 0, "maximum": 120000 }
+                      },
+                      "required": ["metric", "ms"],
+                      "additionalProperties": false
+                    }
+                  }
+                },
+                "required": ["samples"],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": { "201": { "description": "" } },
+        "tags": ["PublicCatalog"]
+      }
+    },
     "/api/v1/public/catalog/exchange-rates": {
       "get": {
         "operationId": "PublicCatalogController_exchangeRates",
@@ -2581,7 +2625,8 @@
         "operationId": "PublicCatalogController_productBySlug",
         "parameters": [
           { "name": "slug", "required": true, "in": "path", "schema": { "type": "string" } },
-          { "name": "realtime", "required": false, "in": "query", "schema": { "type": "string" } }
+          { "name": "realtime", "required": false, "in": "query", "schema": { "type": "string" } },
+          { "name": "variant", "required": false, "in": "query", "schema": { "type": "string" } }
         ],
         "responses": { "200": { "description": "" } },
         "tags": ["PublicCatalog"]
@@ -2837,7 +2882,8 @@
       "get": {
         "operationId": "StaffCatalogController_staffCatalogWatch",
         "parameters": [
-          { "name": "slug", "required": true, "in": "path", "schema": { "type": "string" } }
+          { "name": "slug", "required": true, "in": "path", "schema": { "type": "string" } },
+          { "name": "variant", "required": false, "in": "query", "schema": { "type": "string" } }
         ],
         "responses": { "200": { "description": "" } },
         "tags": ["StaffCatalog"]

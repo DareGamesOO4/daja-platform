@@ -1,5 +1,5 @@
 /** Customer notices, source version shared with the storefront. Business facts confirmed 2026-11-23. */
-export const LEGAL_POLICY_VERSION = '2026-11-29-search-preferences-v2';
+export const LEGAL_POLICY_VERSION = '2026-11-29-search-performance-v3';
 export type LegalDocumentKind = 'privacy' | 'cookies' | 'terms' | 'withdrawal';
 export interface LegalDocument {
   kind: LegalDocumentKind;
@@ -32,7 +32,7 @@ export const LEGAL_DOCUMENTS: LegalDocument[] = [
       },
       {
         title: 'Pretraga i lokalna istorija',
-        body: ['Upit prosleđujemo našem serveru da bismo prikazali predloge i rezultate. Uz vaš pristanak na lokalno pamćenje, lista nedavnih potvrđenih upita ostaje samo u ovom pregledaču. Listu ne povezujemo sa nalogom, analitikom ili oglasima. Pretraga i kupovina rade i kada odbijete ovu opciju.']
+        body: ['Upit prosleđujemo našem serveru da bismo prikazali predloge i rezultate. Uz vaš pristanak na lokalno pamćenje, lista nedavnih potvrđenih upita ostaje samo u ovom pregledaču. Listu ne povezujemo sa nalogom, analitikom ili oglasima. Pretraga i kupovina rade i kada odbijete ovu opciju. Uz zaseban pristanak na analitiku, DAJA prima trajanje od unosa do prikaza predloga i artikala. Ova merenja sadrže samo vrstu prikaza i vreme u milisekundama.']
       },
       {
         title: 'Nalog i bezbedna prijava',
@@ -154,7 +154,7 @@ export const LEGAL_DOCUMENTS: LegalDocument[] = [
         body: [
           'Google Maps i Places učitavamo tek kada dozvolite Google usluge. Google tada može primiti IP adresu, podatke uređaja i adresu koju unosite, a zapisi na njegovim domenima zavise od usluge i prijavljenosti na Google nalog. Ručno unošenje adrese ostaje dostupno. Google prijava i Firebase SMS/reCAPTCHA pokreću se zasebno, na vaš zahtev za taj način prijave. Firebase prijava na našem sajtu koristi memoriju trenutne stranice, bez trajnog Firebase naloga u localStorage.',
           'Google može postaviti bezbednosni kolačić _GRECAPTCHA kada pokrenete reCAPTCHA proveru. Njegov rok zavisi od odgovora usluge i može se videti u pregledaču; ne određujemo ga mi. Google za NID navodi 6 meseci od poslednjeg korišćenja, za _Secure-ENID 13 meseci, a za bezbednosne SID i HSID 2 godine. To su primeri Google zapisa, a ne tvrdnja da se svi postavljaju svakom posetiocu. Ove servise ne pokrećemo samim otvaranjem kataloga. Izvor i objašnjenja su policies.google.com/technologies/cookies i policies.google.com/privacy.',
-          'Cloudflare može postaviti zaštitni cf_clearance pri bezbednosnoj proveri. Za našu zonu vreme prolaska izazova podešeno je na 30 minuta; Cloudflare može obnavljati vrednost u okviru svoje zaštite. Ako je primenjena bot zaštita koja koristi __cf_bm, on ističe nakon 30 minuta neaktivnosti. To su uslovni zaštitni zapisi, a ne tvrdnja da ih svaki posetilac dobija. Automatsko ubacivanje Cloudflare Web Analytics skripte je isključeno; naša skripta se uključuje tek uz analitički pristanak i ne koristi klasične analitičke kolačiće.'
+          'Cloudflare može postaviti zaštitni cf_clearance pri bezbednosnoj proveri. Za našu zonu vreme prolaska izazova podešeno je na 30 minuta; Cloudflare može obnavljati vrednost u okviru svoje zaštite. Ako je primenjena bot zaštita koja koristi __cf_bm, on ističe nakon 30 minuta neaktivnosti. To su uslovni zaštitni zapisi, a ne tvrdnja da ih svaki posetilac dobija. Automatsko ubacivanje Cloudflare Web Analytics skripte je isključeno; naša skripta se uključuje tek uz analitički pristanak i ne koristi klasične analitičke kolačiće. Isti analitički izbor uključuje DAJA merenje brzine pretrage. Za ovo merenje se ne postavlja dodatni kolačić.'
         ]
       },
       {

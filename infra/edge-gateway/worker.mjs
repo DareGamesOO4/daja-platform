@@ -69,6 +69,10 @@ export async function proxyApi(request, env, browser = false) {
   target.pathname = url.pathname;
   target.search = url.search;
   const controller = new AbortController();
+  const searchSignal = /^\/api\/v1\/(?:public|staff)\/catalog\/search\/?$/.test(url.pathname) ? request.signal : undefined;
+  const abortSearch = () => controller.abort();
+  if (searchSignal?.aborted) abortSearch();
+  else searchSignal?.addEventListener('abort', abortSearch, { once: true });
   const timer = setTimeout(() => controller.abort(), 120_000);
   try {
     const upstream = await fetch(target, {
@@ -91,6 +95,7 @@ export async function proxyApi(request, env, browser = false) {
   } catch {
     return failure(503, 'UPSTREAM_UNAVAILABLE', 'Service temporarily unavailable', requestId);
   } finally {
+    searchSignal?.removeEventListener('abort', abortSearch);
     clearTimeout(timer);
   }
 }
