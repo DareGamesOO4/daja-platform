@@ -1,4 +1,3 @@
-import { createHash } from 'node:crypto';
 import { Inject, Injectable } from '@nestjs/common';
 import type pg from 'pg';
 import type { CustomerPrincipal, Database } from '@daja/database';
@@ -410,7 +409,6 @@ export class PromotionsService {
       customer: CustomerPrincipal | null;
       code: string | null | undefined;
       items: Array<Record<string, unknown>>;
-      welcomeToken?: string | undefined;
       checkoutEmail?: string | undefined;
       shippingMethod?: 'courier' | 'pickup' | undefined;
       paymentMethod?: 'cod' | 'pickup' | undefined;
@@ -447,28 +445,20 @@ export class PromotionsService {
 
     let welcomeEmail: string | undefined;
     if (code === KOD_DOBRODOSLICE) {
-      const tokenHash =
-        input.welcomeToken && /^[a-zA-Z0-9_-]{24,160}$/.test(input.welcomeToken)
-          ? createHash('sha256').update(input.welcomeToken).digest('hex')
-          : null;
-      const accountEmail = input.customer?.emailVerified
-        ? input.customer.email?.trim().toLowerCase()
-        : null;
+      const accountEmail =
+        input.customer?.emailVerified && input.customer.email?.trim().toLowerCase();
+      if (!accountEmail) {
+        throw new ValidationFailedError(
+          'Prijavite se na nalog sa potvrđenom email adresom da biste iskoristili kupon dobrodošlice.'
+        );
+      }
       const verified = await client.query<{ normalized_email: string }>(
         `SELECT normalized_email FROM newsletter_subscribers
-         WHERE organization_id = $1 AND active AND revoked_at IS NULL
+         WHERE organization_id = $1 AND normalized_email = $2 AND active AND revoked_at IS NULL
            AND last_confirmation_hash IS NOT NULL AND confirmed_at IS NOT NULL
-           AND ((last_confirmation_hash = $2 AND confirmed_at > now() - interval '30 days')
-                OR normalized_email = $3)
-           AND ($4::text IS NULL OR normalized_email = $4)
-         ORDER BY (normalized_email = $3) DESC NULLS LAST LIMIT 1
+           AND ($3::text IS NULL OR normalized_email = $3)
          ${lockPromotion ? 'FOR SHARE' : ''}`,
-        [
-          input.organizationId,
-          tokenHash,
-          accountEmail ?? null,
-          input.checkoutEmail?.trim().toLowerCase() ?? null
-        ]
+        [input.organizationId, accountEmail, input.checkoutEmail?.trim().toLowerCase() ?? null]
       );
       welcomeEmail = verified.rows[0]?.normalized_email;
       if (!welcomeEmail) {
@@ -612,7 +602,7 @@ export class PromotionsService {
     client: Queryable,
     welcomeEmail?: string
   ) {
-    if (promotion.login_requirement === 'authenticated' && !customer && !welcomeEmail) {
+    if (promotion.login_requirement === 'authenticated' && !customer) {
       throw new ValidationFailedError('Prijavite se da biste koristili ovaj promo kod.');
     }
     if (promotion.login_requirement === 'guest' && customer) {
@@ -646,7 +636,7 @@ export class PromotionsService {
       promotion.max_customer_order_count !== null ||
       promotion.min_customer_lifetime_spend !== null;
     if (!customerRuleRequired) return;
-    if (!customer && !welcomeEmail)
+    if (!customer)
       throw new ValidationFailedError('Prijavite se da biste koristili ovaj promo kod.');
 
     const status = await client.query<{
@@ -659,11 +649,6 @@ export class PromotionsService {
          SELECT id, normalized_email, email_verified FROM customers
          WHERE organization_id = $1 AND id = $2 AND deleted_at IS NULL
          FOR UPDATE
-       ), contact AS (
-         SELECT id, COALESCE($3, normalized_email) AS normalized_email,
-           ($3::text IS NOT NULL OR email_verified) AS email_verified FROM account
-         UNION ALL
-         SELECT NULL::uuid, $3, true WHERE $3 IS NOT NULL AND $2::uuid IS NULL
        )
        SELECT c.email_verified,
               EXISTS (
@@ -684,8 +669,8 @@ export class PromotionsService {
                   AND customer_orders.deleted_at IS NULL
                   AND (customer_orders.customer_id = c.id OR lower(customer_orders.customer_email) = c.normalized_email)
               )::text AS lifetime_spend
-       FROM contact c`,
-      [promotion.organization_id, customer?.customerId ?? null, welcomeEmail ?? null]
+       FROM account c`,
+      [promotion.organization_id, customer.customerId]
     );
     const customerStatus = status.rows[0];
     if (!customerStatus) throw new ValidationFailedError('Korisnički nalog nije dostupan.');

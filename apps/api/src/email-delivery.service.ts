@@ -15,7 +15,14 @@ export class EmailDeliveryService {
   // Queue persistence does not require credentials for the separate sender process.
   async send(input: TransactionalEmail, client: DbClient = this.database.pool): Promise<void> {
     const organizationId = input.organizationId || this.config.PUBLIC_ORGANIZATION_ID;
-    if (['novosti-potvrda', 'potvrda-email-adrese', 'promena-lozinke'].includes(input.tag)) {
+    if (
+      [
+        'customer-login-code',
+        'novosti-potvrda',
+        'potvrda-email-adrese',
+        'promena-lozinke'
+      ].includes(input.tag)
+    ) {
       await client.query(
         `UPDATE email_deliveries SET status = 'expired', payload = '{}'::jsonb,
           last_error = 'Superseded by a newer link' WHERE recipient = ANY($1::text[])

@@ -23,12 +23,6 @@ export const BROWSER_COOKIES = {
   phone: '__Host-daja_phone'
 } as const;
 
-export const WELCOME_COOKIE = '__Host-daja_welcome';
-
-export function storeWelcomeVerification(response: Response, token: string): void {
-  setCookie(response, WELCOME_COOKIE, token, 30 * 86400);
-}
-
 export function cookieValue(header: string | undefined, name: string): string | undefined {
   if (!header || header.length > 16_384) return undefined;
   const values = header

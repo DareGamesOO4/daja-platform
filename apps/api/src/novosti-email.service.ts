@@ -18,6 +18,37 @@ export class NovostiEmailService {
     private readonly delivery: EmailDeliveryService
   ) {}
 
+  async sendLoginCode(
+    input: EmailLinkProof & { recipient: string; code: string },
+    client?: DbClient
+  ) {
+    const note =
+      'Kod važi 10 minuta i može se iskoristiti jednom. Ako niste tražili prijavu, zanemarite poruku.';
+    await this.posaljiEmail(
+      {
+        recipient: input.recipient,
+        fromEmail: dajaShopSender(this.config.SES_ACCOUNT_FROM_EMAIL || this.config.SES_FROM_EMAIL),
+        subject: 'Vaš kod za prijavu na DajaShop',
+        text: 'Vaš kod za prijavu: ' + input.code + '\n\n' + note,
+        html: brandedEmail({
+          siteUrl: this.config.STOREFRONT_PUBLIC_BASE_URL,
+          eyebrow: 'VAŠ DAJASHOP NALOG',
+          title: 'Kod za prijavu',
+          content:
+            '<p>Unesite ovaj kod na stranici za prijavu.</p><p style="font-size:28px;font-weight:bold;letter-spacing:4px">' +
+            escapeHtml(input.code) +
+            '</p><p>' +
+            note +
+            '</p>'
+        }),
+        tag: 'customer-login-code',
+        linkTokenHash: input.tokenHash,
+        expiresAt: input.expiresAt
+      },
+      client
+    );
+  }
+
   async posaljiPotvrduEmailAdrese(
     input: {
       recipient: string;
@@ -83,6 +114,7 @@ export class NovostiEmailService {
       confirmationUrl: string;
       odjavaUrl: string;
       kodDobrodoslice?: string;
+      accountSignup?: boolean;
       newsletterSubscriberId: string;
     },
     client?: DbClient
@@ -190,13 +222,20 @@ function htmlPromenaLozinke(input: {
 }
 
 interface WelcomeEmailContent {
+  accountSignup?: boolean;
   kodDobrodoslice?: string;
   shopUrl: string;
   odjavaUrl: string;
   confirmationUrl: string;
 }
 
-function verificationInstruction(hasCode: boolean) {
+function verificationInstruction(hasCode: boolean, accountSignup?: boolean) {
+  if (accountSignup)
+    return (
+      'Kliknite na „Verifikuj email“ da potvrdite adresu i prijavite se na svoj DajaShop nalog.' +
+      (hasCode ? ' Time aktivirate kupon za prvu porudžbinu.' : '') +
+      ' Link važi 24 sata. Za sledeću prijavu dobićete kod emailom, a možete dodati i lozinku.'
+    );
   return hasCode
     ? 'Da biste aktivirali kupon, kliknite na dugme „Verifikuj email“. Link važi 24 sata.'
     : 'Da biste potvrdili svoju email adresu, kliknite na dugme „Verifikuj email“. Link važi 24 sata.';
@@ -207,7 +246,7 @@ function tekstDobrodoslice(input: WelcomeEmailContent): string {
     ? [
         'Kako se koristi:',
         '1. Otvorite ' + input.shopUrl + ' i dodajte artikle u korpu.',
-        '2. Prilikom kupovine koristite istu adresu koju ste potvrdili za kupon. Otvorite korpu u pregledaču u kojem ste potvrdili email.',
+        '2. Prijavite se na DajaShop nalog sa potvrđenom email adresom i koristite tu adresu za porudžbinu.',
         '3. Kod se može automatski primeniti pri otvaranju korpe. Ako se ne prikaže, unesite ga ručno u polje „Kod”.',
         '4. Uslovi koda se proveravaju ponovo pri završetku porudžbine.',
         ''
@@ -219,7 +258,7 @@ function tekstDobrodoslice(input: WelcomeEmailContent): string {
     'Hvala što želite da ostanemo u kontaktu.',
     '',
     ...(input.kodDobrodoslice ? ['Vaš kod za prvu porudžbinu: ' + input.kodDobrodoslice, ''] : []),
-    verificationInstruction(Boolean(input.kodDobrodoslice)),
+    verificationInstruction(Boolean(input.kodDobrodoslice), input.accountSignup),
     'Verifikuj email: ' + input.confirmationUrl,
     '',
     ...uputstvoZaKod,
@@ -234,10 +273,10 @@ function htmlDobrodoslice(input: WelcomeEmailContent): string {
   const odjavaUrl = escapeHtml(input.odjavaUrl);
   const verifikacija =
     '<p class="welcome-copy" style="margin:16px 0;color:#52525b;font-size:15px;line-height:1.6">' +
-    verificationInstruction(Boolean(input.kodDobrodoslice)) +
-    '</p><p style="margin:0 0 16px"><a class="welcome-button" href="' +
+    verificationInstruction(Boolean(input.kodDobrodoslice), input.accountSignup) +
+    '</p><table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="width:100%;margin:0 0 16px"><tr><td bgcolor="#18181b" align="center"><a class="welcome-button" href="' +
     escapeHtml(input.confirmationUrl) +
-    '" style="display:inline-block;background:#18181b;color:#ffffff;padding:13px 18px;text-decoration:none;font-size:14px;font-weight:700">Verifikuj email</a></p>';
+    '" style="display:block;text-align:center;background:#18181b;color:#ffffff;padding:15px 12px;text-decoration:none;font-size:15px;font-weight:700">Verifikuj email</a></td></tr></table>';
   const deoSaKodom = input.kodDobrodoslice
     ? '<p class="welcome-copy" style="margin:0;color:#52525b;font-size:16px;line-height:1.6">Za prvu porudžbinu pripremili smo vam kod dobrodošlice.</p>' +
       '<table class="welcome-code-card" role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" bgcolor="#f4f4f5" style="width:100%;margin:24px 0;background-color:#f4f4f5;border:1px solid #e4e4e7"><tr><td align="center" bgcolor="#f4f4f5" style="padding:20px;background-color:#f4f4f5">' +
@@ -252,7 +291,7 @@ function htmlDobrodoslice(input: WelcomeEmailContent): string {
       korakHtml('1', 'Dodajte željene artikle u korpu.') +
       korakHtml(
         '2',
-        'Prilikom kupovine koristite istu adresu koju ste potvrdili za kupon. Otvorite korpu u pregledaču u kojem ste potvrdili email.'
+        'Prijavite se na DajaShop nalog sa potvrđenom email adresom i koristite tu adresu za porudžbinu.'
       ) +
       korakHtml(
         '3',

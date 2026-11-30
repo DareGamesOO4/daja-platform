@@ -26,6 +26,7 @@ const firebaseEmailTags = [
   'order-status-update',
   'potvrda-email-adrese',
   'promena-lozinke',
+  'customer-login-code',
   ...storefrontVerificationTags
 ];
 
@@ -113,7 +114,14 @@ export class EmailWorker {
     ) {
       return this.config.SES_ORDER_FROM_EMAIL || this.config.SES_FROM_EMAIL;
     }
-    if (['potvrda-email-adrese', 'promena-lozinke', 'contact-message'].includes(input.tag)) {
+    if (
+      [
+        'customer-login-code',
+        'potvrda-email-adrese',
+        'promena-lozinke',
+        'contact-message'
+      ].includes(input.tag)
+    ) {
       return this.config.SES_ACCOUNT_FROM_EMAIL || this.config.SES_FROM_EMAIL;
     }
     return this.config.SES_FROM_EMAIL;
@@ -235,6 +243,13 @@ export class EmailWorker {
         await this.database.pool.query(
           `DELETE FROM email_feedback_events WHERE created_at < now() - interval '90 days'`
         );
+        await this.database.pool
+          .query(`UPDATE newsletter_subscribers SET signup_first_name=NULL, signup_last_name=NULL,
+          signup_browser_hash=NULL, signup_customer_id=NULL, confirmation_token_hash=NULL, confirmation_expires_at=NULL
+          WHERE signup_first_name IS NOT NULL AND confirmation_expires_at <= now()`);
+        await this.database.pool.query(
+          'DELETE FROM customer_email_login_codes WHERE expires_at <= now()'
+        );
         this.maintenanceAt = Date.now() + 60_000;
       }
       const fallback = this.hasFirebaseFallback();
@@ -323,7 +338,11 @@ export class EmailWorker {
           locked_until = NULL, last_error = NULL, payload = '{}'::jsonb WHERE id = $1 RETURNING sent_at)
          UPDATE policy_notification_deliveries SET status='sent', sent_at=accepted.sent_at, last_error=NULL
          FROM accepted WHERE id=$3::uuid`,
-        [row.id, Number.isFinite(acceptedAt) ? new Date(acceptedAt) : null, input.policyDeliveryId ?? null]
+        [
+          row.id,
+          Number.isFinite(acceptedAt) ? new Date(acceptedAt) : null,
+          input.policyDeliveryId ?? null
+        ]
       );
       this.logger.info({ deliveryId: row.id, tag: input.tag }, 'Email accepted by Firebase SMTP');
     } catch (error) {
@@ -549,7 +568,8 @@ export class EmailWorker {
                 await client.query(
                   `WITH revoked AS (
                   UPDATE newsletter_subscribers SET active = false, revoked_at = now(),
-                    confirmation_token_hash = NULL, confirmation_expires_at = NULL, updated_at = now()
+                    confirmation_token_hash = NULL, confirmation_expires_at = NULL, last_confirmation_hash = NULL,
+                    signup_first_name = NULL, signup_last_name = NULL, signup_browser_hash = NULL, signup_customer_id = NULL, updated_at = now()
                   WHERE normalized_email = $1 AND (active OR confirmation_token_hash IS NOT NULL)
                   RETURNING id, organization_id
                 ) INSERT INTO marketing_consent_events (organization_id, subject_email_hash,

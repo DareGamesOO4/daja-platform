@@ -33,6 +33,7 @@ export async function enqueueEmail(client: DbClient, input: QueuedEmail): Promis
   }
   const securityLink = [
     'novosti-potvrda',
+    'customer-login-code',
     'potvrda-email-adrese',
     'promena-lozinke',
     'product-alert-confirmation'

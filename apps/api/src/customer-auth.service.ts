@@ -1,4 +1,4 @@
-import { randomBytes, randomUUID } from 'node:crypto';
+import { createHmac, randomBytes, randomInt, randomUUID, timingSafeEqual } from 'node:crypto';
 import type pg from 'pg';
 import { Inject, Injectable } from '@nestjs/common';
 import { argon2id, hash, verify } from './password-work.js';
@@ -250,6 +250,149 @@ export class CustomerAuthService {
     });
   }
 
+  async completeWelcomeSignup(
+    client: pg.PoolClient,
+    organizationId: string,
+    subscriber: {
+      email: string;
+      signup_first_name: string | null;
+      signup_last_name: string | null;
+      signup_customer_id: string | null;
+    },
+    signedIn: CustomerPrincipal | null
+  ) {
+    const { email, signup_first_name: firstName, signup_last_name: lastName } = subscriber;
+    if (!firstName || !lastName) throw new InvalidTokenError();
+    let id = subscriber.signup_customer_id;
+    if (!id) {
+      const inserted = await client.query<{ id: string }>(
+        `INSERT INTO customers (organization_id, email, display_name, first_name, last_name, email_verified)
+         VALUES ($1,$2,$3,$4,$5,true) ON CONFLICT DO NOTHING RETURNING id`,
+        [organizationId, email, firstName + ' ' + lastName, firstName, lastName]
+      );
+      id = inserted.rows[0]?.id ?? null;
+    }
+    const existing = await client.query<{ id: string; email_verified: boolean }>(
+      `SELECT id, email_verified FROM customers WHERE organization_id=$1 AND normalized_email=lower($2)
+       AND active AND deleted_at IS NULL FOR UPDATE`,
+      [organizationId, email]
+    );
+    const account = existing.rows[0];
+    if (!account || (id && account.id !== id)) {
+      throw new ValidationFailedError(
+        'Nalog više nije dostupan. Zatražite novi link ili kontaktirajte podršku.'
+      );
+    }
+    if (!account.email_verified || !id) {
+      // An unverified address or a record created after the invitation is not enough to claim an existing account.
+      if (signedIn?.customerId !== account.id || signedIn.organizationId !== organizationId)
+        return null;
+      const repo = new StorefrontRepository(client);
+      await this.lockAuthenticatedCustomer(repo, signedIn);
+      if (!account.email_verified) {
+        if (signedIn.googleLinked) {
+          if (signedIn.authMethod !== 'google') return null;
+          await repo.invalidateUnverifiedCustomerCredentials(organizationId, account.id);
+        }
+        await client.query(
+          'UPDATE customers SET email_verified=true, updated_at=now(), version=version+1 WHERE id=$1',
+          [account.id]
+        );
+      }
+    }
+    return this.completeEmailLogin(client, organizationId, account.id);
+  }
+
+  private emailCodeVerifier(nonce: string, code: string) {
+    return createHmac('sha256', this.config.JWT_ACCESS_SECRET)
+      .update('customer-email-login:' + nonce + ':' + code)
+      .digest('hex');
+  }
+
+  async requestEmailCode(organizationId: string, address: string) {
+    const email = address.trim().toLowerCase();
+    await consumeLoginAttempt(this.config, 'email-send:' + organizationId + ':' + sha256Hex(email));
+    await new TransactionManager(this.database.pool, this.logger).run(async (client) => {
+      const code = randomInt(1_000_000).toString().padStart(6, '0');
+      const nonce = randomBytes(32).toString('hex');
+      const expiresAt = new Date(Date.now() + 10 * 60_000);
+      const saved = await client.query(
+        `INSERT INTO customer_email_login_codes (customer_id,email,verifier,delivery_hash,expires_at)
+         SELECT id,$2,$3,$4,$5 FROM customers WHERE organization_id=$1 AND normalized_email=$2
+           AND active AND email_verified AND deleted_at IS NULL
+         ON CONFLICT (customer_id) DO UPDATE SET email=EXCLUDED.email, verifier=EXCLUDED.verifier,
+           delivery_hash=EXCLUDED.delivery_hash, issued_at=now(), expires_at=EXCLUDED.expires_at, attempts=0
+         WHERE customer_email_login_codes.issued_at <= now() - interval '1 minute' RETURNING customer_id`,
+        [organizationId, email, this.emailCodeVerifier(nonce, code), nonce, expiresAt]
+      );
+      if (saved.rowCount)
+        await this.email.sendLoginCode(
+          { recipient: email, code, tokenHash: nonce, expiresAt },
+          client
+        );
+    });
+    return { status: 'queued' };
+  }
+
+  async verifyEmailCode(organizationId: string, address: string, code: string) {
+    const email = address.trim().toLowerCase();
+    const session = await new TransactionManager(this.database.pool, this.logger).run(
+      async (client) => {
+        const found = await client.query<{
+          customer_id: string;
+          verifier: string;
+          delivery_hash: string;
+        }>(
+          `SELECT t.customer_id, t.verifier, t.delivery_hash FROM customer_email_login_codes t
+         JOIN customers c ON c.id=t.customer_id WHERE c.organization_id=$1 AND c.normalized_email=$2
+         AND t.email=$2 AND c.active AND c.email_verified AND c.deleted_at IS NULL
+         AND t.expires_at>now() AND t.attempts<5 FOR UPDATE OF c,t`,
+          [organizationId, email]
+        );
+        const row = found.rows[0];
+        if (!row) return null;
+        if (
+          !timingSafeEqual(
+            Buffer.from(row.verifier, 'hex'),
+            Buffer.from(this.emailCodeVerifier(row.delivery_hash, code), 'hex')
+          )
+        ) {
+          await client.query(
+            'UPDATE customer_email_login_codes SET attempts=attempts+1 WHERE customer_id=$1',
+            [row.customer_id]
+          );
+          return null;
+        }
+        await client.query('DELETE FROM customer_email_login_codes WHERE customer_id=$1', [
+          row.customer_id
+        ]);
+        return this.completeEmailLogin(client, organizationId, row.customer_id);
+      }
+    );
+    if (!session)
+      throw new ValidationFailedError('Kod nije ispravan ili je istekao. Zatražite novi kod.');
+    return session;
+  }
+
+  private async completeEmailLogin(
+    client: pg.PoolClient,
+    organizationId: string,
+    customerId: string
+  ) {
+    const repo = new StorefrontRepository(client);
+    const session = await this.createSession(repo, organizationId, customerId, 'email');
+    const principal = await repo.buildCustomerPrincipal({
+      organizationId,
+      customerId,
+      sessionFamilyId: session.familyId,
+      sessionId: session.id
+    });
+    return {
+      user: serializeCustomerPrincipal({ ...principal, authMethod: 'email' }),
+      ...this.issueTokenPair(principal, session.refreshToken)
+    };
+  }
+
   async login(input: { organizationId: string; identity: string; password: string }) {
     return new TransactionManager(this.database.pool, this.logger).run(async (client) => {
       const repo = new StorefrontRepository(client);
@@ -379,9 +522,24 @@ export class CustomerAuthService {
       });
 
       if (!passwordIdentity) {
-        throw new ValidationFailedError('Potvrdite SMS kod pre dodavanja lozinke.');
-      }
-      if (
+        if (
+          input.customer.authMethod !== 'email' ||
+          !input.customer.emailVerified ||
+          input.customer.googleLinked
+        ) {
+          throw new ValidationFailedError('Potvrdite svoj identitet pre dodavanja lozinke.');
+        }
+        this.assertPasswordSetupAllowed(input.customer);
+        if (
+          input.newPassword.length < 8 ||
+          !/[A-Z]/.test(input.newPassword) ||
+          !/\d/.test(input.newPassword)
+        ) {
+          throw new ValidationFailedError(
+            'Lozinka mora imati najmanje 8 karaktera, veliko slovo i broj.'
+          );
+        }
+      } else if (
         !input.currentPassword ||
         !(await verify(passwordIdentity.passwordHash, input.currentPassword))
       ) {
@@ -849,7 +1007,7 @@ export class CustomerAuthService {
     repo: StorefrontRepository,
     organizationId: string,
     customerId: string,
-    authMethod: 'google' | 'password' | 'phone' | 'passkey' = 'password'
+    authMethod: NonNullable<CustomerPrincipal['authMethod']> = 'password'
   ): Promise<{ id: string; familyId: string; refreshToken: string }> {
     const familyId = randomUUID();
     const refreshJti = randomUUID();
@@ -999,7 +1157,11 @@ function googleDisplayName(profile: GoogleProfile): string {
 }
 
 function customerAuthMethod(value: unknown): CustomerPrincipal['authMethod'] {
-  return value === 'google' || value === 'password' || value === 'phone' || value === 'passkey'
+  return value === 'email' ||
+    value === 'google' ||
+    value === 'password' ||
+    value === 'phone' ||
+    value === 'passkey'
     ? value
     : undefined;
 }
@@ -1015,6 +1177,8 @@ export function serializeCustomerPrincipal(principal: CustomerPrincipal) {
     displayName: principal.displayName,
     active: principal.active,
     hasPassword: principal.hasPassword,
+    emailLogin:
+      principal.authMethod === 'email' && principal.emailVerified && !principal.googleLinked,
     googleLinked: principal.googleLinked,
     passkeyCount: principal.passkeyCount ?? 0,
     organizationId: principal.organizationId

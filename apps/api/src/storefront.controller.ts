@@ -40,10 +40,7 @@ import {
   clearBrowserPhone,
   browserSessionStatus,
   storeBrowserTokens,
-  validateBrowserOAuth,
-  cookieValue,
-  storeWelcomeVerification,
-  WELCOME_COOKIE
+  validateBrowserOAuth
 } from './runtime/browser-session.js';
 import { parseWithSchema, uuidSchema } from '@daja/validation';
 import { CustomerAuthService, serializeCustomerPrincipal } from './customer-auth.service.js';
@@ -347,6 +344,23 @@ export class CustomerAuthController {
   register(@Body() body: unknown) {
     const input = parseWithSchema(registerSchema, body);
     return this.auth.register({ organizationId: publicOrganizationId(this.config), ...input });
+  }
+
+  @Post('email-code/request')
+  @Throttle({ default: { limit: 5, ttl: 60_000 } })
+  requestEmailCode(@Body() body: unknown) {
+    const { email } = parseWithSchema(passwordResetRequestSchema, body);
+    return this.auth.requestEmailCode(publicOrganizationId(this.config), email);
+  }
+
+  @Post('email-code/verify')
+  @Throttle({ default: { limit: 10, ttl: 60_000 } })
+  verifyEmailCode(@Body() body: unknown) {
+    const { email, code } = parseWithSchema(
+      passwordResetRequestSchema.extend({ code: z.string().regex(/^\d{6}$/) }),
+      body
+    );
+    return this.auth.verifyEmailCode(publicOrganizationId(this.config), email, code);
   }
 
   @Post('login')
@@ -885,13 +899,7 @@ export class StorefrontOrdersController {
     const input = parseWithSchema(orderSchema, body);
     const organizationId = publicOrganizationId(this.config);
     const order = await new TransactionManager(this.database.pool, this.logger).run((client) =>
-      this.placeOrder(
-        client,
-        organizationId,
-        customer,
-        input,
-        cookieValue(request.headers.cookie, WELCOME_COOKIE)
-      )
+      this.placeOrder(client, organizationId, customer, input)
     );
     this.publishOrderCreated(organizationId, order);
     return this.orderReceipt(order, organizationId, !customer);
@@ -932,13 +940,7 @@ export class StorefrontOrdersController {
             throw new AppError('CHECKOUT_ATTEMPT_UNAVAILABLE', 'Checkout attempt not ready', 409);
           return { ...receipt, created: false };
         }
-        const order = await this.placeOrder(
-          client,
-          organizationId,
-          customer,
-          input,
-          cookieValue(request.headers.cookie, WELCOME_COOKIE)
-        );
+        const order = await this.placeOrder(client, organizationId, customer, input);
         await attempt.finish(order.docId);
         return { order, guest: !customer, created: true };
       }
@@ -1029,8 +1031,7 @@ export class StorefrontOrdersController {
     client: DbClient,
     organizationId: string,
     customer: CustomerPrincipal | null,
-    input: z.infer<typeof orderSchema>,
-    welcomeToken: string | undefined
+    input: z.infer<typeof orderSchema>
   ) {
     if (input.termsVersion && input.termsVersion !== LEGAL_POLICY_VERSION) {
       throw new AppError(
@@ -1073,7 +1074,6 @@ export class StorefrontOrdersController {
         customer,
         code: input.promoCode,
         items: cart.items,
-        welcomeToken,
         checkoutEmail: typeof input.customer.email === 'string' ? input.customer.email : '',
         shippingMethod: input.shippingMethod,
         paymentMethod: input.paymentMethod
@@ -1219,7 +1219,6 @@ export class StorefrontOrdersController {
         customer,
         code: input.code,
         items: input.items,
-        welcomeToken: cookieValue(request.headers.cookie, WELCOME_COOKIE),
         shippingMethod: input.shippingMethod,
         paymentMethod: input.paymentMethod
       });
@@ -1634,6 +1633,71 @@ export class StorefrontContentController {
     };
   }
 
+  @Post('newsletter/welcome-account')
+  @Throttle({ default: { limit: 3, ttl: 60_000 } })
+  async requestWelcomeAccount(@Body() body: unknown) {
+    const input = parseWithSchema(
+      passwordResetRequestSchema.extend({
+        browserKey: z.string().uuid(),
+        firstName: z.string().trim().min(1).max(100),
+        lastName: z.string().trim().min(1).max(100),
+        acceptedMarketing: z.literal(true)
+      }),
+      body
+    );
+    await this.privacy.subscribeNewsletter({
+      organizationId: publicOrganizationId(this.config),
+      email: input.email,
+      source: 'welcome_account',
+      signup: { firstName: input.firstName, lastName: input.lastName, browserKey: input.browserKey }
+    });
+    return { status: 'queued' };
+  }
+
+  @Post('newsletter/welcome-account/confirm')
+  @Throttle({ default: { limit: 10, ttl: 60_000 } })
+  async confirmWelcomeAccount(@Req() request: Request, @Body() body: unknown) {
+    const { token, ...proof } = parseWithSchema(
+      z
+        .object({
+          token: z.string().min(24).max(160),
+          email: passwordResetRequestSchema.shape.email.optional(),
+          browserKey: z.string().uuid().optional()
+        })
+        .refine((value) => Boolean(value.browserKey || value.email)),
+      body
+    );
+    const organizationId = publicOrganizationId(this.config);
+    const accessToken = bearerToken(request);
+    const signedIn = accessToken
+      ? await this.auth.authenticateAccessToken(accessToken).catch(() => null)
+      : null;
+    return new TransactionManager(this.database.pool, this.logger).run(async (client) => {
+      const subscriber = await this.privacy.confirmNewsletter(organizationId, token, client, proof);
+      const session = await this.auth.completeWelcomeSignup(
+        client,
+        organizationId,
+        subscriber,
+        signedIn
+      );
+      if (!session)
+        throw new AppError(
+          'WELCOME_SIGN_IN_REQUIRED',
+          'Prijavite se na postojeći nalog da završite potvrdu.',
+          409
+        );
+      const code = await this.privacy.welcomeCodeFor(
+        {
+          organizationId,
+          email: subscriber.email,
+          customerId: session.user.id
+        },
+        client
+      );
+      return { ...session, kodDobrodoslice: code };
+    });
+  }
+
   @Post('newsletter/subscribe')
   @Throttle({ default: { limit: 3, ttl: 60_000 } })
   async subscribe(@Req() request: Request, @Body() body: unknown) {
@@ -1684,11 +1748,7 @@ export class StorefrontContentController {
 
   @Post('newsletter/confirm')
   @Throttle({ default: { limit: 10, ttl: 60_000 } })
-  async confirmNewsletter(
-    @Req() request: Request,
-    @Res({ passthrough: true }) response: Response,
-    @Body() body: unknown
-  ) {
+  async confirmNewsletter(@Body() body: unknown) {
     const { token } = parseWithSchema(z.object({ token: z.string().min(24).max(160) }), body);
     const organizationId = publicOrganizationId(this.config);
     const result = await new TransactionManager(this.database.pool, this.logger).run(
@@ -1705,8 +1765,6 @@ export class StorefrontContentController {
         };
       }
     );
-    if (result.kodDobrodoslice && browserRequest(request))
-      storeWelcomeVerification(response, token);
     return result;
   }
 }

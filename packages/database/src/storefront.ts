@@ -31,7 +31,7 @@ export interface CustomerPrincipal {
   hasPassword: boolean;
   googleLinked: boolean;
   /** Provenance of this authenticated session, never inferred from linked identities. */
-  authMethod?: 'google' | 'password' | 'phone' | 'passkey';
+  authMethod?: 'email' | 'google' | 'password' | 'phone' | 'passkey';
   authenticatedAt?: number;
   passkeyCount?: number;
   sessionFamilyId: string;

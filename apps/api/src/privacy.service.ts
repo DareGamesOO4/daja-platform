@@ -7,6 +7,7 @@ import { NovostiEmailService } from './novosti-email.service.js';
 import { KOD_DOBRODOSLICE, PromotionsService } from './promotions.service.js';
 import { ValidationFailedError } from '@daja/security';
 import { CONFIG, DATABASE, LOGGER } from './tokens.js';
+import { consumeLoginAttempt } from './login-attempts.js';
 import {
   LEGAL_DOCUMENTS,
   LEGAL_POLICY_VERSION,
@@ -119,12 +120,18 @@ export class PrivacyService {
   }
 
   async subscribeNewsletter(input: {
+    signup?: { firstName: string; lastName: string; browserKey: string };
     organizationId: string;
     email: string;
     source: string;
     customerId?: string | null | undefined;
   }) {
     const email = normalizeEmail(input.email);
+    if (input.signup)
+      await consumeLoginAttempt(
+        this.config,
+        'welcome-account:' + input.organizationId + ':' + sha256(email)
+      );
     return new TransactionManager(this.database.pool, this.logger).run(async (client) => {
       const saved = await client.query<{ id: string }>(
         `INSERT INTO newsletter_subscribers (organization_id, email, source, active, consent_status,
@@ -134,7 +141,8 @@ export class PrivacyService {
            active = true, source = EXCLUDED.source, consent_status = 'explicit',
            consent_version = EXCLUDED.consent_version, consented_at = now(),
            last_confirmation_hash = NULL, confirmation_token_hash = NULL,
-           confirmation_expires_at = NULL, confirmed_at = NULL,
+           confirmation_expires_at = NULL, confirmed_at = NULL, welcome_queued_at = NULL,
+           signup_first_name = NULL, signup_last_name = NULL, signup_browser_hash = NULL, signup_customer_id = NULL,
            revoked_at = NULL, updated_at = now()
          WHERE NOT newsletter_subscribers.active
          RETURNING id`,
@@ -155,7 +163,15 @@ export class PrivacyService {
           },
           client
         );
-        await this.queueWelcomeEmail(client, input.organizationId, email, input.customerId);
+      }
+      if (subscriber || input.signup) {
+        await this.queueWelcomeEmail(
+          client,
+          input.organizationId,
+          email,
+          input.customerId,
+          input.signup
+        );
       }
       return {
         active: true,
@@ -178,28 +194,47 @@ export class PrivacyService {
     client: DbClient,
     organizationId: string,
     email: string,
-    customerId?: string | null
+    customerId?: string | null | undefined,
+    signup?: { firstName: string; lastName: string; browserKey: string }
   ) {
     const token = randomToken();
     const tokenHash = sha256(token);
     const expiresAt = new Date(Date.now() + 24 * 60 * 60 * 1000);
-    const pending = await client.query<{ id: string }>(
+    const pending = await client.query<{ id: string; signup_customer_id: string | null }>(
       `UPDATE newsletter_subscribers SET confirmation_token_hash = $3,
-           confirmation_expires_at = $4, welcome_queued_at = now(), updated_at = now()
+           confirmation_expires_at = $4, welcome_queued_at = now(), updated_at = now(),
+           signup_first_name = $5, signup_last_name = $6, signup_browser_hash = $7,
+           signup_customer_id = (SELECT id FROM customers WHERE $5::text IS NOT NULL
+             AND organization_id = $1 AND normalized_email = $2 AND deleted_at IS NULL)
          WHERE organization_id = $1 AND normalized_email = $2 AND active
-           AND (confirmation_expires_at IS NULL OR confirmation_expires_at <= now() + interval '23 hours 59 minutes')
-           AND (confirmed_at IS NULL OR confirmed_at <= now() - interval '1 minute')
-         RETURNING id`,
-      [organizationId, email, tokenHash, expiresAt]
+           AND (signup_first_name IS NULL OR $5::text IS NOT NULL OR confirmation_expires_at <= now())
+           AND (welcome_queued_at IS NULL OR welcome_queued_at <= now() - interval '1 minute'
+                OR (signup_first_name IS NULL AND $5::text IS NOT NULL))
+           AND ($5::text IS NOT NULL OR confirmed_at IS NULL OR confirmed_at <= now() - interval '1 minute')
+         RETURNING id, signup_customer_id`,
+      [
+        organizationId,
+        email,
+        tokenHash,
+        expiresAt,
+        signup?.firstName ?? null,
+        signup?.lastName ?? null,
+        signup ? sha256(signup.browserKey) : null
+      ]
     );
     const subscriber = pending.rows[0];
     if (!subscriber) return;
     const url = new URL('/newsletter-confirm', this.config.STOREFRONT_PUBLIC_BASE_URL);
-    url.searchParams.set('token', token);
-    const code = await this.welcomeCodeFor({ organizationId, email, customerId }, client);
+    if (signup) url.hash = new URLSearchParams({ welcome: token }).toString();
+    else url.searchParams.set('token', token);
+    const code = await this.welcomeCodeFor(
+      { organizationId, email, customerId: subscriber.signup_customer_id ?? customerId },
+      client
+    );
     await this.email.posaljiPorukuDobrodoslice(
       {
         recipient: email,
+        accountSignup: Boolean(signup),
         confirmationUrl: url.toString(),
         tokenHash,
         expiresAt,
@@ -211,7 +246,12 @@ export class PrivacyService {
     );
   }
 
-  async confirmNewsletter(organizationId: string, token: string, client: DbClient) {
+  async confirmNewsletter(
+    organizationId: string,
+    token: string,
+    client: DbClient,
+    signup?: { email?: string | undefined; browserKey?: string | undefined }
+  ) {
     const found = await client.query<{
       id: string;
       email: string;
@@ -219,13 +259,24 @@ export class PrivacyService {
       consent_version: string;
       active: boolean;
       repeated: boolean;
+      signup_first_name: string | null;
+      signup_last_name: string | null;
+      signup_customer_id: string | null;
     }>(
       `SELECT *, (last_confirmation_hash = $1 AND active AND confirmed_at > now() - interval '24 hours') AS repeated
        FROM newsletter_subscribers WHERE organization_id = $2 AND (
+         ($3::text IS NULL AND $4::text IS NULL AND signup_first_name IS NULL) OR
+         ((normalized_email = $3 OR signup_browser_hash = $4) AND signup_first_name IS NOT NULL AND confirmation_token_hash = $1)
+       ) AND (
          (confirmation_token_hash = $1 AND confirmation_expires_at > now() AND revoked_at IS NULL)
          OR (last_confirmation_hash = $1 AND active AND confirmed_at > now() - interval '24 hours'))
        FOR UPDATE`,
-      [sha256(token), organizationId]
+      [
+        sha256(token),
+        organizationId,
+        signup?.email?.trim().toLowerCase() ?? null,
+        signup?.browserKey ? sha256(signup.browserKey) : null
+      ]
     );
     const subscriber = found.rows[0];
     if (!subscriber)
@@ -236,6 +287,7 @@ export class PrivacyService {
       await client.query(
         `UPDATE newsletter_subscribers SET active = true, confirmed_at = now(), updated_at = now(),
         last_confirmation_hash = confirmation_token_hash, confirmation_token_hash = NULL, confirmation_expires_at = NULL,
+        signup_first_name = NULL, signup_last_name = NULL, signup_customer_id = NULL, signup_browser_hash = NULL,
         revoked_at = NULL WHERE id = $1`,
         [subscriber.id]
       );
@@ -318,7 +370,8 @@ export class PrivacyService {
     }>(
       `UPDATE newsletter_subscribers
        SET active = false, revoked_at = COALESCE(revoked_at, now()), updated_at = now(),
-           confirmation_token_hash = NULL, confirmation_expires_at = NULL, last_confirmation_hash = NULL
+           confirmation_token_hash = NULL, confirmation_expires_at = NULL, last_confirmation_hash = NULL,
+           signup_first_name = NULL, signup_last_name = NULL, signup_customer_id = NULL, signup_browser_hash = NULL
        WHERE organization_id = $1 AND id = $2 AND (active OR confirmation_token_hash IS NOT NULL)
        RETURNING id, email, NULL::uuid AS customer_id`,
       [input.organizationId, input.subscriberId]
