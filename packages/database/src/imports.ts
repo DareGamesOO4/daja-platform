@@ -98,6 +98,9 @@ export class ImportRepository {
     if (!jobRow) {
       throw new ValidationFailedError('Import job not found');
     }
+    if (jobRow.checkpoint?.workflow === 'milano-eyewear-20261130') {
+      throw new ValidationFailedError('Ovaj Excel uvoz već obrađuje red za galerije naočara.');
+    }
     const rows = await this.client.query(
       `SELECT id, normalized_payload
        FROM import_rows

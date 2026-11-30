@@ -12,6 +12,7 @@ import { createLogger } from '@daja/observability';
 import { EmailWorker } from '@daja/worker/email-worker';
 import { DATABASE } from './tokens.js';
 import { startSupplierChecks } from './supplier-checks.js';
+import { startMilanoWorkbookImport } from './milano-workbook-import.js';
 
 loadEnvironment({ path: fileURLToPath(new URL('../../../.env', import.meta.url)) });
 
@@ -44,6 +45,7 @@ const stopSearchMetrics = startSearchMetrics(logger);
 const stopSearchIndexer = startSearchIndexer(database.pool, prepareSearchEntry, warmPublicSearch, logger);
 const stopSupplierChecks = startSupplierChecks(database, logger);
 if (config.NODE_ENV === 'production') {
+  const stopMilanoImport = startMilanoWorkbookImport(config, database, logger);
   const emailWorker = new EmailWorker(config, logger, database);
   emailWorker.start();
   let shuttingDown = false;
@@ -53,6 +55,7 @@ if (config.NODE_ENV === 'production') {
     stopSearchIndexer();
     stopSupplierChecks();
     void (async () => {
+      await stopMilanoImport();
       await emailWorker.close();
       await app.close();
       stopSearchMetrics();

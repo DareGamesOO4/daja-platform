@@ -5,7 +5,7 @@ import {
   TenantAccessDeniedError,
   ValidationFailedError
 } from '@daja/security';
-import type { RequestContext } from '@daja/shared';
+import type { RequestContext, SystemRequestContext } from '@daja/shared';
 
 export class InventoryRepository {
   constructor(private readonly client: Pick<pg.Pool | pg.PoolClient, 'query'>) {}
@@ -72,7 +72,7 @@ export class InventoryRepository {
   }
 
   async adjust(
-    ctx: RequestContext,
+    ctx: RequestContext | SystemRequestContext,
     input: {
       variantId: string;
       inventoryItemId?: string | null | undefined;

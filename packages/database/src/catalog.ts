@@ -9,7 +9,7 @@ import {
   ValidationFailedError,
   VersionConflictError
 } from '@daja/security';
-import type { RequestContext } from '@daja/shared';
+import type { RequestContext, SystemRequestContext } from '@daja/shared';
 
 export interface ProductRecord {
   id: string;
@@ -538,7 +538,7 @@ export class CatalogRepository {
   }
 
   async createProduct(
-    ctx: RequestContext,
+    ctx: Pick<RequestContext, 'organizationId'>,
     input: {
       name: string;
       slug: string;
@@ -706,7 +706,7 @@ export class CatalogRepository {
   }
 
   async createVariant(
-    ctx: RequestContext,
+    ctx: RequestContext | SystemRequestContext,
     productId: string,
     input: {
       sku?: string | null | undefined;

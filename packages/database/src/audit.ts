@@ -1,12 +1,12 @@
 import type pg from 'pg';
-import type { RequestContext } from '@daja/shared';
+import type { RequestContext, SystemRequestContext } from '@daja/shared';
 import { redactCredentials } from '@daja/security';
 
 export class AuditRepository {
   constructor(private readonly client: Pick<pg.Pool | pg.PoolClient, 'query'>) {}
 
   async append(input: {
-    ctx: RequestContext;
+    ctx: RequestContext | SystemRequestContext;
     aggregateType: string;
     aggregateId: string;
     operation: string;
