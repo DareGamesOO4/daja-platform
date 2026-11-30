@@ -57,8 +57,8 @@ Tekst je datiran kada je pripremljen; završetak produkcijskog deploya nije prov
   jednostranog povećanja cene već zaključenog ugovora. Automatski email jasno
   potvrđuje samo prijem zahteva, a prihvatanje se saopštava zasebno.
 - Nova porudžbina dobija sačuvanu verziju i ceo tekst uslova/obrasca u `shipping_payload.legal`.
-  Email potvrde zahteva sadrži taj tekst na trajnom mediju. Liste porudžbina ne nose
-  ceo tekst svake kopije. Slanje emaila i dalje zavisi od postojećeg reda i provajdera.
+  Kupac može sačuvati ili odštampati dokumente sa sajta. Email potvrđuje prijem zahteva i prikazuje podatke o porudžbini.
+  Objavljivanje politike i slanje obaveštenja su odvojene radnje. Slanje pokreće ovlašćeni nalog ručno.
 - `PrivacyRetentionService` radi periodično, u ograničenim serijama, uz PG zaključavanje
   i vremensko ograničenje upita. Briše istekle dokaze: izbor kolačića 5 godina;
   email marketinški dokaz za završen period pristanka 3 godine od opoziva.

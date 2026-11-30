@@ -318,10 +318,12 @@ export class EmailWorker {
       if (response.status !== 204) throw new Error(`Firebase Email HTTP ${response.status}`);
       const acceptedAt = Date.parse(response.headers.get('x-daja-accepted-at') ?? '');
       await this.database.pool.query(
-        `UPDATE email_deliveries SET status = 'sent', sent_at = COALESCE(sent_at, $2, now()),
+        `WITH accepted AS (UPDATE email_deliveries SET status = 'sent', sent_at = COALESCE(sent_at, $2, now()),
           icloud_accepted_at = COALESCE(icloud_accepted_at, $2, now()),
-          locked_until = NULL, last_error = NULL, payload = '{}'::jsonb WHERE id = $1`,
-        [row.id, Number.isFinite(acceptedAt) ? new Date(acceptedAt) : null]
+          locked_until = NULL, last_error = NULL, payload = '{}'::jsonb WHERE id = $1 RETURNING sent_at)
+         UPDATE policy_notification_deliveries SET status='sent', sent_at=accepted.sent_at, last_error=NULL
+         FROM accepted WHERE id=$3::uuid`,
+        [row.id, Number.isFinite(acceptedAt) ? new Date(acceptedAt) : null, input.policyDeliveryId ?? null]
       );
       this.logger.info({ deliveryId: row.id, tag: input.tag }, 'Email accepted by Firebase SMTP');
     } catch (error) {

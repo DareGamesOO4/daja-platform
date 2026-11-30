@@ -228,7 +228,7 @@ export class PrivacyController {
   async listPublications(@Req() request: Request) {
     const context = resolveRequestContext(request);
     requirePermission(context, 'privacy.manage');
-    return this.publications.list(context.organizationId);
+    return this.publications.list(context.organizationId, context.userId);
   }
 
   @Post('admin/publications')
@@ -244,6 +244,25 @@ export class PrivacyController {
       changeSummary: input.changeSummary,
       ...(input.effectiveAt ? { effectiveAt: new Date(input.effectiveAt) } : {})
     });
+  }
+
+  // New clients use a separate path so an older API cannot publish and send on their behalf.
+  @Post('admin/publications/publish-only')
+  publishOnly(@Req() request: Request, @Body() body: unknown) {
+    return this.publish(request, body);
+  }
+
+  @Post('admin/publications/:id/notify')
+  async notify(@Req() request: Request, @Param('id') id: string, @Body() body: unknown) {
+    const context = resolveRequestContext(request);
+    requirePermission(context, 'privacy.manage');
+    const { publishedAt } = parseWithSchema(z.object({ publishedAt: z.string().datetime() }), body);
+    return this.publications.sendNotification(
+      context.organizationId,
+      context.userId,
+      parseWithSchema(uuidSchema, id),
+      publishedAt
+    );
   }
 
   private async optionalCustomer(request: Request) {

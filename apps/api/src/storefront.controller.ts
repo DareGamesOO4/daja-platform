@@ -67,6 +67,7 @@ import {
 } from './storefront-checkout-attempt.js';
 import { WishlistAlertService } from './wishlist-alert.service.js';
 import { ProductAlertService } from './product-alert.service.js';
+import { canSendPolicyEmail } from './policy-change-email.js';
 import { PrivacyService } from './privacy.service.js';
 import { CatalogDeliveryService } from './catalog-delivery.service.js';
 import { CONFIG, DATABASE, LOGGER } from './tokens.js';
@@ -1300,6 +1301,11 @@ export class StorefrontOrdersController {
   async emailHealth(@Req() request: Request) {
     const ctx = resolveRequestContext(request);
     requirePermission(ctx, 'privacy.manage');
+    const canSendPolicy = await canSendPolicyEmail(
+      this.database.pool,
+      ctx.organizationId,
+      ctx.userId
+    );
     const [counts, deliveries, worker, outcomes] = await Promise.all([
       this.database.pool.query(
         `SELECT status, count(*)::int AS count,
@@ -1309,11 +1315,11 @@ export class StorefrontOrdersController {
       ),
       this.database.pool.query(
         `SELECT id, recipient, tag, status, attempts, created_at, available_at, expires_at,
-        last_error, can_retry, feedback_type, feedback_at FROM email_delivery_status
+        last_error, (can_retry AND (tag IS DISTINCT FROM 'privacy-policy-change' OR $2)) AS can_retry, feedback_type, feedback_at FROM email_delivery_status
         WHERE organization_id = $1 AND (status <> 'sent' OR feedback_type IN
           ('Complaint','Bounce','Reject','Rendering Failure','RenderingFailure','DeliveryDelay'))
         ORDER BY created_at DESC LIMIT 50`,
-        [ctx.organizationId]
+        [ctx.organizationId, canSendPolicy]
       ),
       this.database.pool.query<Record<string, unknown>>(
         'SELECT * FROM email_worker_health WHERE region = $1',
@@ -1358,10 +1364,13 @@ export class StorefrontOrdersController {
     id: string,
     orderId?: string
   ) {
+    const canSendPolicy =
+      !orderId && (await canSendPolicyEmail(this.database.pool, ctx.organizationId, ctx.userId));
     const result = await this.database.pool.query(
       `UPDATE email_deliveries d SET status = 'pending', available_at = now(),
       last_error = NULL, locked_until = NULL WHERE d.id = $1 AND d.organization_id = $2
       AND (d.status = 'pending' OR (d.status = 'failed' AND d.retryable))
+      AND (d.tag IS DISTINCT FROM 'privacy-policy-change' OR ($4 AND d.payload->>'policySendMode' = 'manual'))
       AND (d.ses_timeout_at IS NULL OR d.available_at <= now())
       AND ($3::uuid IS NULL OR (
         d.tag IN ('order-confirmation', 'new-order-notification', 'order-status-update')
@@ -1370,7 +1379,7 @@ export class StorefrontOrdersController {
         AND EXISTS (SELECT 1 FROM orders o WHERE o.id = $3 AND o.organization_id = $2 AND o.deleted_at IS NULL)
       ))
       AND EXISTS (SELECT 1 FROM email_delivery_status v WHERE v.id = d.id AND v.can_retry) RETURNING d.id`,
-      [parseWithSchema(uuidSchema, id), ctx.organizationId, orderId ?? null]
+      [parseWithSchema(uuidSchema, id), ctx.organizationId, orderId ?? null, canSendPolicy]
     );
     if (!result.rowCount)
       throw new ValidationFailedError(

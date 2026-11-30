@@ -169,7 +169,7 @@ export const LEGAL_DOCUMENTS: LegalDocument[] = [
   {
     kind: 'terms',
     title: 'Uslovi kupovine i korišćenja',
-    updatedAt: '2026-11-23',
+    updatedAt: '2026-11-30',
     ready: true,
     sections: [
       {
@@ -192,7 +192,7 @@ export const LEGAL_DOCUMENTS: LegalDocument[] = [
         title: 'Kako nastaje porudžbina',
         body: [
           'Izaberite artikle i količine, unesite kontakt i adresu, pa proverite poslednji pregled porudžbine. Do slanja možete menjati stavke i podatke. Pritiskom na „Poruči uz obavezu plaćanja” šaljete porudžbinu za prikazane proizvode i ukupan iznos, uz ove uslove. Potvrda primljenog zahteva i podaci porudžbine prikazuju se na sajtu i šalju na uneti email. Ugovor se zaključuje kada potvrdimo prihvatanje porudžbine; ako poruka potvrđuje samo prijem zahteva, to je u njoj naznačeno.',
-          'Uslove i obrazac za odustanak možete sačuvati ili odštampati sa sajta. Kopija se dostavlja i u email potvrdi. Evidenciju porudžbine čuvamo radi izvršenja ugovora i obaveznih evidencija. Pristup svojim porudžbinama imate kroz nalog kada su povezane sa njim, a podatke možete zatražiti i kontaktom sa nama. Ugovaranje je na srpskom jeziku; dostupan je i engleski prevod. Otvaranje naloga i prijava na marketing nisu uslov kupovine.'
+          'Uslove i obrazac za odustanak možete sačuvati ili odštampati sa sajta. Evidenciju porudžbine čuvamo radi izvršenja ugovora i obaveznih evidencija. Pristup svojim porudžbinama imate kroz nalog kada su povezane sa njim, a podatke možete zatražiti i kontaktom sa nama. Ugovaranje je na srpskom jeziku; dostupan je i engleski prevod. Otvaranje naloga i prijava na marketing nisu uslov kupovine.'
         ]
       },
       {

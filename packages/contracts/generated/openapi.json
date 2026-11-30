@@ -2440,6 +2440,24 @@
         "tags": ["Privacy"]
       }
     },
+    "/api/v1/privacy/admin/publications/publish-only": {
+      "post": {
+        "operationId": "PrivacyController_publishOnly",
+        "parameters": [],
+        "responses": { "201": { "description": "" } },
+        "tags": ["Privacy"]
+      }
+    },
+    "/api/v1/privacy/admin/publications/{id}/notify": {
+      "post": {
+        "operationId": "PrivacyController_notify",
+        "parameters": [
+          { "name": "id", "required": true, "in": "path", "schema": { "type": "string" } }
+        ],
+        "responses": { "201": { "description": "" } },
+        "tags": ["Privacy"]
+      }
+    },
     "/health/live": {
       "get": {
         "operationId": "HealthController_live",

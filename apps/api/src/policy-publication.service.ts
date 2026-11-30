@@ -1,30 +1,22 @@
 import { Inject, Injectable } from '@nestjs/common';
-import { Queue } from 'bullmq';
-import type { Database, RedisConnection } from '@daja/database';
-import { ValidationFailedError } from '@daja/security';
+import type { AppConfig } from '@daja/config';
+import type { Logger } from '@daja/observability';
+import { TransactionManager, type Database } from '@daja/database';
+import { TenantAccessDeniedError, ValidationFailedError } from '@daja/security';
 import { LEGAL_DOCUMENTS, LEGAL_POLICY_VERSION } from './legal-policy-content.js';
-import { DATABASE, REDIS } from './tokens.js';
-
-export const POLICY_NOTIFICATION_QUEUE_NAME = 'privacy-policy-notifications';
-
-interface PolicyDeliveryJob {
-  deliveryId: string;
-}
+import { CONFIG, DATABASE, LOGGER } from './tokens.js';
+import { canSendPolicyEmail, policyChangeEmail } from './policy-change-email.js';
 
 @Injectable()
 export class PolicyPublicationService {
-  private readonly queue: Queue<PolicyDeliveryJob>;
-
   constructor(
     @Inject(DATABASE) private readonly database: Database,
-    @Inject(REDIS) redis: RedisConnection
-  ) {
-    this.queue = new Queue<PolicyDeliveryJob>(POLICY_NOTIFICATION_QUEUE_NAME, {
-      connection: redis.client
-    });
-  }
+    @Inject(CONFIG) private readonly config: AppConfig,
+    @Inject(LOGGER) private readonly logger: Logger
+  ) {}
 
-  async list(organizationId: string) {
+  async list(organizationId: string, userId: string) {
+    const canSend = await canSendPolicyEmail(this.database.pool, organizationId, userId);
     const result = await this.database.pool.query<{
       id: string;
       version: string;
@@ -35,10 +27,11 @@ export class PolicyPublicationService {
       effective_at: Date;
       recipient_count: string;
       sent_count: string;
+      notification_requested_at: Date | null;
     }>(
       `SELECT publication.id, publication.version, publication.material, publication.active,
-              publication.change_summary, publication.published_at, publication.effective_at,
-              count(delivery.id)::text AS recipient_count,
+              publication.change_summary, publication.published_at, publication.effective_at, publication.notification_requested_at,
+              count(delivery.id) FILTER (WHERE delivery.last_error IS DISTINCT FROM 'Owner request required')::text AS recipient_count,
               count(delivery.id) FILTER (WHERE delivery.status = 'sent')::text AS sent_count
        FROM privacy_policy_publications publication
        LEFT JOIN policy_notification_deliveries delivery ON delivery.publication_id = publication.id
@@ -49,6 +42,8 @@ export class PolicyPublicationService {
     );
     return result.rows.map((row) => ({
       id: row.id,
+      canSend,
+      notificationRequestedAt: row.notification_requested_at,
       version: row.version,
       material: row.material,
       active: row.active,
@@ -83,7 +78,6 @@ export class PolicyPublicationService {
     }
 
     const client = await this.database.pool.connect();
-    let deliveryIds: string[] = [];
     let publicationId = '';
     try {
       await client.query('BEGIN');
@@ -117,29 +111,6 @@ export class PolicyPublicationService {
       publicationId = publication.rows[0]?.id ?? '';
       if (!publicationId) throw new ValidationFailedError('Objava politike nije sačuvana.');
 
-      if (input.material) {
-        const deliveries = await client.query<{ id: string }>(
-          `WITH recipients AS (
-             SELECT email, 0 AS priority, 'customer'::text AS recipient_kind
-             FROM customers
-             WHERE organization_id = $1 AND active AND email_verified AND email IS NOT NULL
-             UNION ALL
-             SELECT email, 1 AS priority, 'newsletter'::text AS recipient_kind
-             FROM newsletter_subscribers
-             WHERE organization_id = $1 AND active
-           ), deduplicated AS (
-             SELECT DISTINCT ON (lower(email)) email, recipient_kind
-             FROM recipients
-             ORDER BY lower(email), priority
-           )
-           INSERT INTO policy_notification_deliveries (publication_id, recipient_email, recipient_kind)
-           SELECT $2, email, recipient_kind FROM deduplicated
-           ON CONFLICT (publication_id, normalized_email) DO NOTHING
-           RETURNING id`,
-          [input.organizationId, publicationId]
-        );
-        deliveryIds = deliveries.rows.map((row) => row.id);
-      }
       await client.query('COMMIT');
     } catch (error) {
       await client.query('ROLLBACK').catch(() => undefined);
@@ -148,22 +119,62 @@ export class PolicyPublicationService {
       client.release();
     }
 
-    await Promise.all(
-      deliveryIds.map((deliveryId) =>
-        this.queue.add(
-          'deliver-policy-change',
-          { deliveryId },
-          {
-            jobId: `privacy-policy:${deliveryId}`,
-            attempts: 5,
-            backoff: { type: 'exponential', delay: 5000 },
-            removeOnComplete: 1000,
-            removeOnFail: 5000
-          }
-        )
-      )
-    );
+    return { publicationId, recipientCount: 0, material: input.material };
+  }
 
-    return { publicationId, recipientCount: deliveryIds.length, material: input.material };
+  async sendNotification(organizationId: string, userId: string, id: string, publishedAt: string) {
+    return new TransactionManager(this.database.pool, this.logger).run(async (client) => {
+      if (!(await canSendPolicyEmail(client, organizationId, userId)))
+        throw new TenantAccessDeniedError();
+      const { rows } = await client.query<{
+        version: string;
+        change_summary: string;
+        effective_at: Date;
+        notification_requested_at: Date | null;
+      }>(
+        `SELECT version, change_summary, effective_at, notification_requested_at
+         FROM privacy_policy_publications WHERE organization_id = $1 AND id = $2 AND active
+           AND date_trunc('milliseconds', published_at) = $3::timestamptz FOR UPDATE`,
+        [organizationId, id, publishedAt]
+      );
+      const publication = rows[0];
+      if (!publication) throw new ValidationFailedError('Objava je promenjena. Osvežite pregled.');
+      if (publication.notification_requested_at)
+        return { alreadyRequested: true, recipientCount: 0 };
+
+      // Store the reviewed message and audience together, so a retry cannot duplicate a campaign.
+      const mail = policyChangeEmail(this.config, publication);
+      const queued = await client.query(
+        `WITH recipients AS (
+           SELECT normalized_email AS email, 'customer'::text AS kind FROM customers
+           WHERE organization_id = $1 AND active AND deleted_at IS NULL AND email_verified AND email IS NOT NULL
+           UNION ALL
+           SELECT normalized_email, 'newsletter' FROM newsletter_subscribers
+           WHERE organization_id = $1 AND active
+         ), audience AS (
+           SELECT DISTINCT ON (email) email, kind FROM recipients
+           WHERE email IS NOT NULL AND NOT EXISTS (SELECT 1 FROM email_suppressions s WHERE s.email = recipients.email)
+           ORDER BY email, kind
+         ), deliveries AS (
+           INSERT INTO policy_notification_deliveries AS prior (publication_id, recipient_email, recipient_kind, status)
+           SELECT $2, email, kind, 'sending' FROM audience
+           ON CONFLICT (publication_id, normalized_email) DO UPDATE
+             SET status = 'sending', last_error = NULL
+             WHERE prior.status = 'failed' AND prior.last_error = 'Owner request required'
+           RETURNING id, normalized_email
+         )
+         INSERT INTO email_deliveries (organization_id, recipient, tag, deduplication_key, payload)
+         SELECT $1, normalized_email, 'privacy-policy-change', 'manual-policy:' || id::text,
+           $3::jsonb || jsonb_build_object('policySendMode','manual','organizationId',$1::uuid,
+             'policyDeliveryId',id,'recipients',jsonb_build_array(normalized_email))
+         FROM deliveries`,
+        [organizationId, id, JSON.stringify(mail)]
+      );
+      await client.query(
+        'UPDATE privacy_policy_publications SET notification_requested_at=now(), notification_requested_by=$2 WHERE id=$1',
+        [id, userId]
+      );
+      return { alreadyRequested: false, recipientCount: queued.rowCount ?? 0 };
+    });
   }
 }
