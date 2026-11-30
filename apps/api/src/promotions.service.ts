@@ -447,29 +447,33 @@ export class PromotionsService {
 
     let welcomeEmail: string | undefined;
     if (code === KOD_DOBRODOSLICE) {
-      const checkoutEmail = input.checkoutEmail?.trim().toLowerCase();
-      if (input.welcomeToken && /^[a-zA-Z0-9_-]{24,160}$/.test(input.welcomeToken)) {
-        const verified = await client.query<{ normalized_email: string }>(
-          `SELECT normalized_email FROM newsletter_subscribers
-           WHERE organization_id=$1 AND last_confirmation_hash=$2 AND active
-             AND confirmed_at > now() - interval '30 days'
-           ${lockPromotion ? 'FOR SHARE' : ''}`,
-          [input.organizationId, createHash('sha256').update(input.welcomeToken).digest('hex')]
-        );
-        welcomeEmail = verified.rows[0]?.normalized_email;
-      }
-      if (checkoutEmail !== undefined && checkoutEmail !== welcomeEmail) {
-        const accountEmail = input.customer?.email?.trim().toLowerCase();
-        if (checkoutEmail !== accountEmail) {
-          throw new ValidationFailedError(
-            'Za kupon dobrodošlice unesite potvrđenu email adresu u porudžbinu.'
-          );
-        }
-        welcomeEmail = undefined;
-      }
-      if (!input.customer && !welcomeEmail) {
+      const tokenHash =
+        input.welcomeToken && /^[a-zA-Z0-9_-]{24,160}$/.test(input.welcomeToken)
+          ? createHash('sha256').update(input.welcomeToken).digest('hex')
+          : null;
+      const accountEmail = input.customer?.emailVerified
+        ? input.customer.email?.trim().toLowerCase()
+        : null;
+      const verified = await client.query<{ normalized_email: string }>(
+        `SELECT normalized_email FROM newsletter_subscribers
+         WHERE organization_id = $1 AND active AND revoked_at IS NULL
+           AND last_confirmation_hash IS NOT NULL AND confirmed_at IS NOT NULL
+           AND ((last_confirmation_hash = $2 AND confirmed_at > now() - interval '30 days')
+                OR normalized_email = $3)
+           AND ($4::text IS NULL OR normalized_email = $4)
+         ORDER BY (normalized_email = $3) DESC NULLS LAST LIMIT 1
+         ${lockPromotion ? 'FOR SHARE' : ''}`,
+        [
+          input.organizationId,
+          tokenHash,
+          accountEmail ?? null,
+          input.checkoutEmail?.trim().toLowerCase() ?? null
+        ]
+      );
+      welcomeEmail = verified.rows[0]?.normalized_email;
+      if (!welcomeEmail) {
         throw new ValidationFailedError(
-          'Potvrdite email preko linka za kupon dobrodošlice i otvorite korpu u istom pregledaču.'
+          'Kliknite na „Verifikuj email“ u poruci dobrodošlice i koristite istu email adresu pri kupovini.'
         );
       }
     }

@@ -57,7 +57,6 @@ import type { RegistrationResponseJSON, AuthenticationResponseJSON } from '@simp
 import { EngravingService } from './engraving.service.js';
 import { AuthService } from './auth.service.js';
 import { DesktopGoogleOAuthService } from './desktop-google-oauth.service.js';
-import { NovostiEmailService } from './novosti-email.service.js';
 import { OrderEmailService } from './order-email.service.js';
 import { LEGAL_POLICY_VERSION, legalDocument } from './legal-policy-content.js';
 import {
@@ -75,7 +74,7 @@ import { resolveRequestContext } from './runtime/request-context.js';
 import { contractBody } from './runtime/api-contract.js';
 import { RealtimeGateway } from './realtime.gateway.js';
 import { importRemoteImage } from './remote-media.service.js';
-import { PromotionsService, KOD_DOBRODOSLICE } from './promotions.service.js';
+import { PromotionsService } from './promotions.service.js';
 import { WhatsAppNotificationsService } from './whatsapp-notifications.service.js';
 import { OrderWhatsAppService } from './order-whatsapp.service.js';
 import { WhatsAppOtpService } from './whatsapp-otp.service.js';
@@ -1446,8 +1445,6 @@ export class StorefrontContentController {
     @Inject(DATABASE) private readonly database: Database,
     @Inject(CatalogDeliveryService) private readonly catalogDelivery: CatalogDeliveryService,
     @Inject(CustomerAuthService) private readonly auth: CustomerAuthService,
-    @Inject(NovostiEmailService) private readonly novostiEmail: NovostiEmailService,
-    @Inject(PromotionsService) private readonly promotions: PromotionsService,
     private readonly productAlerts: ProductAlertService,
     @Inject(WishlistAlertService) private readonly wishlistAlerts: WishlistAlertService,
     @Inject(WhatsAppNotificationsService)
@@ -1658,7 +1655,7 @@ export class StorefrontContentController {
       : null;
     const email = input.email ?? alertContact?.email ?? customer?.email;
     if (!email) throw new ValidationFailedError('Email adresa nije dostupna.');
-    const subscriber = await this.privacy.subscribeNewsletter({
+    return this.privacy.subscribeNewsletter({
       organizationId,
       email,
       source: input.source ?? 'site',
@@ -1666,25 +1663,6 @@ export class StorefrontContentController {
         ? { customerId: customer.customerId }
         : {})
     });
-    const verifiedAccount =
-      customer?.emailVerified && customer.email?.toLowerCase() === email.toLowerCase()
-        ? customer
-        : null;
-    const welcomeCode =
-      verifiedAccount &&
-      (await this.privacy.nemaPrethodnihPorudzbina({
-        organizationId,
-        email,
-        customerId: verifiedAccount.customerId
-      })) &&
-      (await this.promotions.welcomeCodeAvailable(organizationId, KOD_DOBRODOSLICE))
-        ? KOD_DOBRODOSLICE
-        : null;
-    return {
-      ...subscriber,
-      emailVerified: Boolean(verifiedAccount),
-      ...(welcomeCode ? { kodDobrodoslice: welcomeCode } : {})
-    };
   }
 
   @Post('newsletter/email-verification')
@@ -1716,31 +1694,14 @@ export class StorefrontContentController {
     const result = await new TransactionManager(this.database.pool, this.logger).run(
       async (client) => {
         const subscriber = await this.privacy.confirmNewsletter(organizationId, token, client);
-        const eligible =
-          (await this.privacy.nemaPrethodnihPorudzbina(
-            { organizationId, email: subscriber.email },
-            client
-          )) &&
-          (await this.promotions.welcomeCodeAvailable(organizationId, KOD_DOBRODOSLICE, client));
-        if (!subscriber.active && !subscriber.welcome_queued_at) {
-          await this.novostiEmail.posaljiPorukuDobrodoslice(
-            {
-              recipient: subscriber.email,
-              odjavaUrl: subscriber.odjavaUrl,
-              newsletterSubscriberId: subscriber.id,
-              ...(eligible ? { kodDobrodoslice: KOD_DOBRODOSLICE } : {})
-            },
-            client
-          );
-          await client.query(
-            'UPDATE newsletter_subscribers SET welcome_queued_at = now() WHERE id = $1',
-            [subscriber.id]
-          );
-        }
+        const code = await this.privacy.welcomeCodeFor(
+          { organizationId, email: subscriber.email },
+          client
+        );
         return {
           status: 'confirmed',
           active: true,
-          ...(eligible ? { kodDobrodoslice: KOD_DOBRODOSLICE } : {})
+          ...(code ? { kodDobrodoslice: code } : {})
         };
       }
     );

@@ -18,34 +18,6 @@ export class NovostiEmailService {
     private readonly delivery: EmailDeliveryService
   ) {}
 
-  async posaljiPotvrduEmailaZaKupon(
-    input: {
-      recipient: string;
-      confirmationUrl: string;
-    } & EmailLinkProof,
-    client?: DbClient
-  ): Promise<void> {
-    await this.posaljiEmail(
-      {
-        recipient: input.recipient,
-        subject: 'Potvrdite email za 10% na prvu porudžbinu',
-        text: `Potvrdite email za DajaShop kupon: ${input.confirmationUrl}\n\nLink važi 24 sata. Ako niste tražili ovaj link, zanemarite poruku.`,
-        html: brandedEmail({
-          siteUrl: this.config.STOREFRONT_PUBLIC_BASE_URL,
-          eyebrow: 'DAJASHOP KUPON',
-          title: 'Potvrdite email adresu.',
-          content:
-            '<p>Još jedan korak do 10% popusta na prvu porudžbinu. Potvrdite email i koristite tu istu adresu prilikom kupovine.</p><p>Link važi 24 sata. Ako ga niste tražili, zanemarite ovu poruku.</p>',
-          button: { label: 'Potvrdi email', url: input.confirmationUrl }
-        }),
-        expiresAt: input.expiresAt,
-        tag: 'novosti-potvrda',
-        linkTokenHash: input.tokenHash
-      },
-      client
-    );
-  }
-
   async posaljiPotvrduEmailAdrese(
     input: {
       recipient: string;
@@ -106,11 +78,12 @@ export class NovostiEmailService {
   }
 
   async posaljiPorukuDobrodoslice(
-    input: {
+    input: EmailLinkProof & {
       recipient: string;
+      confirmationUrl: string;
       odjavaUrl: string;
       kodDobrodoslice?: string;
-      newsletterSubscriberId?: string;
+      newsletterSubscriberId: string;
     },
     client?: DbClient
   ): Promise<void> {
@@ -119,21 +92,13 @@ export class NovostiEmailService {
         recipient: input.recipient,
         fromEmail: dajaShopSender(this.config.SES_FROM_EMAIL),
         subject: 'Stigli ste na pravo vreme.',
-        text: tekstDobrodoslice({
-          shopUrl: this.config.STOREFRONT_PUBLIC_BASE_URL,
-          odjavaUrl: input.odjavaUrl,
-          ...(input.kodDobrodoslice ? { kodDobrodoslice: input.kodDobrodoslice } : {})
-        }),
-        html: htmlDobrodoslice({
-          shopUrl: this.config.STOREFRONT_PUBLIC_BASE_URL,
-          odjavaUrl: input.odjavaUrl,
-          ...(input.kodDobrodoslice ? { kodDobrodoslice: input.kodDobrodoslice } : {})
-        }),
-        tag: 'poruka-dobrodoslice',
+        text: tekstDobrodoslice({ ...input, shopUrl: this.config.STOREFRONT_PUBLIC_BASE_URL }),
+        html: htmlDobrodoslice({ ...input, shopUrl: this.config.STOREFRONT_PUBLIC_BASE_URL }),
+        tag: 'novosti-potvrda',
+        expiresAt: input.expiresAt,
+        linkTokenHash: input.tokenHash,
         unsubscribeUrl: input.odjavaUrl,
-        ...(input.newsletterSubscriberId
-          ? { newsletterSubscriberId: input.newsletterSubscriberId }
-          : {})
+        newsletterSubscriberId: input.newsletterSubscriberId
       },
       client
     );
@@ -224,15 +189,22 @@ function htmlPromenaLozinke(input: {
   );
 }
 
-function tekstDobrodoslice(input: {
+interface WelcomeEmailContent {
   kodDobrodoslice?: string;
   shopUrl: string;
   odjavaUrl: string;
-}): string {
+  confirmationUrl: string;
+}
+
+function verificationInstruction(hasCode: boolean) {
+  return hasCode
+    ? 'Da biste aktivirali kupon, kliknite na dugme „Verifikuj email“. Link važi 24 sata.'
+    : 'Da biste potvrdili svoju email adresu, kliknite na dugme „Verifikuj email“. Link važi 24 sata.';
+}
+
+function tekstDobrodoslice(input: WelcomeEmailContent): string {
   const uputstvoZaKod = input.kodDobrodoslice
     ? [
-        'Za prvu porudžbinu pripremili smo vaš kod dobrodošlice: ' + input.kodDobrodoslice,
-        '',
         'Kako se koristi:',
         '1. Otvorite ' + input.shopUrl + ' i dodajte artikle u korpu.',
         '2. Prilikom kupovine koristite istu adresu koju ste potvrdili za kupon. Otvorite korpu u pregledaču u kojem ste potvrdili email.',
@@ -240,11 +212,15 @@ function tekstDobrodoslice(input: {
         '4. Uslovi koda se proveravaju ponovo pri završetku porudžbine.',
         ''
       ]
-    : ['Otvorite ' + input.shopUrl + ' i upoznajte našu ponudu.', ''];
+    : [];
   return [
     'Dobro došli u DajaShop!',
     '',
     'Hvala što želite da ostanemo u kontaktu.',
+    '',
+    ...(input.kodDobrodoslice ? ['Vaš kod za prvu porudžbinu: ' + input.kodDobrodoslice, ''] : []),
+    verificationInstruction(Boolean(input.kodDobrodoslice)),
+    'Verifikuj email: ' + input.confirmationUrl,
     '',
     ...uputstvoZaKod,
     'Od nas možete očekivati novitete, informacije o dostupnosti i korisne savete za izbor i održavanje sata.',
@@ -253,14 +229,15 @@ function tekstDobrodoslice(input: {
   ].join('\n');
 }
 
-function htmlDobrodoslice(input: {
-  kodDobrodoslice?: string;
-  shopUrl: string;
-  odjavaUrl: string;
-}): string {
+function htmlDobrodoslice(input: WelcomeEmailContent): string {
   const kodDobrodoslice = input.kodDobrodoslice ? escapeHtml(input.kodDobrodoslice) : '';
-  const shopUrl = escapeHtml(input.shopUrl);
   const odjavaUrl = escapeHtml(input.odjavaUrl);
+  const verifikacija =
+    '<p class="welcome-copy" style="margin:16px 0;color:#52525b;font-size:15px;line-height:1.6">' +
+    verificationInstruction(Boolean(input.kodDobrodoslice)) +
+    '</p><p style="margin:0 0 16px"><a class="welcome-button" href="' +
+    escapeHtml(input.confirmationUrl) +
+    '" style="display:inline-block;background:#18181b;color:#ffffff;padding:13px 18px;text-decoration:none;font-size:14px;font-weight:700">Verifikuj email</a></p>';
   const deoSaKodom = input.kodDobrodoslice
     ? '<p class="welcome-copy" style="margin:0;color:#52525b;font-size:16px;line-height:1.6">Za prvu porudžbinu pripremili smo vam kod dobrodošlice.</p>' +
       '<table class="welcome-code-card" role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" bgcolor="#f4f4f5" style="width:100%;margin:24px 0;background-color:#f4f4f5;border:1px solid #e4e4e7"><tr><td align="center" bgcolor="#f4f4f5" style="padding:20px;background-color:#f4f4f5">' +
@@ -268,6 +245,7 @@ function htmlDobrodoslice(input: {
       '<p style="margin:0;color:#18181b;font-family:Arial,Helvetica,sans-serif;font-size:24px;letter-spacing:0.12em;font-weight:800">' +
       kodDobrodoslice +
       '</p></td></tr></table>' +
+      verifikacija +
       '<section class="welcome-section" style="margin:28px 0;padding-top:20px;border-top:1px solid #e4e4e7">' +
       '<h2 style="margin:0 0 10px;color:#18181b;font-size:16px;line-height:1.35;font-weight:700">Kako se koristi kod</h2>' +
       '<table class="welcome-steps" role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" bgcolor="#f4f4f5" style="width:100%;border-collapse:collapse;background-color:#f4f4f5">' +
@@ -285,7 +263,7 @@ function htmlDobrodoslice(input: {
     : '<p class="welcome-copy" style="margin:0;color:#52525b;font-size:16px;line-height:1.6">Drago nam je što ste sa nama. Pratićemo vas kroz novitete, informacije o dostupnosti i korisne savete.</p>';
   return (
     '<!doctype html><html lang="sr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1.0"><meta name="color-scheme" content="light dark"><meta name="supported-color-schemes" content="light dark">' +
-    '<style>:root{color-scheme:light dark;supported-color-schemes:light dark}.welcome-logo-dark{display:none!important;max-height:0;overflow:hidden}@media only screen and (max-width:640px){.welcome-shell{width:100% !important}.welcome-outer{padding:0 !important}.welcome-header{padding:24px 20px !important}.welcome-content{padding:28px 20px !important}.welcome-footer{padding:20px !important}.welcome-step-number{width:28px !important}}@media (prefers-color-scheme:dark){.welcome-logo-light{display:none!important}.welcome-logo-dark{display:block!important;max-height:none!important;overflow:visible!important}.welcome-body,.welcome-page,.welcome-outer,.welcome-shell,.welcome-header,.welcome-footer{background:#2c2c2e !important}.welcome-header,.welcome-footer,.welcome-section{border-color:#48484a !important}.welcome-content h1,.welcome-content h2,.welcome-content p,.welcome-content td,.welcome-content a,.welcome-brand{color:#fafafa !important}.welcome-copy,.welcome-footer,.welcome-eyebrow,.welcome-step-number{color:#c7c7cc !important}.welcome-code-card,.welcome-code-card td,.welcome-steps,.welcome-steps td{background-color:#3a3a3c !important;background-image:linear-gradient(#3a3a3c,#3a3a3c) !important}.welcome-code-card,.welcome-steps td{border-color:#48484a !important}.welcome-button{background:#fafafa !important;color:#2c2c2e !important}}</style>' +
+    '<style>:root{color-scheme:light dark;supported-color-schemes:light dark}.welcome-logo-dark{display:none!important;max-height:0;overflow:hidden}@media only screen and (max-width:640px){.welcome-shell{width:100% !important}.welcome-outer{padding:0 !important}.welcome-header{padding:24px 20px !important}.welcome-content{padding:28px 20px !important}.welcome-footer{padding:20px !important}.welcome-step-number{width:28px !important}}@media (prefers-color-scheme:dark){.welcome-logo-light{display:none!important}.welcome-logo-dark{display:block!important;max-height:none!important;overflow:visible!important}.welcome-body,.welcome-page,.welcome-outer,.welcome-shell,.welcome-header,.welcome-footer{background:#2c2c2e !important}.welcome-header,.welcome-footer,.welcome-section{border-color:#48484a !important}.welcome-content h1,.welcome-content h2,.welcome-content p,.welcome-content td,.welcome-content a,.welcome-brand{color:#fafafa !important}.welcome-copy,.welcome-footer,.welcome-eyebrow,.welcome-step-number{color:#c7c7cc !important}.welcome-code-card,.welcome-code-card td,.welcome-steps,.welcome-steps td{background-color:#3a3a3c !important;background-image:linear-gradient(#3a3a3c,#3a3a3c) !important}.welcome-code-card,.welcome-steps td{border-color:#48484a !important}.welcome-content a.welcome-button{background:#fafafa !important;color:#2c2c2e !important}}</style>' +
     '</head><body class="welcome-body" style="margin:0;padding:0;background:#f4f4f5;color:#18181b;font-family:Arial,Helvetica,sans-serif">' +
     emailPreheader('Dobro došli u DajaShop novosti i ponude.') +
     '' +
@@ -301,9 +279,7 @@ function htmlDobrodoslice(input: {
     '</td></tr><tr><td class="welcome-content" style="padding:38px 44px">' +
     '<h1 style="margin:0 0 12px;color:#18181b;font-size:26px;line-height:1.25;font-weight:700">Dobro došli u DajaShop.</h1>' +
     deoSaKodom +
-    '<p style="margin:0 0 16px"><a class="welcome-button" href="' +
-    shopUrl +
-    '" style="display:inline-block;background:#18181b;color:#ffffff;padding:13px 18px;text-decoration:none;font-size:14px;font-weight:700">Otvori prodavnicu</a></p>' +
+    (input.kodDobrodoslice ? '' : verifikacija) +
     '<section class="welcome-section" style="margin:28px 0 0;padding-top:20px;border-top:1px solid #e4e4e7">' +
     '<h2 style="margin:0 0 8px;color:#18181b;font-size:16px;line-height:1.35;font-weight:700">Šta možete da očekujete</h2>' +
     '<p class="welcome-copy" style="margin:0;color:#52525b;font-size:14px;line-height:1.65">Novitete iz ponude, informacije o dostupnosti i korisne savete za izbor i održavanje sata.</p>' +

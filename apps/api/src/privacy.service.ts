@@ -4,6 +4,7 @@ import type { AppConfig } from '@daja/config';
 import { TransactionManager, type Database, type DbClient } from '@daja/database';
 import type { Logger } from '@daja/observability';
 import { NovostiEmailService } from './novosti-email.service.js';
+import { KOD_DOBRODOSLICE, PromotionsService } from './promotions.service.js';
 import { ValidationFailedError } from '@daja/security';
 import { CONFIG, DATABASE, LOGGER } from './tokens.js';
 import {
@@ -36,7 +37,8 @@ export class PrivacyService {
     @Inject(CONFIG) private readonly config: AppConfig,
     @Inject(DATABASE) private readonly database: Database,
     @Inject(LOGGER) private readonly logger: Logger,
-    @Inject(NovostiEmailService) private readonly email: NovostiEmailService
+    @Inject(NovostiEmailService) private readonly email: NovostiEmailService,
+    @Inject(PromotionsService) private readonly promotions: PromotionsService
   ) {}
 
   async currentPolicy(organizationId: string) {
@@ -131,8 +133,8 @@ export class PrivacyService {
          ON CONFLICT (organization_id, normalized_email) DO UPDATE SET
            active = true, source = EXCLUDED.source, consent_status = 'explicit',
            consent_version = EXCLUDED.consent_version, consented_at = now(),
-           last_confirmation_hash = CASE WHEN newsletter_subscribers.revoked_at IS NULL
-             THEN newsletter_subscribers.last_confirmation_hash END,
+           last_confirmation_hash = NULL, confirmation_token_hash = NULL,
+           confirmation_expires_at = NULL, confirmed_at = NULL,
            revoked_at = NULL, updated_at = now()
          WHERE NOT newsletter_subscribers.active
          RETURNING id`,
@@ -153,41 +155,60 @@ export class PrivacyService {
           },
           client
         );
+        await this.queueWelcomeEmail(client, input.organizationId, email, input.customerId);
       }
-      return { active: true, alreadySubscribed: !subscriber, requiresConfirmation: false };
+      return {
+        active: true,
+        alreadySubscribed: !subscriber,
+        welcomeEmailQueued: Boolean(subscriber),
+        requiresConfirmation: false
+      };
     });
   }
 
   async sendNewsletterVerification(organizationId: string, address: string) {
     const email = normalizeEmail(address);
+    await new TransactionManager(this.database.pool, this.logger).run((client) =>
+      this.queueWelcomeEmail(client, organizationId, email)
+    );
+    return { status: 'queued' as const };
+  }
+
+  private async queueWelcomeEmail(
+    client: DbClient,
+    organizationId: string,
+    email: string,
+    customerId?: string | null
+  ) {
     const token = randomToken();
     const tokenHash = sha256(token);
     const expiresAt = new Date(Date.now() + 24 * 60 * 60 * 1000);
-    return new TransactionManager(this.database.pool, this.logger).run(async (client) => {
-      const pending = await client.query(
-        `UPDATE newsletter_subscribers SET confirmation_token_hash = $3,
-           confirmation_expires_at = $4, updated_at = now()
+    const pending = await client.query<{ id: string }>(
+      `UPDATE newsletter_subscribers SET confirmation_token_hash = $3,
+           confirmation_expires_at = $4, welcome_queued_at = now(), updated_at = now()
          WHERE organization_id = $1 AND normalized_email = $2 AND active
            AND (confirmation_expires_at IS NULL OR confirmation_expires_at <= now() + interval '23 hours 59 minutes')
            AND (confirmed_at IS NULL OR confirmed_at <= now() - interval '1 minute')
          RETURNING id`,
-        [organizationId, email, tokenHash, expiresAt]
-      );
-      if (pending.rowCount) {
-        const url = new URL('/newsletter-confirm', this.config.STOREFRONT_PUBLIC_BASE_URL);
-        url.searchParams.set('token', token);
-        await this.email.posaljiPotvrduEmailaZaKupon(
-          {
-            recipient: email,
-            confirmationUrl: url.toString(),
-            tokenHash,
-            expiresAt
-          },
-          client
-        );
-      }
-      return { status: 'queued' as const };
-    });
+      [organizationId, email, tokenHash, expiresAt]
+    );
+    const subscriber = pending.rows[0];
+    if (!subscriber) return;
+    const url = new URL('/newsletter-confirm', this.config.STOREFRONT_PUBLIC_BASE_URL);
+    url.searchParams.set('token', token);
+    const code = await this.welcomeCodeFor({ organizationId, email, customerId }, client);
+    await this.email.posaljiPorukuDobrodoslice(
+      {
+        recipient: email,
+        confirmationUrl: url.toString(),
+        tokenHash,
+        expiresAt,
+        odjavaUrl: this.odjavaUrlNovosti(subscriber.id),
+        newsletterSubscriberId: subscriber.id,
+        ...(code ? { kodDobrodoslice: code } : {})
+      },
+      client
+    );
   }
 
   async confirmNewsletter(organizationId: string, token: string, client: DbClient) {
@@ -195,7 +216,6 @@ export class PrivacyService {
       id: string;
       email: string;
       organization_id: string;
-      welcome_queued_at: Date | null;
       consent_version: string;
       active: boolean;
       repeated: boolean;
@@ -234,17 +254,17 @@ export class PrivacyService {
         );
       }
     }
-    return { ...subscriber, odjavaUrl: this.odjavaUrlNovosti(subscriber.id) };
+    return subscriber;
   }
 
-  async nemaPrethodnihPorudzbina(
+  async welcomeCodeFor(
     input: {
       organizationId: string;
       email: string;
       customerId?: string | null | undefined;
     },
     client: DbClient = this.database.pool
-  ): Promise<boolean> {
+  ): Promise<string | null> {
     const result = await client.query<{ has_orders: boolean }>(
       `SELECT EXISTS (
          SELECT 1
@@ -258,7 +278,10 @@ export class PrivacyService {
        ) AS has_orders`,
       [input.organizationId, normalizeEmail(input.email), input.customerId ?? null]
     );
-    return result.rows[0]?.has_orders !== true;
+    return result.rows[0]?.has_orders === false &&
+      (await this.promotions.welcomeCodeAvailable(input.organizationId, KOD_DOBRODOSLICE, client))
+      ? KOD_DOBRODOSLICE
+      : null;
   }
 
   async newsletterStatus(input: { organizationId: string; email: string | null | undefined }) {
