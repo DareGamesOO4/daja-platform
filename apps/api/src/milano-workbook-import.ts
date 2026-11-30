@@ -13,6 +13,7 @@ import {
   TransactionManager
 } from '@daja/database';
 import type { Logger } from '@daja/observability';
+import { AppError } from '@daja/security';
 import type { SystemRequestContext } from '@daja/shared';
 import { enqueueCatalogDelivery } from './catalog-delivery.service.js';
 import { ensurePrimaryMediaThumbnail, importRemoteImage } from './remote-media.service.js';
@@ -292,6 +293,7 @@ export function startMilanoWorkbookImport(config: AppConfig, database: Database,
   let stopped = false;
   let timer: ReturnType<typeof setTimeout>;
   let active: Promise<void> | undefined;
+  let nextStatusLog = 0;
 
   async function tick(): Promise<number | null> {
     if (apiUnderLoad()) return 5000;
@@ -306,6 +308,16 @@ export function startMilanoWorkbookImport(config: AppConfig, database: Database,
         )
       ).rows[0]!.locked;
       if (!locked) return 15000;
+      if (Date.now() >= nextStatusLog) {
+        const state = await client.query(
+          `SELECT r.status, count(*)::int AS count
+           FROM import_rows r JOIN import_jobs j ON r.import_job_id=j.id AND j.organization_id=r.organization_id
+           WHERE j.organization_id=$1 AND j.checkpoint->>'workflow'=$2 GROUP BY r.status`,
+          [org, workflow]
+        );
+        logger.info({ rows: state.rows }, 'Milano workbook progress');
+        nextStatusLog = Date.now() + 60000;
+      }
       const row = (
         await client.query<WorkRow>(
           `SELECT r.id,r.import_job_id,r.normalized_payload,jsonb_array_length(r.warnings) AS attempts
@@ -337,6 +349,16 @@ export function startMilanoWorkbookImport(config: AppConfig, database: Database,
       try {
         await processRow(client, row, config, database, tx);
       } catch (error) {
+        if (
+          error instanceof AppError &&
+          (error.code === 'IMAGE_PROCESSING_BUSY' || error.code === 'IMAGE_IMPORT_IN_PROGRESS')
+        ) {
+          logger.warn(
+            { importJob: row.import_job_id, rowId: row.id, code: error.code },
+            'Milano gallery waiting for media capacity'
+          );
+          return 5000;
+        }
         const attempts = row.attempts + 1;
         const retryAt = new Date(
           Date.now() + Math.min(3600, 30 * 2 ** attempts) * 1000
@@ -352,7 +374,12 @@ export function startMilanoWorkbookImport(config: AppConfig, database: Database,
             [row.id, attempts, retryAt, message, org]
           );
         });
-        logger.warn({ err: error, importJob: row.import_job_id, rowId: row.id, attempts }, message);
+        const errorCode =
+          error && typeof error === 'object' && 'code' in error ? String(error.code) : undefined;
+        logger.warn(
+          { err: error, errorCode, importJob: row.import_job_id, rowId: row.id, attempts },
+          message
+        );
       }
       return 500;
     } finally {

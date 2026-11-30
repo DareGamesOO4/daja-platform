@@ -8,6 +8,7 @@ const context = new AsyncLocalStorage<AbortSignal>();
 const waiting: Array<() => void> = [];
 let active = false;
 let connection: Redis | undefined;
+let idleDisconnect: ReturnType<typeof setTimeout> | undefined;
 const LOCK = 'daja:media-processing:v1';
 const LEASE_MS = 300_000;
 const releaseScript =
@@ -56,6 +57,7 @@ export async function runMediaProcessing<T>(
       waiting.push(resume);
     });
   } else active = true;
+  clearTimeout(idleDisconnect);
   const token = randomUUID();
   const controller = new AbortController();
   let owned = false;
@@ -123,7 +125,14 @@ export async function runMediaProcessing<T>(
     if (next) next();
     else {
       active = false;
-      connection?.disconnect();
+      // Closing is asynchronous. Never hand a subsequent gallery image the
+      // closing socket, even when it arrives exactly at the idle deadline.
+      idleDisconnect = setTimeout(() => {
+        const idle = connection;
+        connection = undefined;
+        idle?.disconnect();
+      }, 15_000);
+      idleDisconnect.unref();
     }
   }
 }
