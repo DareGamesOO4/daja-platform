@@ -42,6 +42,7 @@ const claimSchema = z.object({
   leaseToken: z.uuid(),
   expiresAt: z.iso.datetime(),
   customSizes: z.boolean().optional(),
+  continueImmediately: z.boolean().optional(),
   profile: profileSchema.optional(),
   source: z.object({ url: z.url(), sha256: z.string().regex(/^[a-f0-9]{64}$/) }),
   uploads: z.object({ avif: z.url(), webp: z.url(), avifThumb: z.url(), webpThumb: z.url() })
@@ -264,12 +265,24 @@ async function handleClaim(
     });
   }
   activity('Potvrda rezultata na serveru');
-  const response = await retryTransfer(
-    () =>
-      api(config, 'complete', { id: claim.id, leaseToken: claim.leaseToken, files }, leaseSignal),
-    leaseSignal
-  );
-  await response.body?.cancel();
+  const complete = () =>
+    api(config, 'complete', { id: claim.id, leaseToken: claim.leaseToken, files }, leaseSignal);
+  for (;;) {
+    try {
+      const response = await retryTransfer(complete, leaseSignal);
+      await response.body?.cancel();
+      break;
+    } catch (error) {
+      // Keep the already uploaded files while the other PC is being verified.
+      if (
+        !claim.continueImmediately ||
+        !(error instanceof HttpFailure) ||
+        (error.code !== 'IMAGE_PROCESSING_BUSY' && error.status !== 429)
+      )
+        throw error;
+      await delay(error.status === 429 ? 15_000 : 3_000, undefined, { signal: leaseSignal });
+    }
+  }
 }
 
 async function loadConfig(configPath: string) {
@@ -532,7 +545,10 @@ async function work(configPath: string, statusPath?: string) {
       });
     }
     const now = Date.now();
-    const pause = Math.max(retryDelay, imagePollDelay(now, activeUntil));
+    const pause =
+      currentClaim?.continueImmediately && !claimErrorMessage
+        ? 0
+        : Math.max(retryDelay, imagePollDelay(now, activeUntil));
     nextClaimAt = now + pause;
     if (claimErrorMessage)
       console.error(

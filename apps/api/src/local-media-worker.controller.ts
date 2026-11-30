@@ -338,17 +338,19 @@ export class LocalMediaWorkerController {
     const storage = new R2MediaStorageAdapter(this.config);
     const token = randomUUID();
     const job = await new TransactionManager(this.db.pool, this.logger).run(async (client) => {
-      // Serialize claims per organization. Only one PC job may be outstanding.
+      // Count existing leases and reserve the next distinct image under the same lock.
       await client.query('SELECT pg_advisory_xact_lock(hashtext($1))', [
         'local-media:' + organizationId
       ]);
       const saved = (
-        await client.query<{ profile: unknown }>(
-          'SELECT profile FROM media_worker_settings WHERE organization_id=$1',
+        await client.query<{ profile: unknown; drain_image_queue: boolean }>(
+          'SELECT profile,drain_image_queue FROM media_worker_settings WHERE organization_id=$1',
           [organizationId]
         )
-      ).rows[0]?.profile;
-      const profile = mediaWorkerProfileSchema.safeParse(saved).data ?? defaultMediaWorkerProfile;
+      ).rows[0];
+      const profile =
+        mediaWorkerProfileSchema.safeParse(saved?.profile).data ?? defaultMediaWorkerProfile;
+      const drain = saved?.drain_image_queue === true;
       await client.query(
         `INSERT INTO media_worker_settings(organization_id,pc_seen_at,pc_available_at)
          VALUES($1,now(),CASE WHEN NOT $2::boolean THEN now() END)
@@ -368,24 +370,39 @@ export class LocalMediaWorkerController {
             ' AND (j.lease_until IS NULL OR j.lease_until<=now()) AND a.status=' +
             "'ready'" +
             ' AND a.deleted_at IS NULL AND a.storage_key=j.avif_main_key' +
-            ' AND NOT EXISTS (SELECT 1 FROM media_derivative_jobs active WHERE active.organization_id=$1 AND active.local_worker AND active.lease_until>now())' +
+            ' AND (SELECT count(*) FROM media_derivative_jobs active WHERE active.organization_id=$1 AND active.local_worker AND active.lease_until>now()) < $4::int' +
             ' ORDER BY j.available_at,j.created_at,j.media_asset_id LIMIT 1 FOR UPDATE OF j SKIP LOCKED' +
             ') UPDATE media_derivative_jobs j SET lease_until=now()+interval ' +
             "'5 minutes'" +
             ",lease_token=$2,lease_worker='pc',attempts=j.attempts+1" +
             ' FROM candidate c,media_assets a WHERE j.organization_id=$1 AND j.media_asset_id=c.media_asset_id AND a.id=j.media_asset_id' +
             ' RETURNING j.media_asset_id,j.source_key,j.source_checksum,j.lease_until,to_jsonb(a) AS asset',
-          [organizationId, token, Boolean(protocol.data.managed)]
+          [organizationId, token, Boolean(protocol.data.managed), drain ? 2 : 1]
         )
       ).rows[0];
-      if (!claimed) return null;
+      if (!claimed) {
+        if (drain)
+          await client.query(
+            `UPDATE media_worker_settings SET drain_image_queue=false WHERE organization_id=$1
+             AND NOT EXISTS (
+               SELECT 1 FROM media_derivative_jobs j JOIN media_assets a
+               ON a.id=j.media_asset_id AND a.organization_id=j.organization_id
+               WHERE j.organization_id=$1 AND j.local_worker AND j.paused_at IS NULL
+               AND (j.attempts<8 OR j.lease_until>now()) AND a.status='ready'
+               AND a.deleted_at IS NULL AND a.storage_key=j.avif_main_key)
+             AND NOT EXISTS (SELECT 1 FROM import_jobs WHERE organization_id=$1 AND status='executing'
+               AND checkpoint->>'workflow'='milano-eyewear-20261130')`,
+            [organizationId]
+          );
+        return null;
+      }
       const keys = productMediaVariantKeys(claimed.asset, token);
       await client.query(
         'INSERT INTO media_storage_deletions(organization_id,storage_key,media_asset_id,available_at) ' +
           "SELECT $1,key,$3,now()+interval '20 minutes' FROM unnest($2::text[]) AS uploads(key) ON CONFLICT DO NOTHING",
         [organizationId, variants.map((variant) => keys[variant]), claimed.media_asset_id]
       );
-      return { ...claimed, keys, profile };
+      return { ...claimed, keys, profile, drain };
     });
     if (!job || 'paused' in job) {
       if (job) response.setHeader('X-Daja-Worker-Paused', '1');
@@ -408,6 +425,7 @@ export class LocalMediaWorkerController {
       leaseToken: token,
       expiresAt: job.lease_until.toISOString(),
       customSizes: true,
+      continueImmediately: job.drain,
       productSlug:
         typeof job.asset.metadata?.productSlug === 'string'
           ? job.asset.metadata.productSlug
