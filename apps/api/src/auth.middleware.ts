@@ -48,7 +48,7 @@ function isCustomerRoute(path: string): boolean {
   const normalized = path.replace(/^\/api\/v1/, '');
   return (
     normalized.startsWith('/customer-auth') ||
-    /^\/media\/local-worker\/(?:claim|complete|queue|status|linkel\/(?:claim|complete|rapid-start))\/?$/.test(
+    /^\/media\/local-worker\/(?:claim|complete|fail|queue|status|linkel\/(?:claim|complete|rapid-start))\/?$/.test(
       normalized
     ) ||
     /^\/media\/local-worker\/stilius\/(?:claim|complete)\/?$/.test(normalized) ||
