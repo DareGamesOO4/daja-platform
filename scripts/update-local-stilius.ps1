@@ -179,7 +179,14 @@ if (!$PreserveWorkerConfig) {
     $config | Add-Member -NotePropertyName checkStilius -NotePropertyValue $true -Force
     if ($InstallAll) { $config | Add-Member -NotePropertyName checkLinkel -NotePropertyValue $true -Force }
 }
-$originalProgram = [IO.File]::ReadAllBytes($program)
+$programTargets = @($program)
+if ($systemInstall -and (Get-Item -LiteralPath $program).Length -lt 4096 -and
+    ([IO.File]::ReadAllText($program)).Contains("import('./worker-normal.mjs')")) {
+    # The one-off queue launcher chooses run/drain. Keep it and update both engines.
+    $programTargets = @((Join-Path $destination 'worker-normal.mjs'), (Join-Path $destination 'worker-milano-drain.mjs'))
+}
+$originalPrograms = @{}
+foreach ($target in $programTargets) { $originalPrograms[$target] = [IO.File]::ReadAllBytes($target) }
 $utf8 = [Text.UTF8Encoding]::new($false)
 
 function Start-DajaWorker {
@@ -211,7 +218,7 @@ try {
     if ($InstallAll) {
         if ($systemInstall -or $PreserveWorkerConfig) {
             Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'node_modules') -Destination $destination -Recurse -Force
-            Copy-Item -LiteralPath $newProgram -Destination $program -Force
+            foreach ($target in $programTargets) { Copy-Item -LiteralPath $newProgram -Destination $target -Force }
         } else {
             Copy-DajaPayload $destination
         }
@@ -219,14 +226,14 @@ try {
         $modules = Join-Path $destination 'node_modules'
         New-Item -ItemType Directory -Path $modules -Force | Out-Null
         Copy-Item -LiteralPath $browserLibrary -Destination $modules -Recurse -Force
-        Copy-Item -LiteralPath $newProgram -Destination $program -Force
+        foreach ($target in $programTargets) { Copy-Item -LiteralPath $newProgram -Destination $target -Force }
     }
     if (!$PreserveWorkerConfig) { [IO.File]::WriteAllText($configPath, ($config | ConvertTo-Json -Depth 12), $utf8) }
     if ($InstallAll -and !$systemInstall -and !$PreserveWorkerConfig) { Install-FullDajaStudio -UserWorker }
     if (!$InstallAll -and (Test-Path -LiteralPath $studio -PathType Leaf)) { Update-DajaStudio }
     Start-DajaWorker
 } catch {
-    [IO.File]::WriteAllBytes($program, $originalProgram)
+    foreach ($target in $programTargets) { [IO.File]::WriteAllBytes($target, $originalPrograms[$target]) }
     if (!$PreserveWorkerConfig) { [IO.File]::WriteAllText($configPath, $originalConfig, $utf8) }
     Start-DajaWorker
     throw

@@ -2,6 +2,7 @@ import type pg from 'pg';
 import { SyncRepository, mediaProcessingActive, type Database } from '@daja/database';
 import { randomUUID } from 'node:crypto';
 import { recordSupplierStatistics } from './supplier-metrics.js';
+import { stiliusProductUrl } from './stilius-url.js';
 import type { Logger } from '@daja/observability';
 import { ValidationFailedError } from '@daja/security';
 
@@ -135,6 +136,14 @@ export async function saveNumberedLink(
     [organizationId, productId, provider]
   );
   const row = existing.rows[0];
+  // Changing just the supplier's domain must not start a new product/check history.
+  if (
+    provider === 'qandq' &&
+    row?.url &&
+    !row.removed &&
+    stiliusProductUrl(URL.parse(row.url)) === url
+  )
+    return;
   if (!row)
     await client.query(
       `INSERT INTO supplier_product_links(organization_id,product_id,provider_code,url) VALUES ($1,$2,$3,$4)`,

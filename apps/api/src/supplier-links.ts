@@ -1,6 +1,7 @@
 import type pg from 'pg';
 import { ValidationFailedError } from '@daja/security';
 import { saveNumberedLink } from './supplier-queue.js';
+import { stiliusProductUrl } from './stilius-url.js';
 
 export function normalizeEkkaUrl(value: string | null): string | null {
   if (value === null || value.trim() === '') return null;
@@ -86,17 +87,20 @@ export function normalizeAdditionalUrl(
   } catch {
     throw new ValidationFailedError('Link dobavljača nije ispravna URL adresa');
   }
-  const hosts: Record<AdditionalProvider, string[]> = {
+  if (provider === 'qandq') {
+    const canonical = stiliusProductUrl(url);
+    if (!canonical)
+      throw new ValidationFailedError('Link mora biti direktna HTTPS adresa Stilius artikla');
+    return canonical;
+  }
+  const hosts = {
     milano: ['milanogroup.eu', 'www.milanogroup.eu'],
-    timezone: ['timezone-bg.com', 'www.timezone-bg.com'],
-    qandq: ['qandq-casio.com', 'www.qandq-casio.com']
+    timezone: ['timezone-bg.com', 'www.timezone-bg.com']
   };
   const validPath =
-    provider === 'qandq'
-      ? url.pathname === '/product.php' && /^[1-9]\d*$/.test(url.searchParams.get('id') ?? '')
-      : provider === 'milano'
-        ? /^\/shop\/sunglasses\/.+\/.+/.test(url.pathname)
-        : /^\/product\/.+/.test(url.pathname);
+    provider === 'milano'
+      ? /^\/shop\/sunglasses\/.+\/.+/.test(url.pathname)
+      : /^\/product\/.+/.test(url.pathname);
   if (
     url.protocol !== 'https:' ||
     !hosts[provider].includes(url.hostname.toLowerCase()) ||
@@ -109,8 +113,6 @@ export function normalizeAdditionalUrl(
       'Link mora biti direktna HTTPS adresa artikla kod izabranog dobavljača'
     );
   }
-  if (provider === 'qandq')
-    return `https://www.qandq-casio.com/product.php?id=${url.searchParams.get('id')}`;
   url.hash = '';
   return url.toString();
 }

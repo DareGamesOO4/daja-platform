@@ -48,11 +48,11 @@ function validatePlan(plan) {
       throw Error('Missing or duplicate identity');
     ids.add(row.variantId);
     products.add(row.productId);
-    const sourcePrice = (key, host) => {
+    const sourcePrice = (key, ...hosts) => {
       const source = row.sources[key];
       if (source?.status !== 'verified') return null;
       if (
-        new URL(source.finalUrl ?? source.url).hostname.replace(/^www\./, '') !== host ||
+        !hosts.includes(new URL(source.finalUrl ?? source.url).hostname.replace(/^www\./, '')) ||
         source.currency !== 'EUR' ||
         source.http !== 200
       )
@@ -62,7 +62,7 @@ function validatePlan(plan) {
       return scaled(source.priceEUR, 2) * rate;
     };
     const timezone = sourcePrice('timezone', 'timezone-bg.com');
-    const stilius = sourcePrice('qandq', 'qandq-casio.com');
+    const stilius = sourcePrice('qandq', 'stiliusltd.com', 'qandq-casio.com');
     let numerator,
       denominator = 1000000n,
       rule;

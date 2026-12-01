@@ -171,9 +171,18 @@ export class LocalMediaWorkerController {
   }
 
   @Post('stilius/claim')
-  async claimStilius(@Req() request: Request, @Res({ passthrough: true }) response: Response) {
+  async claimStilius(
+    @Req() request: Request,
+    @Body() body: unknown,
+    @Res({ passthrough: true }) response: Response
+  ) {
     const organizationId = this.authenticate(request);
     response.setHeader('Cache-Control', 'no-store');
+    // Older Studios cannot follow the supplier's domain change and would pause the shared queue.
+    if (!z.object({ catalogHost: z.literal('stiliusltd.com') }).safeParse(body).success) {
+      response.status(204);
+      return;
+    }
     const job = await claimLocalStilius(this.db.pool, organizationId);
     if (job) return job;
     response.status(204);

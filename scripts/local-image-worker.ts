@@ -555,7 +555,7 @@ async function work(configPath: string, statusPath?: string, drainOnly = false) 
     }
     const now = Date.now();
     const pause =
-      currentClaim?.continueImmediately && !claimErrorMessage
+      drainOnly && currentClaim?.continueImmediately && !claimErrorMessage
         ? 0
         : Math.max(retryDelay, imagePollDelay(now, activeUntil));
     nextClaimAt = now + pause;
