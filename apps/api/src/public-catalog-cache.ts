@@ -60,7 +60,7 @@ export function catalogEntry<T extends Value>(
     const times = [item.saleValidUntil, item.nextSaleStartsAt]
       .map((date) => (typeof date === 'string' ? Date.parse(date) : NaN))
       .filter(Number.isFinite);
-    return Math.min(...times, boundary(item.items), boundary(item.groups));
+    return Math.min(...times, boundary(item.items), boundary(item.groups), boundary(item.variantGroup));
   };
   return {
     value,

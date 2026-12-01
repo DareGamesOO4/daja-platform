@@ -6,7 +6,6 @@ import {
   ValidationFailedError
 } from '@daja/security';
 import { z } from 'zod';
-import { createHash } from 'node:crypto';
 
 type Client = Pick<Database['pool'], 'query'>;
 export interface GroupProduct {
@@ -149,8 +148,10 @@ export async function loadGroupState(
     COALESCE((SELECT jsonb_agg(g) FROM catalog_variant_groups g WHERE g.organization_id=$1), '[]'::jsonb) AS groups,
     COALESCE((SELECT jsonb_agg(m) FROM catalog_variant_group_products m WHERE m.organization_id=$1), '[]'::jsonb) AS policies,
     COALESCE((SELECT revision FROM catalog_variant_group_versions WHERE organization_id=$1),0) AS revision,
-    (SELECT md5(COALESCE(jsonb_agg(jsonb_build_array(p.id,p.name) ORDER BY p.id)::text,'[]'))
-     FROM products p WHERE p.organization_id=$1 AND p.deleted_at IS NULL) AS "catalogRevision"`,
+    (SELECT md5(COALESCE(jsonb_agg(jsonb_build_array(p.id,p.name,p.brand_id,b.name,d.slug,d.name) ORDER BY p.id)::text,'[]'))
+     FROM products p LEFT JOIN brands b ON b.organization_id=p.organization_id AND b.id=p.brand_id
+     LEFT JOIN departments d ON d.organization_id=p.organization_id AND d.id=p.department_id
+     WHERE p.organization_id=$1 AND p.deleted_at IS NULL) AS "catalogRevision"`,
     [organizationId, includeImages]
   );
   return result.rows[0]!;
@@ -291,109 +292,6 @@ export function resolveGroupMembers(state: GroupState, productId: string): strin
   const base = prefix(product);
   if (base === null) return [productId];
   return state.products.filter((p) => matchesPrefix(p, base) && !owners.has(p.id)).map((p) => p.id);
-}
-
-const orientStarBrandSql = `upper(btrim(b.name)) = '${orientStarBrand}'`;
-const orientStarKeySql = `'${orientStarKeyPrefix}' || substring(upper(btrim(p.name)) FROM $3::text)`;
-
-function matchesAutomaticPrefixSql(value: string): string {
-  return `CASE WHEN left(${value},8)='naocare:' THEN catalog_eyewear_group_key(p.name,d.slug,p.brand_id::text)=${value}
-    WHEN left(${value},${orientStarKeyPrefix.length})='${orientStarKeyPrefix}' OR ${orientStarBrandSql}
-      THEN d.slug IS DISTINCT FROM 'naocare' AND ${orientStarBrandSql} AND (${orientStarKeySql})=${value}
-    ELSE left(p.name, length(${value}))=${value} END`;
-}
-
-// Public product pages need only one group, not the admin catalog snapshot.
-export async function loadPublicGroupMembers(
-  db: Client,
-  organizationId: string,
-  slug: string
-): Promise<{ sourceId: string; ids: string[]; groupId: string } | null> {
-  const result = await db.query<{ sourceId: string; ids: string[]; groupKey: string }>(
-    `WITH source AS (
-    SELECT p.id, p.name,
-      (policy.product_id IS NOT NULL OR rule.id IS NOT NULL) AS has_owner,
-      CASE WHEN policy.product_id IS NOT NULL THEN policy.group_id
-        WHEN rule.follow_auto THEN rule.id ELSE NULL END AS owner_id,
-      CASE WHEN d.slug='naocare' THEN catalog_eyewear_group_key(p.name,d.slug,p.brand_id::text)
-        WHEN ${orientStarBrandSql} THEN ${orientStarKeySql}
-        WHEN strpos(p.name, '-') > 0 THEN regexp_replace(p.name, '-[^-]*$', '') ELSE NULL END AS base
-    FROM products p
-    LEFT JOIN departments d ON d.id=p.department_id AND d.organization_id=p.organization_id
-    LEFT JOIN brands b ON b.id=p.brand_id AND b.organization_id=p.organization_id
-    LEFT JOIN catalog_variant_group_products policy ON policy.organization_id=p.organization_id AND policy.product_id=p.id
-    LEFT JOIN LATERAL (
-      SELECT g.id, g.follow_auto FROM catalog_variant_groups g
-      WHERE g.organization_id=p.organization_id AND g.kind='automatic' AND g.customized
-        AND ${matchesAutomaticPrefixSql('g.source_prefix')}
-      ORDER BY length(g.source_prefix) DESC LIMIT 1
-    ) rule ON true
-    WHERE p.organization_id=$1 AND p.slug=$2 AND p.deleted_at IS NULL AND p.active AND p.published
-      AND EXISTS (SELECT 1 FROM product_variants v WHERE v.organization_id=p.organization_id
-        AND v.product_id=p.id AND v.active AND v.published AND v.deleted_at IS NULL)
-  ), target AS MATERIALIZED (
-    SELECT s.*, CASE WHEN NOT s.has_owner THEN s.base
-      WHEN g.kind='automatic' AND g.customized AND g.follow_auto THEN g.source_prefix END AS auto_prefix
-    FROM source s LEFT JOIN catalog_variant_groups g ON g.organization_id=$1 AND g.id=s.owner_id
-  ), candidate_ids AS MATERIALIZED (
-    SELECT t.id FROM target t WHERE t.owner_id IS NULL AND t.auto_prefix IS NULL
-    UNION
-    SELECT m.product_id FROM target t JOIN catalog_variant_group_products m
-      ON m.organization_id=$1 AND m.group_id=t.owner_id
-    UNION
-    SELECT p.id FROM target t
-    JOIN departments d ON d.organization_id=$1 AND d.slug='naocare'
-    JOIN products p ON p.organization_id=d.organization_id AND p.department_id=d.id
-      AND catalog_eyewear_group_key(p.name,'naocare',p.brand_id::text)=t.auto_prefix
-    WHERE left(t.auto_prefix,8)='naocare:' AND p.active AND p.published AND p.deleted_at IS NULL
-    UNION
-    SELECT p.id FROM target t
-    JOIN products p ON p.organization_id=$1 AND p.active AND p.published AND p.deleted_at IS NULL
-    LEFT JOIN departments d ON d.id=p.department_id AND d.organization_id=p.organization_id
-    LEFT JOIN brands b ON b.id=p.brand_id AND b.organization_id=p.organization_id
-    WHERE left(t.auto_prefix,8)<>'naocare:' AND ${matchesAutomaticPrefixSql('t.auto_prefix')}
-  )
-  SELECT t.id AS "sourceId",
-    CASE WHEN t.owner_id IS NOT NULL THEN 'group:' || t.owner_id::text
-      WHEN NOT t.has_owner AND t.base IS NOT NULL THEN 'auto:' || t.base
-      ELSE 'product:' || t.id::text END AS "groupKey", ARRAY(
-    SELECT p.id FROM candidate_ids c JOIN products p ON p.id=c.id
-    LEFT JOIN departments d ON d.id=p.department_id AND d.organization_id=p.organization_id
-    LEFT JOIN brands b ON b.id=p.brand_id AND b.organization_id=p.organization_id
-    LEFT JOIN catalog_variant_group_products policy ON policy.organization_id=p.organization_id AND policy.product_id=p.id
-    LEFT JOIN LATERAL (
-      SELECT g.id, g.follow_auto FROM catalog_variant_groups g
-      WHERE g.organization_id=p.organization_id AND g.kind='automatic' AND g.customized
-        AND ${matchesAutomaticPrefixSql('g.source_prefix')}
-      ORDER BY length(g.source_prefix) DESC LIMIT 1
-    ) rule ON true
-    WHERE p.organization_id=$1 AND p.deleted_at IS NULL AND p.active AND p.published
-      AND EXISTS (SELECT 1 FROM product_variants v WHERE v.organization_id=p.organization_id
-        AND v.product_id=p.id AND v.active AND v.published AND v.deleted_at IS NULL)
-      AND (
-        (t.has_owner AND t.owner_id IS NULL AND p.id=t.id)
-        OR (t.has_owner AND t.owner_id IS NOT NULL AND (
-          policy.group_id=t.owner_id
-          OR (policy.product_id IS NULL AND t.auto_prefix IS NOT NULL AND rule.id=t.owner_id AND rule.follow_auto)
-        ))
-        OR (NOT t.has_owner AND policy.product_id IS NULL AND rule.id IS NULL)
-      )
-    ORDER BY p.name, p.id
-  ) AS ids FROM target t`,
-    [organizationId, slug, orientStarReference]
-  );
-  const row = result.rows[0];
-  if (!row) return null;
-  return {
-    sourceId: row.sourceId,
-    ids: row.ids,
-    // Public SEO identifiers must fit Google's 50-character limit. Keep a
-    // deterministic 160-bit prefix; internal group identities remain unchanged.
-    groupId: createHash('sha256')
-      .update(`${organizationId}:${row.groupKey}`)
-      .digest('hex')
-      .slice(0, 40)
-  };
 }
 
 export async function mutateGroups(

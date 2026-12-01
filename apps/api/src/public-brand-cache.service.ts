@@ -11,11 +11,13 @@ import {
 import { publicListingParams } from './catalog-page-params.js';
 import { catalogEntry } from './public-catalog-cache.js';
 import { apiUnderLoad } from './runtime/abuse-protection.js';
+import { RealtimeGateway } from './realtime.gateway.js';
 import { CONFIG, DATABASE, LOGGER } from './tokens.js';
 
 const REFRESH_INTERVAL = 5 * 60_000;
 const CHANGE_DELAY = 500;
 const CHANNEL = 'public_catalog_changed';
+const VARIANT_CHANNEL = 'storefront_variant_membership_changed';
 const DEFAULT_LISTINGS = {
   '/catalog': 'satovi',
   '/muski-satovi': 'satovi',
@@ -33,6 +35,7 @@ export class PublicBrandCacheService implements OnModuleInit, OnModuleDestroy {
   private listener: pg.Client | undefined;
   private reconnectTimer: NodeJS.Timeout | undefined;
   private refreshTimer: NodeJS.Timeout | undefined;
+  private variantTimer: NodeJS.Timeout | undefined;
   private warming: AbortController | undefined;
   private cache: BrandPages | undefined;
   private readonly defaults = new Map<string, { value: Listing; expiresAt: number }>();
@@ -42,7 +45,8 @@ export class PublicBrandCacheService implements OnModuleInit, OnModuleDestroy {
   constructor(
     @Inject(CONFIG) private readonly config: AppConfig,
     @Inject(DATABASE) private readonly database: Database,
-    @Inject(LOGGER) private readonly logger: Logger
+    @Inject(LOGGER) private readonly logger: Logger,
+    @Inject(RealtimeGateway) private readonly realtime: RealtimeGateway
   ) {}
 
   onModuleInit() {
@@ -53,6 +57,7 @@ export class PublicBrandCacheService implements OnModuleInit, OnModuleDestroy {
     this.stopped = true;
     clearTimeout(this.reconnectTimer);
     clearTimeout(this.refreshTimer);
+    clearTimeout(this.variantTimer);
     this.warming?.abort();
     await this.listener?.end().catch(() => {});
   }
@@ -143,18 +148,30 @@ export class PublicBrandCacheService implements OnModuleInit, OnModuleDestroy {
     client.on('error', reconnect);
     client.on('end', reconnect);
     client.on('notification', (message) => {
-      if (message.channel === CHANNEL && message.payload === this.config.PUBLIC_ORGANIZATION_ID)
-        this.invalidate();
+      if (message.payload !== this.config.PUBLIC_ORGANIZATION_ID) return;
+      if (message.channel === CHANNEL) this.invalidate();
+      if (message.channel === VARIANT_CHANNEL) this.notifyVariantChange();
     });
     try {
       await client.connect();
       await client.query(`LISTEN ${CHANNEL}`);
+      await client.query(`LISTEN ${VARIANT_CHANNEL}`);
       if (this.stopped || this.listener !== client) return;
       this.listening = true;
       this.invalidate();
+      this.notifyVariantChange();
     } catch (error) {
       reconnect(error instanceof Error ? error : new Error(String(error)));
     }
+  }
+
+  private notifyVariantChange() {
+    const organizationId = this.config.PUBLIC_ORGANIZATION_ID;
+    if (!organizationId || this.variantTimer || this.stopped) return;
+    this.variantTimer = setTimeout(() => {
+      this.variantTimer = undefined;
+      this.realtime.publish({ organizationId, event: 'catalog.variant-groups.updated', payload: {} });
+    }, CHANGE_DELAY).unref();
   }
 
   private invalidate() {

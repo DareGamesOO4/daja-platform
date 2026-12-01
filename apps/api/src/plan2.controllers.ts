@@ -155,7 +155,6 @@ import {
 } from './workforce-sessions.js';
 import {
   loadGroupState,
-  loadPublicGroupMembers,
   groupOverview,
   mutateGroups,
   groupSaveSchema,
@@ -804,35 +803,15 @@ export class PublicCatalogController {
     @Res({ passthrough: true }) response: Response
   ) {
     const ctx = this.publicContext(request);
-    const repository = new CatalogRepository(this.database.pool);
     const normalizedSlug = parseWithSchema(slugSchema, slug);
     response.setHeader('Cache-Control', 'no-store');
     return publicCatalogResponse(
-      this.config.PUBLIC_CATALOG_CACHE_V2,
-      request,
-      response,
+      this.config.PUBLIC_CATALOG_CACHE_V2, request, response,
       `${ctx.organizationId}:variants:${normalizedSlug}`,
       async () => {
-        const group = await loadPublicGroupMembers(
-          this.database.pool,
-          ctx.organizationId,
-          normalizedSlug
-        );
+        const group = await new CatalogRepository(this.database.pool).publicVariantGroup(ctx, normalizedSlug, false);
         if (!group) throw new NotFoundException('Product not found');
-        const { ids, sourceId } = group;
-        if (ids.length < 2) return { items: [], groupId: null };
-        const result = await repository.listPublicProducts(ctx, {
-          productIds: ids,
-          limit: ids.length
-        });
-        // Internal names and private group metadata never enter the public payload.
-        const unique = [...new Map(result.items.map((item) => [item.productId, item])).values()];
-        if (unique.length < 2 || !unique.some((item) => item.productId === sourceId))
-          return { items: [], groupId: null };
-        return {
-          items: unique.filter((item) => item.productId !== sourceId),
-          groupId: group.groupId
-        };
+        return group;
       }
     );
   }
@@ -848,11 +827,23 @@ export class PublicCatalogController {
     const ctx = this.publicContext(request);
     const normalizedSlug = parseWithSchema(slugSchema, slug);
     const repository = new CatalogRepository(this.database.pool);
+    response.setHeader('Cache-Control', 'no-store');
+    const loadGroup = async () => {
+      try {
+        return await repository.publicVariantGroup(ctx, normalizedSlug, true) || { items: [], groupId: null };
+      } catch (error) {
+        // Let the product open and the selector retry independently.
+        this.logger.warn({ err: error, slug: normalizedSlug }, 'Public variant group unavailable');
+        return undefined;
+      }
+    };
     if (variant) {
       const id = parseWithSchema(uuidSchema, variant);
-      const product = await repository.getPublicProductBySlug(ctx, normalizedSlug, undefined, id);
+      const [product, variantGroup] = await Promise.all([
+        repository.getPublicProductBySlug(ctx, normalizedSlug, undefined, id), loadGroup()
+      ]);
       if (!product) throw new NotFoundException('Product variant not found');
-      return product;
+      return { ...product, variantGroup };
     }
     const load = async () => {
       const product = await repository.getPublicProductBySlug(ctx, normalizedSlug);
@@ -861,51 +852,58 @@ export class PublicCatalogController {
       return redirectTo ? { redirectTo: `/product/${redirectTo}` } : null;
     };
     const started = performance.now();
-    response.setHeader('Cache-Control', 'no-store');
     const force = realtime === '1' || bypassCatalogCache(request);
     if (!this.config.PUBLIC_CATALOG_CACHE_V2) {
-      const result = await load();
-      if (!result && realtime !== '1') throw new NotFoundException('Product not found');
-      return result;
+      const [product, variantGroup] = await Promise.all([load(), loadGroup()]);
+      if (!product && realtime !== '1') throw new NotFoundException('Product not found');
+      return product && !('redirectTo' in product) ? { ...product, variantGroup } : product;
     }
     const cacheKey = productCacheKey(ctx.organizationId, normalizedSlug);
     const epochKey = productCacheEpoch(ctx.organizationId);
-    const result = await readPublicCatalog(
-      `${ctx.organizationId}:product:${normalizedSlug}${force ? ':refresh' : ''}`,
-      async (current) => {
-        const redisRead = force
-          ? null
-          : await this.catalogDelivery.readPublicProductCache(cacheKey, epochKey);
-        if (redisRead?.[0] && current()) {
-          try {
-            const entry = JSON.parse(redisRead[0]) as ReturnType<typeof catalogEntry>;
-            if (entry.freshUntil > Date.now()) return { entry, source: 'redis' };
-          } catch {
-            /* An invalid cache entry is a miss. */
-          }
+    const readDetail = async (current: () => boolean) => {
+      const redisRead = force
+        ? null
+        : await this.catalogDelivery.readPublicProductCache(cacheKey, epochKey);
+      if (redisRead?.[0] && current()) {
+        try {
+          const entry = JSON.parse(redisRead[0]) as ReturnType<typeof catalogEntry>;
+          if (entry.freshUntil > Date.now()) return { entry, source: 'redis' };
+        } catch {
+          /* An invalid cache entry is a miss. */
         }
-        const generatedAt = Date.now();
-        const value = await load();
-        if (!value || ('redirectTo' in value && typeof value.redirectTo === 'string'))
-          return { value };
-        const entry = catalogEntry(value, generatedAt);
-        const ttl = entry.freshUntil - Date.now();
-        if (redisRead && current() && ttl > 0) {
-          const encoded = JSON.stringify(entry);
-          if (Buffer.byteLength(encoded) <= 256 * 1024) {
-            this.catalogDelivery.rememberPublicProductCache(
-              cacheKey,
-              epochKey,
-              redisRead[1],
-              ttl,
-              encoded
-            );
-          }
-        }
-        return { entry, source: 'database' };
       }
+      const generatedAt = Date.now();
+      const value = await load();
+      if (!value || ('redirectTo' in value && typeof value.redirectTo === 'string'))
+        return { value };
+      const entry = catalogEntry(value, generatedAt);
+      const ttl = entry.freshUntil - Date.now();
+      if (redisRead && current() && ttl > 0) {
+        const encoded = JSON.stringify(entry);
+        if (Buffer.byteLength(encoded) <= 256 * 1024) {
+          this.catalogDelivery.rememberPublicProductCache(
+            cacheKey,
+            epochKey,
+            redisRead[1],
+            ttl,
+            encoded
+          );
+        }
+      }
+      return { entry, source: 'database' };
+    };
+    // Redis caches just this product. A cached sibling must never decide which
+    // members are public now. Coalesce both reads for simultaneous visitors.
+    const [result, variantGroup] = await readPublicCatalog(
+      `${ctx.organizationId}:product:${normalizedSlug}${force ? ':refresh' : ''}`,
+      current => Promise.all([readDetail(current), loadGroup()])
     );
-    if (result.entry) return replyCatalog(request, response, result.entry, result.source, started);
+    if (result.entry) {
+      if (!variantGroup) return result.entry.value;
+      const { value, generatedAt, freshUntil } = result.entry;
+      const combined = catalogEntry({ ...value, variantGroup }, generatedAt, freshUntil - generatedAt);
+      return replyCatalog(request, response, combined, result.source, started);
+    }
     if (!result.value && realtime !== '1') throw new NotFoundException('Product not found');
     return result.value;
   }
