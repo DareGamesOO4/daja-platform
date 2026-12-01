@@ -1,12 +1,16 @@
 import { scalarText } from './scalar-text.js';
-import { invalidatePublicCatalogCache } from './public-catalog-cache.js';
+import { invalidatePublicCatalogCache, type ListingChange } from './public-catalog-cache.js';
 import {
   catalogLandings,
   catalogLanding,
   matchesLanding,
   withWatchSeries
 } from './catalog-landings.js';
-import { catalogUrlSlug, publicListingParams } from './catalog-page-params.js';
+import {
+  catalogOptionEntries,
+  catalogUrlSlug,
+  publicListingParams
+} from './catalog-page-params.js';
 import { createHash } from 'node:crypto';
 import type { Pool } from 'pg';
 import { CatalogRepository } from '@daja/database';
@@ -337,10 +341,10 @@ function indexedOptionMatches(data: Snapshot, product: Product, option: Option):
 }
 const snapshots = new Map<string, { pool: Pool; expires: number; promise: Promise<Snapshot> }>();
 const SNAPSHOT_TTL = 60_000;
-export function invalidateCatalogPages(organizationId: string) {
-  invalidatePublicCatalogCache(organizationId);
-  for (const key of snapshots.keys())
-    if (key.startsWith(`${organizationId}:`)) snapshots.delete(key);
+export function invalidateCatalogPages(organizationId: string, change?: ListingChange) {
+  invalidatePublicCatalogCache(organizationId, change);
+  const prefix = change ? `${organizationId}:${change.department}:` : `${organizationId}:`;
+  for (const key of snapshots.keys()) if (key.startsWith(prefix)) snapshots.delete(key);
 }
 async function loadSnapshot(
   pool: Pool,
@@ -677,14 +681,8 @@ export async function prepareNewestBrandPages(
   const brandNodes = data.nodes.filter((node) => node.sources.includes('brand'));
   const paths = new Set(data.brands.map((brand) => `/brend/${catalogUrlSlug(brand)}`));
   for (const node of brandNodes) {
-    const optionSlugs = new Set<string>();
-    for (const option of node.options) {
-      const base = catalogUrlSlug(option.urlSlug || option.label);
-      let slug = base;
-      for (let suffix = 2; optionSlugs.has(slug); suffix++) slug = `${base}-${suffix}`;
-      optionSlugs.add(slug);
+    for (const { option, slug } of catalogOptionEntries(node))
       if (option.visible) paths.add(`/brend/${slug}`);
-    }
   }
   const pages = new Map<string, CachedBrandPages>();
   const byFilter = new Map<string, CachedBrandPages>();

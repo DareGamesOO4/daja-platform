@@ -75,6 +75,8 @@ import {
 } from './catalog-page.js';
 import {
   bypassCatalogCache,
+  cachedCatalogEntry,
+  catalogListingListeners,
   catalogEntry,
   productCacheEpoch,
   productCacheKey,
@@ -2272,12 +2274,25 @@ export class StaffCatalogController {
     requirePermission(ctx, 'catalog.read');
     if (this.isCatalogContributor(ctx)) throw new TenantAccessDeniedError();
     response.setHeader('Cache-Control', 'private, no-store');
-    return publicCatalogPage(
-      this.database.pool,
-      ctx.organizationId,
-      parseWithSchema(catalogPageSchema, query),
-      true
-    );
+    const input = parseWithSchema(catalogPageSchema, query);
+    const load = () => publicCatalogPage(this.database.pool, ctx.organizationId, input, true);
+    if (
+      catalogListingListeners.has(ctx.organizationId) &&
+      input.department === 'satovi' &&
+      input.page <= 2 &&
+      !input.fixedGender &&
+      input.prepareOnly !== '1' &&
+      /^\/brend\/[a-z0-9-]+\/?$/.test(input.pathname ?? '') &&
+      (!input.params || input.params === 'sort=newest')
+    ) {
+      const { entry } = await cachedCatalogEntry(
+        `${ctx.organizationId}:page:staff:${JSON.stringify(input)}`,
+        load,
+        60_000
+      );
+      return entry.value;
+    }
+    return load();
   }
 
   @Post('admin/catalog/prepare')

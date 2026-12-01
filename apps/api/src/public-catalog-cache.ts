@@ -21,9 +21,38 @@ export const productCacheKey = (organizationId: string, slug: string) =>
 export const productCacheEpoch = (organizationId: string) =>
   `catalog:public-epoch:${organizationId}`;
 
-export function invalidatePublicCatalogCache(organizationId: string) {
-  for (const key of memory.keys()) if (key.startsWith(`${organizationId}:`)) memory.delete(key);
-  for (const key of inflight.keys()) if (key.startsWith(`${organizationId}:`)) inflight.delete(key);
+export interface ListingChange {
+  department: string;
+  // Absent for a department-wide change.
+  brandPaths?: string[];
+}
+
+export const catalogListingListeners = new Set<string>();
+
+export function invalidatePublicCatalogCache(
+  organizationId: string,
+  listing?: ListingChange | 'preserve'
+) {
+  const prefix = organizationId + ':';
+  const pagePrefix = prefix + 'page:';
+  const affected = (key: string) => {
+    if (!key.startsWith(prefix)) return false;
+    if (!key.startsWith(pagePrefix) || !listing) return true;
+    if (listing === 'preserve') return false;
+    const input = JSON.parse(
+      key
+        .slice(pagePrefix.length)
+        .replace(/^staff:/, '')
+        .replace(/:refresh$/, '')
+    ) as { department: string; pathname?: string };
+    const path = input.pathname?.replace(/\/$/, '');
+    return (
+      input.department === listing.department &&
+      (!path?.startsWith('/brend/') || !listing.brandPaths || listing.brandPaths.includes(path))
+    );
+  };
+  for (const key of memory.keys()) if (affected(key)) memory.delete(key);
+  for (const key of inflight.keys()) if (affected(key)) inflight.delete(key);
 }
 
 export function readPublicCatalog<T>(
@@ -122,9 +151,19 @@ export async function publicCatalogResponse<T extends Value>(
   if (!enabled) return load();
   const started = performance.now();
   const force = bypassCatalogCache(request);
+  const { entry, source } = await cachedCatalogEntry(key, load, ttl, force);
+  return replyCatalog(request, response, entry, source, started);
+}
+
+export async function cachedCatalogEntry<T extends Value>(
+  key: string,
+  load: () => Promise<T>,
+  ttl: number,
+  force = false
+) {
   const cached = memory.get(key);
   if (!force && cached && cached.freshUntil > Date.now())
-    return replyCatalog(request, response, cached as Entry<T>, 'memory', started);
+    return { entry: cached as Entry<T>, source: 'memory' };
   const entry = await readPublicCatalog(key + (force ? ':refresh' : ''), async (current) => {
     const confirmedAt = Date.now();
     const result = catalogEntry(await load(), confirmedAt, ttl);
@@ -139,5 +178,5 @@ export async function publicCatalogResponse<T extends Value>(
     }
     return result;
   });
-  return replyCatalog(request, response, entry, 'database', started);
+  return { entry, source: 'database' };
 }

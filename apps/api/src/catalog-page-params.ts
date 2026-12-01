@@ -1,5 +1,5 @@
 import { catalogLanding } from './catalog-landings.js';
-import type { Configuration, Node } from './catalog-page.js';
+import type { Configuration, Node, Option } from './catalog-page.js';
 
 // Keep the public URL adapter aligned with dajashopweb/src/utils/catalogUrls.js.
 const cyrillic = 'абвгдђежзијклљмнњопрстћуфхцчџш';
@@ -67,6 +67,23 @@ const movementRole = (node: Node) => {
       ? 'model'
       : '';
 };
+const optionEntries = new WeakMap<Node, Array<{ option: Option; slug: string }>>();
+
+export function catalogOptionEntries(node: Node) {
+  const cached = optionEntries.get(node);
+  if (cached) return cached;
+  const used = new Set<string>();
+  const entries = node.options.map((option) => {
+    const base = slug(option.urlSlug || option.label);
+    let key = base;
+    for (let suffix = 2; used.has(key); suffix++) key = base + '-' + suffix;
+    used.add(key);
+    return { option, slug: key };
+  });
+  optionEntries.set(node, entries);
+  return entries;
+}
+
 export function publicListingParams(
   raw: URLSearchParams,
   configuration: Configuration,
@@ -142,11 +159,7 @@ export function publicListingParams(
       }
       continue;
     }
-    const optionKeys = new Set<string>();
-    const options = node.options.map((option) => ({
-      option,
-      slug: unique(slug(option.urlSlug || option.label), optionKeys)
-    }));
+    const options = catalogOptionEntries(node);
     const requested = [
       ...raw.getAll(key),
       ...(node.sources.includes('brand') && routeBrand ? [routeBrand] : [])

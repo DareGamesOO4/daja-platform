@@ -18,6 +18,7 @@ import { CustomerAuthService } from './customer-auth.service.js';
 import { CONFIG, DATABASE } from './tokens.js';
 import { allowedRealtimeOrigin } from './runtime/cors-policy.js';
 import { invalidateCatalogSearch } from './catalog-search.js';
+import { catalogListingListeners, invalidatePublicCatalogCache } from './public-catalog-cache.js';
 import { invalidateCatalogPages } from './catalog-page.js';
 import { invalidateSpecificationEditorCache } from './specification-editor.js';
 import { AdmissionBudget } from './runtime/abuse-protection.js';
@@ -27,6 +28,7 @@ import { BROWSER_COOKIES, browserStaffToken, cookieValue } from './runtime/brows
 const transportBudget = new AdmissionBudget(1);
 
 type RealtimeEvent =
+  | 'catalog.listings.updated'
   | 'catalog.variant-groups.updated'
   | 'product.updated'
   | 'catalog.taxonomy.updated'
@@ -43,6 +45,7 @@ type RealtimeEvent =
   | 'customer.email_verified';
 
 const allowedEvents: RealtimeEvent[] = [
+  'catalog.listings.updated',
   'catalog.variant-groups.updated',
   'product.updated',
   'catalog.taxonomy.updated',
@@ -362,6 +365,12 @@ export class RealtimeGateway {
     ) {
       invalidateSpecificationEditorCache(input.organizationId);
     }
+    const listingsViaDatabase =
+      catalogListingListeners.has(input.organizationId) &&
+      (['product.updated', 'media.ready', 'inventory.changed', 'price.changed'].includes(
+        input.event
+      ) ||
+        (input.event === 'catalog.variant-groups.updated' && !('revision' in input.payload)));
     if (
       [
         'product.updated',
@@ -373,11 +382,15 @@ export class RealtimeGateway {
       ].includes(input.event)
     ) {
       invalidateCatalogSearch(input.organizationId);
-      invalidateCatalogPages(input.organizationId);
+      if (listingsViaDatabase) invalidatePublicCatalogCache(input.organizationId, 'preserve');
+      else invalidateCatalogPages(input.organizationId);
     }
     const envelope = {
       event: input.event,
-      data: sanitizePayload(input.event, input.payload),
+      data: sanitizePayload(
+        input.event,
+        listingsViaDatabase ? { ...input.payload, listingsViaDatabase: true } : input.payload
+      ),
       serverTime: new Date().toISOString()
     };
     if (input.event === 'orders.created' || input.event === 'orders.updated') {
@@ -393,7 +406,9 @@ export class RealtimeGateway {
       target.emit(input.event, envelope);
     }
     if (
-      ['product.updated', 'catalog.variant-groups.updated'].includes(input.event) &&
+      ['product.updated', 'catalog.variant-groups.updated', 'catalog.listings.updated'].includes(
+        input.event
+      ) &&
       !input.locationId
     ) {
       this.server.to(publicCatalogRoom(input.organizationId)).emit(input.event, envelope);
