@@ -329,7 +329,11 @@ export class LocalMediaWorkerController {
   ) {
     const organizationId = this.authenticate(request);
     const protocol = z
-      .object({ profile: z.literal('avif95-v1'), managed: z.boolean().optional() })
+      .object({
+        profile: z.literal('avif95-v1'),
+        managed: z.boolean().optional(),
+        drainOnly: z.boolean().optional()
+      })
       .safeParse(body);
     if (!protocol.success) {
       throw new ValidationFailedError('Unsupported worker profile');
@@ -351,6 +355,8 @@ export class LocalMediaWorkerController {
       const profile =
         mediaWorkerProfileSchema.safeParse(saved?.profile).data ?? defaultMediaWorkerProfile;
       const drain = saved?.drain_image_queue === true;
+      response.setHeader('X-Daja-Image-Queue-Mode', drain ? 'drain' : 'normal');
+      if (protocol.data.drainOnly && !drain) return null;
       await client.query(
         `INSERT INTO media_worker_settings(organization_id,pc_seen_at,pc_available_at)
          VALUES($1,now(),CASE WHEN NOT $2::boolean THEN now() END)
@@ -381,8 +387,8 @@ export class LocalMediaWorkerController {
         )
       ).rows[0];
       if (!claimed) {
-        if (drain)
-          await client.query(
+        if (drain) {
+          const finished = await client.query(
             `UPDATE media_worker_settings SET drain_image_queue=false WHERE organization_id=$1
              AND NOT EXISTS (
                SELECT 1 FROM media_derivative_jobs j JOIN media_assets a
@@ -394,6 +400,8 @@ export class LocalMediaWorkerController {
                AND checkpoint->>'workflow'='milano-eyewear-20261130')`,
             [organizationId]
           );
+          if (finished.rowCount) response.setHeader('X-Daja-Image-Queue-Mode', 'normal');
+        }
         return null;
       }
       const keys = productMediaVariantKeys(claimed.asset, token);

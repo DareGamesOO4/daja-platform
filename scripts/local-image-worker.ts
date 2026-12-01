@@ -323,13 +323,14 @@ async function readLocalPause(path: string) {
   }
 }
 
-async function work(configPath: string, statusPath?: string) {
+async function work(configPath: string, statusPath?: string, drainOnly = false) {
   const config = await loadConfig(configPath);
   const pausePath = join(dirname(configPath), 'worker-pause.json');
   const shutdown = new AbortController();
   process.once('SIGINT', () => shutdown.abort());
   process.once('SIGTERM', () => shutdown.abort());
   const status = {
+    ...(drainOnly ? { imageQueueMode: 'emergency' } : {}),
     phase: 'connecting',
     job: '',
     completed: '',
@@ -448,11 +449,19 @@ async function work(configPath: string, statusPath?: string) {
       const response = await api(
         config,
         'claim',
-        { profile: 'avif95-v1', managed: true },
+        { profile: 'avif95-v1', managed: true, ...(drainOnly ? { drainOnly: true } : {}) },
         shutdown.signal
       );
       requestingClaim = false;
       claimErrorDelay = 15_000;
+      if (
+        drainOnly &&
+        response.status === 204 &&
+        response.headers.get('X-Daja-Image-Queue-Mode') === 'normal'
+      ) {
+        shutdown.abort();
+        return true;
+      }
       const remotelyPaused = response.headers.get('X-Daja-Worker-Paused') === '1';
       if (!imageJobFailed) imageError = null;
       if (response.status !== 204) {
@@ -800,6 +809,8 @@ try {
         await queue(first, z.coerce.number().int().min(0).max(10000).parse(second), keys)
       )
     );
+  } else if (mode === 'drain' && first) {
+    if (await work(first, second, true)) process.exitCode = 42;
   } else if (mode === 'run' && first) await work(first, second);
   else
     throw new Error(
@@ -807,7 +818,7 @@ try {
     );
 } catch (error) {
   console.error(
-    mode === 'run'
+    mode === 'run' || mode === 'drain'
       ? 'Worker nije pokrenut. Proveri konfiguraciju.'
       : error instanceof Error
         ? error.message
