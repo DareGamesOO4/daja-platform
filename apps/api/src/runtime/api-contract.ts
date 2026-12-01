@@ -85,6 +85,25 @@ export function createApiDocument(app: INestApplication): OpenAPIObject {
         parameter.required = false;
     }
   }
+  for (const route of ['/api/v1/public/catalog/page', '/api/v1/admin/catalog/page']) {
+    const operation = document.paths[route]?.get;
+    if (operation)
+      operation.parameters = [
+        ...(operation.parameters ?? []),
+        {
+          name: 'knownCards',
+          in: 'query',
+          required: false,
+          schema: {
+            type: 'string',
+            maxLength: 735,
+            pattern: '^[A-Za-z0-9_-]{22}(?:,[A-Za-z0-9_-]{22}){0,31}$'
+          },
+          description:
+            'Comma-separated cardVersion values currently held by the client. The response includes the complete cardOrder and only new or changed entries in items.'
+        }
+      ];
+  }
   const checkoutHeaders: ParameterObject[] = [
     { name: 'Idempotency-Key', in: 'header', required: true, schema: uuid },
     {

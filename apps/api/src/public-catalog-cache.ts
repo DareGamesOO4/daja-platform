@@ -31,12 +31,24 @@ export const catalogListingListeners = new Set<string>();
 
 export function invalidatePublicCatalogCache(
   organizationId: string,
-  listing?: ListingChange | 'preserve'
+  listing?: ListingChange | 'preserve',
+  productSlug?: string
 ) {
   const prefix = organizationId + ':';
   const pagePrefix = prefix + 'page:';
   const affected = (key: string) => {
     if (!key.startsWith(prefix)) return false;
+    if (typeof productSlug === 'string') {
+      const productPrefix = prefix + 'product:';
+      if (key.startsWith(productPrefix))
+        return key.slice(productPrefix.length).replace(/:refresh$/, '') === productSlug;
+      if (
+        [prefix + 'brands', prefix + 'categories', prefix + 'hero-slides'].some(
+          (name) => key === name || key === name + ':refresh'
+        )
+      )
+        return false;
+    }
     if (!key.startsWith(pagePrefix) || !listing) return true;
     if (listing === 'preserve') return false;
     const input = JSON.parse(
@@ -158,7 +170,7 @@ export async function publicCatalogResponse<T extends Value>(
 export async function cachedCatalogEntry<T extends Value>(
   key: string,
   load: () => Promise<T>,
-  ttl: number,
+  ttl = FRESH_MS,
   force = false
 ) {
   const cached = memory.get(key);

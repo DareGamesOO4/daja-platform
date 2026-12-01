@@ -2597,7 +2597,19 @@
     "/api/v1/public/catalog/page": {
       "get": {
         "operationId": "PublicCatalogController_catalogPage",
-        "parameters": [],
+        "parameters": [
+          {
+            "name": "knownCards",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 735,
+              "pattern": "^[A-Za-z0-9_-]{22}(?:,[A-Za-z0-9_-]{22}){0,31}$"
+            },
+            "description": "Comma-separated cardVersion values currently held by the client. The response includes the complete cardOrder and only new or changed entries in items."
+          }
+        ],
         "responses": { "200": { "description": "" } },
         "tags": ["PublicCatalog"]
       }
@@ -2958,7 +2970,19 @@
     "/api/v1/admin/catalog/page": {
       "get": {
         "operationId": "StaffCatalogController_adminCatalogPage",
-        "parameters": [],
+        "parameters": [
+          {
+            "name": "knownCards",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 735,
+              "pattern": "^[A-Za-z0-9_-]{22}(?:,[A-Za-z0-9_-]{22}){0,31}$"
+            },
+            "description": "Comma-separated cardVersion values currently held by the client. The response includes the complete cardOrder and only new or changed entries in items."
+          }
+        ],
         "responses": { "200": { "description": "" } },
         "tags": ["StaffCatalog"]
       }

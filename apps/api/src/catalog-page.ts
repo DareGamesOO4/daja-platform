@@ -1,5 +1,9 @@
 import { scalarText } from './scalar-text.js';
-import { invalidatePublicCatalogCache, type ListingChange } from './public-catalog-cache.js';
+import {
+  catalogListingListeners,
+  invalidatePublicCatalogCache,
+  type ListingChange
+} from './public-catalog-cache.js';
 import {
   catalogLandings,
   catalogLanding,
@@ -61,6 +65,7 @@ interface Product {
   active: boolean;
   published: boolean;
   publicationTime: number;
+  updatedMicros: number;
 }
 export const catalogPageSchema = z.object({
   department: z.enum(['satovi', 'daljinski', 'baterije', 'naocare']).default('satovi'),
@@ -232,14 +237,15 @@ async function productsSnapshot(
   organizationId: string,
   department?: string,
   includeHidden = false,
-  limit?: number
+  limit?: number,
+  productIds?: string[]
 ): Promise<Product[]> {
   // Filter/sort metadata stays on the server. Only selected cards load media.
   const result = await pool.query<Product>(
     `SELECT p.id, p.name, p.slug, COALESCE(d.slug,'satovi') AS department,
     b.name AS brand, c.name AS category, v.gender, v.current_price_amount::double precision / 100 AS price,
     COALESCE(v.attributes,'{}'::jsonb) AS attributes, COALESCE(p.features,'[]'::jsonb) AS features,
-    p.active, p.published,
+    p.active, p.published, (EXTRACT(EPOCH FROM p.updated_at) * 1000000)::float8 AS "updatedMicros",
     EXTRACT(EPOCH FROM COALESCE(p.published_at, p.created_at))::double precision AS "publicationTime"
     FROM products p
     JOIN LATERAL (SELECT pv.gender, pv.current_price_amount, pv.attributes FROM product_variants pv
@@ -250,12 +256,24 @@ async function productsSnapshot(
     LEFT JOIN categories c ON c.id=p.primary_category_id AND c.organization_id=p.organization_id AND c.deleted_at IS NULL
     WHERE p.organization_id=$1 AND p.deleted_at IS NULL AND ($3::boolean OR (p.active AND p.published))
       AND ($2::text IS NULL OR COALESCE(d.slug,'satovi')=$2)
+      ${productIds ? 'AND p.id = ANY($5::uuid[])' : ''}
     ORDER BY p.updated_at DESC, p.id DESC LIMIT $4`,
-    [organizationId, department ?? null, includeHidden, limit ?? null]
+    [
+      organizationId,
+      department ?? null,
+      includeHidden,
+      limit ?? null,
+      ...(productIds ? [productIds] : [])
+    ]
   );
   return result.rows;
 }
-async function cards(pool: Pool, organizationId: string, ids: string[], includeHidden = false) {
+async function loadCards(
+  pool: Pool,
+  organizationId: string,
+  ids: string[],
+  includeHidden: boolean
+) {
   if (!ids.length) return [];
   const result = await new CatalogRepository(pool).listPublicProducts(
     { organizationId },
@@ -268,7 +286,7 @@ async function cards(pool: Pool, organizationId: string, ids: string[], includeH
     .sort((a, b) => order.get(a.productId)! - order.get(b.productId)!)
     .map((card) => {
       const { attributes: _attributes, features: _features, ...compact } = card;
-      return {
+      const value = {
         ...compact,
         images: compact.images.map((image) => ({
           url: image.url,
@@ -276,7 +294,62 @@ async function cards(pool: Pool, organizationId: string, ids: string[], includeH
           sources: image.sources
         }))
       };
+      const encoded = JSON.stringify(value);
+      return {
+        ...value,
+        cardVersion: createHash('sha256').update(encoded).digest('base64url').slice(0, 22)
+      };
     });
+}
+
+type Card = Awaited<ReturnType<typeof loadCards>>[number];
+const cardCache = new Map<string, { pool: Pool; card: Card; expires: number }>();
+let cardGeneration = 0;
+
+async function cards(pool: Pool, org: string, ids: string[], includeHidden = false) {
+  if (!catalogListingListeners.has(org)) return loadCards(pool, org, ids, includeHidden);
+  const prefix = `${org}:${includeHidden ? 'staff' : 'public'}:`;
+  const found = new Map<string, Card>();
+  const now = Date.now();
+  const generation = cardGeneration;
+  const missing = ids.filter((id) => {
+    const cached = cardCache.get(prefix + id);
+    if (!cached || cached.pool !== pool || cached.expires <= now) return true;
+    found.set(id, cached.card);
+    return false;
+  });
+  for (const card of await loadCards(pool, org, missing, includeHidden)) {
+    found.set(card.productId, card);
+    if (generation !== cardGeneration || !catalogListingListeners.has(org)) continue;
+    const boundaries = [card.saleValidUntil, card.nextSaleStartsAt].flatMap((date) =>
+      date ? [Date.parse(date)] : []
+    );
+    const expires = Math.min(now + 60_000, ...boundaries);
+    if (expires <= Date.now() || JSON.stringify(card).length > 16_384) continue;
+    const key = prefix + card.productId;
+    cardCache.delete(key);
+    cardCache.set(key, { pool, card, expires });
+    if (cardCache.size > 256) cardCache.delete(cardCache.keys().next().value!);
+  }
+  return ids.flatMap((id) => found.get(id) ?? []);
+}
+
+export const catalogPageReadSchema = catalogPageSchema.extend({
+  knownCards: z
+    .string()
+    .regex(/^[A-Za-z0-9_-]{22}(?:,[A-Za-z0-9_-]{22}){0,31}$/)
+    .optional()
+});
+
+// Apply only to the outgoing representation. The server always caches complete pages.
+export function catalogPageDelta<T extends { items: Card[] }>(page: T, knownCards?: string) {
+  if (!knownCards) return page;
+  const known = new Set(knownCards.split(','));
+  return {
+    ...page,
+    cardOrder: page.items.map((card) => card.cardVersion),
+    items: page.items.filter((card) => !known.has(card.cardVersion))
+  };
 }
 type Facet = {
   values: Array<{ value: string; label: string; color: string; image: string; count: number }>;
@@ -288,6 +361,7 @@ interface Selection {
   facets?: Record<string, Facet>;
 }
 interface Snapshot {
+  publishedFilters: Configuration;
   products: Product[];
   brands: string[];
   configuration: Configuration;
@@ -339,12 +413,34 @@ function indexedOptionMatches(data: Snapshot, product: Product, option: Option):
   }
   return members.has(product);
 }
-const snapshots = new Map<string, { pool: Pool; expires: number; promise: Promise<Snapshot> }>();
+const snapshots = new Map<
+  string,
+  { pool: Pool; expires: number; promise: Promise<Snapshot>; dirty: Set<string> }
+>();
 const SNAPSHOT_TTL = 60_000;
-export function invalidateCatalogPages(organizationId: string, change?: ListingChange) {
-  invalidatePublicCatalogCache(organizationId, change);
+export function invalidateCatalogPages(
+  organizationId: string,
+  change?: ListingChange,
+  productId?: string,
+  replan = true,
+  productSlug?: string
+) {
+  invalidatePublicCatalogCache(organizationId, change, productSlug);
+  cardGeneration++;
+  if (productId) {
+    cardCache.delete(`${organizationId}:public:${productId}`);
+    cardCache.delete(`${organizationId}:staff:${productId}`);
+    if (!replan) return;
+  } else {
+    for (const key of cardCache.keys())
+      if (key.startsWith(organizationId + ':')) cardCache.delete(key);
+  }
   const prefix = change ? `${organizationId}:${change.department}:` : `${organizationId}:`;
-  for (const key of snapshots.keys()) if (key.startsWith(prefix)) snapshots.delete(key);
+  for (const [key, entry] of snapshots) {
+    if (!key.startsWith(prefix)) continue;
+    if (productId && entry.dirty.size < 256) entry.dirty.add(productId);
+    else snapshots.delete(key);
+  }
 }
 async function loadSnapshot(
   pool: Pool,
@@ -382,6 +478,15 @@ async function loadSnapshot(
     ).rows[0]?.configuration;
   }
   if (!saved) throw new Error('Published catalog filters unavailable');
+  return buildSnapshot(products, saved, brands, department);
+}
+
+function buildSnapshot(
+  products: Product[],
+  saved: Configuration,
+  brands: string[],
+  department: string
+): Snapshot {
   const derived = withWatchSeries(products, saved.filters);
   const sources = new Map<string, string[]>();
   const configuration = {
@@ -406,6 +511,7 @@ async function loadSnapshot(
   };
   return {
     products: derived.products,
+    publishedFilters: saved,
     brands,
     configuration,
     nodes: leaves(configuration.filters),
@@ -425,12 +531,31 @@ function snapshot(
   const cached = snapshots.get(key);
   if (cached && cached.pool === pool && cached.expires > Date.now()) {
     observe?.('warm');
+    if (cached.dirty.size) {
+      const dirty = cached.dirty;
+      cached.dirty = new Set();
+      const previous = cached.promise;
+      const patch = Promise.all([
+        previous,
+        productsSnapshot(pool, organizationId, department, includeHidden, undefined, [...dirty]),
+        departmentBrandNames(pool, organizationId, department)
+      ]).then(([base, changed, brands]) => {
+        const products = [...base.products.filter((product) => !dirty.has(product.id)), ...changed];
+        products.sort((a, b) => b.updatedMicros - a.updatedMicros || b.id.localeCompare(a.id));
+        return buildSnapshot(products, base.publishedFilters, brands, department);
+      });
+      cached.promise = patch;
+      void patch.catch(() => {
+        if (snapshots.get(key) === cached && cached.promise === patch) snapshots.delete(key);
+      });
+    }
     return cached.promise;
   }
   observe?.('cold');
   const entry = {
     pool,
     expires: Date.now() + SNAPSHOT_TTL,
+    dirty: new Set<string>(),
     promise: loadSnapshot(pool, organizationId, department, includeHidden)
   };
   snapshots.set(key, entry);

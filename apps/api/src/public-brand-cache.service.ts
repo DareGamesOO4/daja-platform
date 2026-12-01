@@ -173,7 +173,14 @@ export class PublicBrandCacheService implements OnModuleInit, OnModuleDestroy {
         return;
       }
       if (message.channel !== CHANNEL || !message.payload?.startsWith('{')) return;
-      let notice: { organizationId: string; department: string; brand: string | null };
+      let notice: {
+        organizationId: string;
+        department: string;
+        brand: string | null;
+        productId?: string;
+        slug?: string;
+        replan?: boolean;
+      };
       try {
         notice = JSON.parse(message.payload) as typeof notice;
       } catch {
@@ -189,7 +196,7 @@ export class PublicBrandCacheService implements OnModuleInit, OnModuleDestroy {
         return;
       }
       const change = this.listingChange(notice.department, notice.brand);
-      invalidateCatalogPages(org, change);
+      invalidateCatalogPages(org, change, notice.productId, notice.replan, notice.slug);
       this.dropPrepared(change);
       if (this.warming) {
         const brands = this.changedDuringWarm.get(notice.department) ?? new Set<string | null>();

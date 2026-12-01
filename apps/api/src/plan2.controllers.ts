@@ -67,7 +67,8 @@ import {
 import { CONFIG, DATABASE, LOGGER, REDIS } from './tokens.js';
 import { catalogLanding } from './catalog-landings.js';
 import {
-  catalogPageSchema,
+  catalogPageDelta,
+  catalogPageReadSchema,
   catalogPreparationSchema,
   prepareCatalogPages,
   publicCatalogPage,
@@ -482,7 +483,8 @@ export class PublicCatalogController {
   ) {
     const started = performance.now();
     const organizationId = this.publicContext(request).organizationId;
-    const input = parseWithSchema(catalogPageSchema, query);
+    const { knownCards, ...input } = parseWithSchema(catalogPageReadSchema, query);
+    if (knownCards) response.setHeader('Cache-Control', 'no-store');
     const pathname = input.pathname ?? '';
     const watchLanding =
       input.department === 'satovi' &&
@@ -518,26 +520,30 @@ export class PublicCatalogController {
         )
       );
     if (this.config.PUBLIC_CATALOG_CACHE_V2 && admitted) {
+      const { entry, source } = cached
+        ? { entry: catalogEntry(cached.value, Date.now()), source: 'prewarmed' }
+        : await cachedCatalogEntry(
+            `${organizationId}:page:${JSON.stringify(input)}`,
+            loadPage,
+            undefined,
+            bypassCatalogCache(request)
+          );
       if (cached) {
-        const entry = catalogEntry(cached.value, Date.now());
         entry.freshUntil = Math.min(entry.freshUntil, cached.expiresAt);
         entry.staleUntil = Math.min(entry.staleUntil, cached.expiresAt);
-        return replyCatalog(request, response, entry, 'prewarmed', started);
       }
-      return publicCatalogResponse(
-        true,
-        request,
-        response,
-        `${organizationId}:page:${JSON.stringify(input)}`,
-        loadPage
-      );
+      if (knownCards) {
+        const { value, ...metadata } = entry;
+        return { ...catalogPageDelta(value, knownCards), _catalogCache: metadata };
+      }
+      return replyCatalog(request, response, entry, source, started);
     }
     const result = cached?.value ?? (await loadPage());
     response.setHeader(
       'Server-Timing',
       `catalog;dur=${(performance.now() - started).toFixed(1)}, catalog_cache;desc="${cached ? 'hit' : 'miss'}"`
     );
-    return result;
+    return catalogPageDelta(result, knownCards);
   }
 
   @Post('prepare')
@@ -2274,7 +2280,7 @@ export class StaffCatalogController {
     requirePermission(ctx, 'catalog.read');
     if (this.isCatalogContributor(ctx)) throw new TenantAccessDeniedError();
     response.setHeader('Cache-Control', 'private, no-store');
-    const input = parseWithSchema(catalogPageSchema, query);
+    const { knownCards, ...input } = parseWithSchema(catalogPageReadSchema, query);
     const load = () => publicCatalogPage(this.database.pool, ctx.organizationId, input, true);
     if (
       catalogListingListeners.has(ctx.organizationId) &&
@@ -2290,9 +2296,9 @@ export class StaffCatalogController {
         load,
         60_000
       );
-      return entry.value;
+      return catalogPageDelta(entry.value, knownCards);
     }
-    return load();
+    return catalogPageDelta(await load(), knownCards);
   }
 
   @Post('admin/catalog/prepare')

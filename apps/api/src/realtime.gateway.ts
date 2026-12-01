@@ -382,7 +382,12 @@ export class RealtimeGateway {
       ].includes(input.event)
     ) {
       invalidateCatalogSearch(input.organizationId);
-      if (listingsViaDatabase) invalidatePublicCatalogCache(input.organizationId, 'preserve');
+      if (listingsViaDatabase)
+        invalidatePublicCatalogCache(
+          input.organizationId,
+          'preserve',
+          stringValue(input.payload.slug)
+        );
       else invalidateCatalogPages(input.organizationId);
     }
     const envelope = {

@@ -137,8 +137,12 @@ export class CatalogDeliveryService implements OnModuleInit, OnModuleDestroy {
       return match?.[1] && match[2] ? [{ org: match[1], slug: match[2] }] : [];
     });
     const organizations = new Set(products.map((product) => product.org));
-    for (const org of organizations)
-      invalidatePublicCatalogCache(org, catalogListingListeners.has(org) ? 'preserve' : undefined);
+    for (const { org, slug } of products)
+      invalidatePublicCatalogCache(
+        org,
+        catalogListingListeners.has(org) ? 'preserve' : undefined,
+        slug
+      );
     const connecting = this.connectCache();
     if (connecting) await connecting;
     if (!products.length) {
