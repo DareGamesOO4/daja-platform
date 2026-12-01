@@ -1,18 +1,18 @@
 # OpenAPI
 
-The OpenAPI artifact is generated from the actual Nest application:
+After changing HTTP routes or schemas, compile the API and regenerate its contract with one command.
 
 ```bash
 npm run openapi:generate
 ```
 
-Output:
+Commit the generated file alongside the API changes.
 
 ```text
 packages/contracts/generated/openapi.json
 ```
 
-CI validates that the generated JSON parses with:
+CI compiles the API and compares its registered contract with the committed file.
 
 ```bash
 npm run openapi:check

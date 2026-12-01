@@ -34,7 +34,10 @@ vi.mock('./catalog-page.js', () => ({
   prepareNewestBrandPages: fixture.brands,
   publicCatalogPage: fixture.prepare
 }));
-vi.mock('./runtime/abuse-protection.js', () => ({ apiUnderLoad: () => false }));
+vi.mock(import('./runtime/abuse-protection.js'), async (importOriginal) => ({
+  ...(await importOriginal()),
+  apiUnderLoad: () => false
+}));
 
 describe('public first-page cache', () => {
   it('warms every default listing, honors the sale boundary and invalidates after catalog changes', async () => {
@@ -66,10 +69,12 @@ describe('public first-page cache', () => {
       PUBLIC_ORGANIZATION_ID: organization,
       DATABASE_URL: 'postgresql://localhost/fixture'
     };
+    const realtime = { publish: vi.fn() };
     const service = new PublicBrandCacheService(
       config as AppConfig,
       { pool } as unknown as Database,
-      { warn: vi.fn() } as unknown as Logger
+      { warn: vi.fn() } as unknown as Logger,
+      realtime
     );
     const watches = {
       department: 'satovi',
@@ -80,6 +85,11 @@ describe('public first-page cache', () => {
     try {
       service.onModuleInit();
       await vi.advanceTimersByTimeAsync(550);
+      expect(realtime.publish).toHaveBeenCalledWith({
+        organizationId: organization,
+        event: 'catalog.variant-groups.updated',
+        payload: {}
+      });
       expect(fixture.prepare.mock.calls.map((call) => call[2].pathname)).toEqual([
         '/catalog',
         '/muski-satovi',

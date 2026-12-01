@@ -72,9 +72,16 @@ export function createApiDocument(app: INestApplication): OpenAPIObject {
       .addCookieAuth('__Host-daja_staff', { type: 'apiKey', in: 'cookie' }, 'staffCookie')
       .build()
   );
-  for (const path of ['/api/v1/public/catalog/products/{slug}', '/api/v1/staff/catalog/products/{slug}']) {
+  for (const path of [
+    '/api/v1/public/catalog/products/{slug}',
+    '/api/v1/staff/catalog/products/{slug}'
+  ]) {
     for (const parameter of document.paths[path]?.get?.parameters ?? []) {
-      if ('in' in parameter && parameter.in === 'query' && ['variant', 'realtime'].includes(parameter.name))
+      if (
+        'in' in parameter &&
+        parameter.in === 'query' &&
+        ['variant', 'realtime'].includes(parameter.name)
+      )
         parameter.required = false;
     }
   }

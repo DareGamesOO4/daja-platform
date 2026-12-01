@@ -56,7 +56,10 @@ export async function searchSourceRows(db: Reader, org: string, ids: string[]) {
 }
 
 export async function readSearchChanges(
-  db: Reader, org: string, previous?: string, staff?: { contributorId?: string | undefined }
+  db: Reader,
+  org: string,
+  previous?: string,
+  staff?: { contributorId?: string | undefined }
 ) {
   const result = await db.query<{ product_id: string; document: Entry | null; pending: boolean }>(
     `SELECT w.product_id,d.document,coalesce(w.due_at<=now(),false) AS pending
@@ -183,11 +186,14 @@ export function startSearchIndexer(
     } catch (error) {
       delay = retryDelayMs;
       retryDelayMs = Math.min(retryDelayMs * 2, 60_000);
-      logger.warn({
-        err: error,
-        retryDelayMs: delay,
-        ...(error instanceof DatabaseError && { table: error.table, column: error.column })
-      }, 'Search index batch deferred');
+      logger.warn(
+        {
+          err: error,
+          retryDelayMs: delay,
+          ...(error instanceof DatabaseError && { table: error.table, column: error.column })
+        },
+        'Search index batch deferred'
+      );
     } finally {
       if (!stopped) {
         timer = setTimeout(() => void run(), delay);

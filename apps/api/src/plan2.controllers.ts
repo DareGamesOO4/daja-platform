@@ -178,12 +178,21 @@ const catalogTimestamp = z
       new Date(milliseconds).toISOString().slice(0, 23) === value.slice(0, 23)
     );
   });
-const searchTimingsSchema = z.object({
-  samples: z.array(z.object({
-    metric: z.enum(['firstSuggestion', 'firstProduct']),
-    ms: z.number().int().min(0).max(120_000)
-  }).strict()).min(1).max(24)
-}).strict();
+const searchTimingsSchema = z
+  .object({
+    samples: z
+      .array(
+        z
+          .object({
+            metric: z.enum(['firstSuggestion', 'firstProduct']),
+            ms: z.number().int().min(0).max(120_000)
+          })
+          .strict()
+      )
+      .min(1)
+      .max(24)
+  })
+  .strict();
 
 const catalogPositionSchema = z.tuple([
   uuidSchema,
@@ -806,10 +815,16 @@ export class PublicCatalogController {
     const normalizedSlug = parseWithSchema(slugSchema, slug);
     response.setHeader('Cache-Control', 'no-store');
     return publicCatalogResponse(
-      this.config.PUBLIC_CATALOG_CACHE_V2, request, response,
+      this.config.PUBLIC_CATALOG_CACHE_V2,
+      request,
+      response,
       `${ctx.organizationId}:variants:${normalizedSlug}`,
       async () => {
-        const group = await new CatalogRepository(this.database.pool).publicVariantGroup(ctx, normalizedSlug, false);
+        const group = await new CatalogRepository(this.database.pool).publicVariantGroup(
+          ctx,
+          normalizedSlug,
+          false
+        );
         if (!group) throw new NotFoundException('Product not found');
         return group;
       }
@@ -830,7 +845,12 @@ export class PublicCatalogController {
     response.setHeader('Cache-Control', 'no-store');
     const loadGroup = async () => {
       try {
-        return await repository.publicVariantGroup(ctx, normalizedSlug, true) || { items: [], groupId: null };
+        return (
+          (await repository.publicVariantGroup(ctx, normalizedSlug, true)) || {
+            items: [],
+            groupId: null
+          }
+        );
       } catch (error) {
         // Let the product open and the selector retry independently.
         this.logger.warn({ err: error, slug: normalizedSlug }, 'Public variant group unavailable');
@@ -840,7 +860,8 @@ export class PublicCatalogController {
     if (variant) {
       const id = parseWithSchema(uuidSchema, variant);
       const [product, variantGroup] = await Promise.all([
-        repository.getPublicProductBySlug(ctx, normalizedSlug, undefined, id), loadGroup()
+        repository.getPublicProductBySlug(ctx, normalizedSlug, undefined, id),
+        loadGroup()
       ]);
       if (!product) throw new NotFoundException('Product variant not found');
       return { ...product, variantGroup };
@@ -896,12 +917,16 @@ export class PublicCatalogController {
     // members are public now. Coalesce both reads for simultaneous visitors.
     const [result, variantGroup] = await readPublicCatalog(
       `${ctx.organizationId}:product:${normalizedSlug}${force ? ':refresh' : ''}`,
-      current => Promise.all([readDetail(current), loadGroup()])
+      (current) => Promise.all([readDetail(current), loadGroup()])
     );
     if (result.entry) {
       if (!variantGroup) return result.entry.value;
       const { value, generatedAt, freshUntil } = result.entry;
-      const combined = catalogEntry({ ...value, variantGroup }, generatedAt, freshUntil - generatedAt);
+      const combined = catalogEntry(
+        { ...value, variantGroup },
+        generatedAt,
+        freshUntil - generatedAt
+      );
       return replyCatalog(request, response, combined, result.source, started);
     }
     if (!result.value && realtime !== '1') throw new NotFoundException('Product not found');

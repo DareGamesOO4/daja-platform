@@ -42,7 +42,12 @@ server.maxHeadersCount = 60;
 await app.listen(config.PORT);
 const database = app.get<Database>(DATABASE);
 const stopSearchMetrics = startSearchMetrics(logger);
-const stopSearchIndexer = startSearchIndexer(database.pool, prepareSearchEntry, warmPublicSearch, logger);
+const stopSearchIndexer = startSearchIndexer(
+  database.pool,
+  prepareSearchEntry,
+  warmPublicSearch,
+  logger
+);
 const stopSupplierChecks = startSupplierChecks(database, logger);
 if (config.NODE_ENV === 'production') {
   const stopMilanoImport = startMilanoWorkbookImport(config, database, logger);

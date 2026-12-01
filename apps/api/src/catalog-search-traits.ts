@@ -12,43 +12,118 @@ export interface SearchTrait {
 type Kind = SearchTrait['kind'];
 type Names = [string, string];
 const movementTypes: Record<string, Names> = {
-  automatski: ['Automatik', 'Automatic'], kvarc: ['Kvarc', 'Quartz'],
-  solarni: ['Solarni', 'Solar'], mehanicki: ['Mehanički', 'Mechanical'],
+  automatski: ['Automatik', 'Automatic'],
+  kvarc: ['Kvarc', 'Quartz'],
+  solarni: ['Solarni', 'Solar'],
+  mehanicki: ['Mehanički', 'Mechanical'],
   'rucno navijanje': ['Ručno navijanje', 'Manual winding']
 };
 const materials: Record<string, Names> = {
-  celik: ['Čelik', 'Steel'], 'nerdjajuci celik': ['Nerđajući čelik', 'Stainless steel'],
-  metal: ['Metal', 'Metal'], titanijum: ['Titanijum', 'Titanium'], koza: ['Koža', 'Leather'],
-  'vestacka koza': ['Veštačka koža', 'Faux leather'], silikon: ['Silikon', 'Silicone'],
-  guma: ['Guma', 'Rubber'], keramika: ['Keramika', 'Ceramic'], plastika: ['Plastika', 'Plastic'],
-  tekstil: ['Tekstil', 'Textile'], najlon: ['Najlon', 'Nylon'], mesing: ['Mesing', 'Brass']
+  celik: ['Čelik', 'Steel'],
+  'nerdjajuci celik': ['Nerđajući čelik', 'Stainless steel'],
+  metal: ['Metal', 'Metal'],
+  titanijum: ['Titanijum', 'Titanium'],
+  koza: ['Koža', 'Leather'],
+  'vestacka koza': ['Veštačka koža', 'Faux leather'],
+  silikon: ['Silikon', 'Silicone'],
+  guma: ['Guma', 'Rubber'],
+  keramika: ['Keramika', 'Ceramic'],
+  plastika: ['Plastika', 'Plastic'],
+  tekstil: ['Tekstil', 'Textile'],
+  najlon: ['Najlon', 'Nylon'],
+  mesing: ['Mesing', 'Brass']
 };
 const materialGenitives: Record<string, string> = {
-  celik: 'čelika', 'nerdjajuci celik': 'nerđajućeg čelika', metal: 'metala', titanijum: 'titanijuma',
-  koza: 'kože', 'vestacka koza': 'veštačke kože', silikon: 'silikona', guma: 'gume',
-  keramika: 'keramike', plastika: 'plastike', tekstil: 'tekstila', najlon: 'najlona', mesing: 'mesinga'
+  celik: 'čelika',
+  'nerdjajuci celik': 'nerđajućeg čelika',
+  metal: 'metala',
+  titanijum: 'titanijuma',
+  koza: 'kože',
+  'vestacka koza': 'veštačke kože',
+  silikon: 'silikona',
+  guma: 'gume',
+  keramika: 'keramike',
+  plastika: 'plastike',
+  tekstil: 'tekstila',
+  najlon: 'najlona',
+  mesing: 'mesinga'
 };
 // Both catalog values and customer input pass through these same aliases.
 export const traitWordAliases: Record<string, string> = {
-  automat: 'automatski', automatske: 'automatski', automatskim: 'automatski',
-  kvarcne: 'kvarc', kvarcnim: 'kvarc', solar: 'solarni', solarna: 'solarni', solarno: 'solarni',
-  solarne: 'solarni', mehanicka: 'mehanicki', mehanicke: 'mehanicki',
-  celicni: 'celik', celicna: 'celik', celicne: 'celik', celicnom: 'celik', celicnim: 'celik',
-  nerdjajuca: 'nerdjajuci', nerdjajuceg: 'nerdjajuci', titan: 'titanijum', titanium: 'titanijum',
-  titanijumski: 'titanijum', titanijumska: 'titanijum', titanijumskim: 'titanijum',
-  titaniumski: 'titanijum', keramicna: 'keramika', keramicki: 'keramika', ceramic: 'keramika',
-  rubber: 'guma', gumeni: 'guma', gumena: 'guma', gumenom: 'guma', gumenim: 'guma', guma: 'guma',
-  silikonsko: 'silikon', plastic: 'plastika', plasticni: 'plastika', plasticna: 'plastika',
-  textile: 'tekstil', tekstilna: 'tekstil', tekstilni: 'tekstil', nylon: 'najlon', brass: 'mesing',
-  manual: 'rucno navijanje', rucni: 'rucno navijanje',
-  koznih: 'koza', kozne: 'koza', koze: 'koza', narukvicu: 'narukvica',
-  kucistem: 'kuciste', kucistu: 'kuciste',
-  vestackom: 'vestacka', vestacke: 'vestacka', faux: 'vestacka', synthetic: 'vestacka',
-  metalne: 'metal', metalnu: 'metal', metala: 'metal', celika: 'celik', titanijuma: 'titanijum',
-  tekstila: 'tekstil', najlona: 'najlon', mesinga: 'mesing',
-  keramike: 'keramika', silikona: 'silikon', gume: 'guma', plastike: 'plastika',
-  mehanizmom: 'mehanizam', mehanizma: 'mehanizam', kolekcije: 'kolekcija', serije: 'serija',
-  brenda: 'brend', kalibra: 'kalibar', sinteticka: 'vestacka', sinteticke: 'vestacka'
+  automat: 'automatski',
+  automatske: 'automatski',
+  automatskim: 'automatski',
+  kvarcne: 'kvarc',
+  kvarcnim: 'kvarc',
+  solar: 'solarni',
+  solarna: 'solarni',
+  solarno: 'solarni',
+  solarne: 'solarni',
+  mehanicka: 'mehanicki',
+  mehanicke: 'mehanicki',
+  celicni: 'celik',
+  celicna: 'celik',
+  celicne: 'celik',
+  celicnom: 'celik',
+  celicnim: 'celik',
+  nerdjajuca: 'nerdjajuci',
+  nerdjajuceg: 'nerdjajuci',
+  titan: 'titanijum',
+  titanium: 'titanijum',
+  titanijumski: 'titanijum',
+  titanijumska: 'titanijum',
+  titanijumskim: 'titanijum',
+  titaniumski: 'titanijum',
+  keramicna: 'keramika',
+  keramicki: 'keramika',
+  ceramic: 'keramika',
+  rubber: 'guma',
+  gumeni: 'guma',
+  gumena: 'guma',
+  gumenom: 'guma',
+  gumenim: 'guma',
+  guma: 'guma',
+  silikonsko: 'silikon',
+  plastic: 'plastika',
+  plasticni: 'plastika',
+  plasticna: 'plastika',
+  textile: 'tekstil',
+  tekstilna: 'tekstil',
+  tekstilni: 'tekstil',
+  nylon: 'najlon',
+  brass: 'mesing',
+  manual: 'rucno navijanje',
+  rucni: 'rucno navijanje',
+  koznih: 'koza',
+  kozne: 'koza',
+  koze: 'koza',
+  narukvicu: 'narukvica',
+  kucistem: 'kuciste',
+  kucistu: 'kuciste',
+  vestackom: 'vestacka',
+  vestacke: 'vestacka',
+  faux: 'vestacka',
+  synthetic: 'vestacka',
+  metalne: 'metal',
+  metalnu: 'metal',
+  metala: 'metal',
+  celika: 'celik',
+  titanijuma: 'titanijum',
+  tekstila: 'tekstil',
+  najlona: 'najlon',
+  mesinga: 'mesing',
+  keramike: 'keramika',
+  silikona: 'silikon',
+  gume: 'guma',
+  plastike: 'plastika',
+  mehanizmom: 'mehanizam',
+  mehanizma: 'mehanizam',
+  kolekcije: 'kolekcija',
+  serije: 'serija',
+  brenda: 'brend',
+  kalibra: 'kalibar',
+  sinteticka: 'vestacka',
+  sinteticke: 'vestacka'
 };
 
 export function buildTraitIndex(entries: Entry[], normalizeTerm: (s: string) => string) {
@@ -85,8 +160,15 @@ export function buildTraitIndex(entries: Entry[], normalizeTerm: (s: string) => 
   for (const names of Object.values(movementTypes)) term('movement', ...names);
   for (const [token, names] of Object.entries(materials)) {
     term('material', ...names);
-    for (const [part, en] of [['narukvica', 'strap'], ['kućište', 'case']] as const) {
-      const qualified = term('material', part + ' od ' + materialGenitives[token], names[1] + ' ' + en)!;
+    for (const [part, en] of [
+      ['narukvica', 'strap'],
+      ['kućište', 'case']
+    ] as const) {
+      const qualified = term(
+        'material',
+        part + ' od ' + materialGenitives[token],
+        names[1] + ' ' + en
+      )!;
       aliases.set(keyOf(names[0] + ' ' + part), qualified);
       aliases.set(keyOf(part + ' ' + names[0]), qualified);
     }
@@ -98,7 +180,8 @@ export function buildTraitIndex(entries: Entry[], normalizeTerm: (s: string) => 
     function add(kind: Kind, label: string, english = label, suggest = true) {
       const trait = term(kind, label, english);
       if (!trait) return;
-      trait.department = !trait.rows.size || trait.department === row.department ? row.department : null;
+      trait.department =
+        !trait.rows.size || trait.department === row.department ? row.department : null;
       trait.brand = !trait.rows.size || trait.brand === row.brand ? row.brand : null;
       trait.rows.set(row, entry);
       if (suggest && !offered.includes(trait)) offered.push(trait);
@@ -111,29 +194,56 @@ export function buildTraitIndex(entries: Entry[], normalizeTerm: (s: string) => 
     }
     for (const [field, value] of Object.entries(row.attributes ?? {})) {
       if (field.startsWith('_')) continue;
-      const key = field.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]+/g, ' ').trim();
-      const collection = /^(kolekcija|serija|series|collection|kolekcija sata|serija sata|watch series|watch collection)$/.test(key);
-      const movement = /^(tip mehanizma|mehanizam|movement|movement type|type of movement|model mehanizma|movement model|kalibar|calib(?:er|re))$/.test(key);
+      const key = field
+        .toLowerCase()
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '')
+        .replace(/[^a-z0-9]+/g, ' ')
+        .trim();
+      const collection =
+        /^(kolekcija|serija|series|collection|kolekcija sata|serija sata|watch series|watch collection)$/.test(
+          key
+        );
+      const movement =
+        /^(tip mehanizma|mehanizam|movement|movement type|type of movement|model mehanizma|movement model|kalibar|calib(?:er|re))$/.test(
+          key
+        );
       const material = /\b(materijal|material)\b/.test(key);
       if (!collection && !movement && !material) continue;
-      const part = /narukvic|kais|bracelet|strap|band/.test(key) ? 'narukvica' : /kucist|case/.test(key) ? 'kućište' : '';
+      const part = /narukvic|kais|bracelet|strap|band/.test(key)
+        ? 'narukvica'
+        : /kucist|case/.test(key)
+          ? 'kućište'
+          : '';
       for (const raw of Array.isArray(value) ? value : [value]) {
         if (typeof raw !== 'string' || !raw.trim() || raw.length > 80) continue;
-        for (const item of raw.split(/\s*[;/|]\s*/).map(s => s.trim()).filter(Boolean)) {
+        for (const item of raw
+          .split(/\s*[;/|]\s*/)
+          .map((s) => s.trim())
+          .filter(Boolean)) {
           const normalized = keyOf(item);
           if (!normalized || /^(da|ne|yes|no|none|unknown|n a)$/.test(normalized)) continue;
-          if (collection) { add('collection', item); continue; }
+          if (collection) {
+            add('collection', item);
+            continue;
+          }
           const dictionary = movement ? movementTypes : materials;
           let recognized = false;
           for (const [token, names] of Object.entries(dictionary)) {
             if (!(' ' + normalized + ' ').includes(' ' + token + ' ')) continue;
-            if (token === 'koza' && /vestacka|sinteticka|imitacija|vegan|leatherette/.test(normalized)) continue;
+            if (
+              token === 'koza' &&
+              /vestacka|sinteticka|imitacija|vegan|leatherette/.test(normalized)
+            )
+              continue;
             recognized = true;
             add(movement ? 'movement' : 'material', ...names);
             if (movement && ['automatski', 'rucno navijanje'].includes(token))
               add('movement', ...movementTypes.mehanicki!, false);
             if (material) {
-              const family = ['celik', 'nerdjajuci celik', 'titanijum', 'mesing'].includes(token) ? 'metal' : undefined;
+              const family = ['celik', 'nerdjajuci celik', 'titanijum', 'mesing'].includes(token)
+                ? 'metal'
+                : undefined;
               if (family) add('material', ...materials[family]!, false);
               if (part) {
                 const suffix = part === 'kućište' ? ' case' : ' strap';
@@ -145,7 +255,12 @@ export function buildTraitIndex(entries: Entry[], normalizeTerm: (s: string) => 
           if (!recognized) {
             add(movement ? 'movement' : 'material', item);
             if (part && material) {
-              add('material', item + ' ' + part, item + (part === 'kućište' ? ' case' : ' strap'), false);
+              add(
+                'material',
+                item + ' ' + part,
+                item + (part === 'kućište' ? ' case' : ' strap'),
+                false
+              );
               const qualified = aliases.get(keyOf(item + ' ' + part));
               if (qualified) aliases.set(keyOf(part + ' ' + item), qualified);
             }
@@ -155,9 +270,22 @@ export function buildTraitIndex(entries: Entry[], normalizeTerm: (s: string) => 
     }
   }
   // Short names and phrases in the browser are drawn only from rows in this scope.
-  const combinations = new Map<string, { count: number; min: number; sr: string; en: string; brand: string }>();
+  const combinations = new Map<
+    string,
+    { count: number; min: number; sr: string; en: string; brand: string }
+  >();
   const emitted = new Set<string>();
-  const phrases = new Map<string, { label: string; key: string; department?: string; brand?: string; collection?: string; language?: 'sr' | 'en' }>();
+  const phrases = new Map<
+    string,
+    {
+      label: string;
+      key: string;
+      department?: string;
+      brand?: string;
+      collection?: string;
+      language?: 'sr' | 'en';
+    }
+  >();
   for (const entry of entries) {
     const row = entry.row;
     const rowFacts = facts.get(row) ?? [];
@@ -165,17 +293,24 @@ export function buildTraitIndex(entries: Entry[], normalizeTerm: (s: string) => 
       const gender = keyOf(row.gender ?? '');
       const srGender = gender === 'muski' ? 'Muški ' : gender === 'zenski' ? 'Ženski ' : '';
       const enGender = gender === 'muski' ? "Men's " : gender === 'zenski' ? "Women's " : '';
-      for (const movement of rowFacts.filter(t => t.kind === 'movement' && Object.hasOwn(movementTypes, keyOf(t.label)))) {
+      for (const movement of rowFacts.filter(
+        (t) => t.kind === 'movement' && Object.hasOwn(movementTypes, keyOf(t.label))
+      )) {
         const sr = srGender + row.brand + ' ' + movement.label.toLocaleLowerCase('sr');
         const en = enGender + row.brand + ' ' + movement.english.toLowerCase();
         const group = combinations.get(sr);
-        if (group) { group.count++; group.min = Math.min(group.min, row.price); }
-        else combinations.set(sr, { sr, en, brand: row.brand, count: 1, min: row.price });
+        if (group) {
+          group.count++;
+          group.min = Math.min(group.min, row.price);
+        } else combinations.set(sr, { sr, en, brand: row.brand, count: 1, min: row.price });
       }
     }
     for (const trait of rowFacts) {
       if (aliases.get(keyOf(trait.label)) !== trait) continue;
-      const brand = row.brand && trait.kind === 'collection' && !keyOf(trait.label).startsWith(keyOf(row.brand)) ? row.brand + ' ' : '';
+      const brand =
+        row.brand && trait.kind === 'collection' && !keyOf(trait.label).startsWith(keyOf(row.brand))
+          ? row.brand + ' '
+          : '';
       const combination = JSON.stringify([row.department, brand, trait.label]);
       if (emitted.has(combination)) continue;
       emitted.add(combination);
@@ -186,11 +321,18 @@ export function buildTraitIndex(entries: Entry[], normalizeTerm: (s: string) => 
         const id = row.department + ':' + key;
         const prior = phrases.get(id);
         if (prior && prior.language !== language) delete prior.language;
-        else if (!prior) phrases.set(id, { label, key, language,
-          ...(trait.department && { department: trait.department }),
-          ...(trait.kind === 'brand' && { brand: trait.label }),
-          ...(trait.kind === 'collection' && { collection: trait.label, ...(row.brand && { brand: row.brand }) })
-        });
+        else if (!prior)
+          phrases.set(id, {
+            label,
+            key,
+            language,
+            ...(trait.department && { department: trait.department }),
+            ...(trait.kind === 'brand' && { brand: trait.label }),
+            ...(trait.kind === 'collection' && {
+              collection: trait.label,
+              ...(row.brand && { brand: row.brand })
+            })
+          });
       }
     }
   }
@@ -202,14 +344,28 @@ export function buildTraitIndex(entries: Entry[], normalizeTerm: (s: string) => 
     for (const language of ['sr', 'en'] as const) {
       const base = group[language];
       const labels = [base];
-      if (ceiling > 0) labels.push(base + (language === 'en' ? ' under ' : ' do ') + ceiling + ' RSD');
-      for (const label of labels) if (label.length <= 120) previews.push({ label, key: searchKey(label), department: 'satovi', brand: group.brand, language });
+      if (ceiling > 0)
+        labels.push(base + (language === 'en' ? ' under ' : ' do ') + ceiling + ' RSD');
+      for (const label of labels)
+        if (label.length <= 120)
+          previews.push({
+            label,
+            key: searchKey(label),
+            department: 'satovi',
+            brand: group.brand,
+            language
+          });
     }
   }
   return { aliases, facts, phrases: [...phrases.values()], previews };
 }
 
 function searchKey(label: string) {
-  return label.toLowerCase().replace(/đ/g, 'dj').normalize('NFD')
-    .replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]+/g, ' ').trim();
+  return label
+    .toLowerCase()
+    .replace(/đ/g, 'dj')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/[^a-z0-9]+/g, ' ')
+    .trim();
 }

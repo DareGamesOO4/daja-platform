@@ -46,7 +46,7 @@ export class PublicBrandCacheService implements OnModuleInit, OnModuleDestroy {
     @Inject(CONFIG) private readonly config: AppConfig,
     @Inject(DATABASE) private readonly database: Database,
     @Inject(LOGGER) private readonly logger: Logger,
-    @Inject(RealtimeGateway) private readonly realtime: RealtimeGateway
+    @Inject(RealtimeGateway) private readonly realtime: Pick<RealtimeGateway, 'publish'>
   ) {}
 
   onModuleInit() {
@@ -170,7 +170,11 @@ export class PublicBrandCacheService implements OnModuleInit, OnModuleDestroy {
     if (!organizationId || this.variantTimer || this.stopped) return;
     this.variantTimer = setTimeout(() => {
       this.variantTimer = undefined;
-      this.realtime.publish({ organizationId, event: 'catalog.variant-groups.updated', payload: {} });
+      this.realtime.publish({
+        organizationId,
+        event: 'catalog.variant-groups.updated',
+        payload: {}
+      });
     }, CHANGE_DELAY).unref();
   }
 

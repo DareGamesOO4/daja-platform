@@ -9,7 +9,7 @@ export class SearchWordIndex {
     if (!/^[a-z]{3,30}$/.test(word)) return;
     let targets = this.exact.get(word);
     if (!targets) {
-      this.exact.set(word, targets = new Set());
+      this.exact.set(word, (targets = new Set()));
       for (let i = 3; i < word.length; i++) this.insert(this.prefixes, word.slice(0, i), word);
       for (let i = 0; i < word.length; i++)
         this.insert(this.deletions, word.slice(0, i) + word.slice(i + 1), word);
@@ -27,8 +27,12 @@ export class SearchWordIndex {
       const shortened = word.slice(0, i) + word.slice(i + 1);
       if (this.exact.has(shortened)) candidates.add(shortened);
       for (const candidate of this.deletions.get(shortened) ?? []) {
-        if (candidate.length === word.length && candidate.slice(0, i) === word.slice(0, i) &&
-            candidate.slice(i + 1) === word.slice(i + 1)) candidates.add(candidate);
+        if (
+          candidate.length === word.length &&
+          candidate.slice(0, i) === word.slice(0, i) &&
+          candidate.slice(i + 1) === word.slice(i + 1)
+        )
+          candidates.add(candidate);
       }
       if (i + 1 < word.length) {
         const swapped = word.slice(0, i) + word[i + 1] + word[i] + word.slice(i + 2);
@@ -40,16 +44,17 @@ export class SearchWordIndex {
 
   private insert(map: Map<string, Set<string>>, key: string, value: string) {
     let words = map.get(key);
-    if (!words) map.set(key, words = new Set());
+    if (!words) map.set(key, (words = new Set()));
     words.add(value);
   }
 
   private uniqueTarget(words: Set<string>) {
     let result: string | undefined;
-    for (const word of words) for (const target of this.exact.get(word)!) {
-      if (result && result !== target) return;
-      result = target;
-    }
+    for (const word of words)
+      for (const target of this.exact.get(word)!) {
+        if (result && result !== target) return;
+        result = target;
+      }
     return result;
   }
 }

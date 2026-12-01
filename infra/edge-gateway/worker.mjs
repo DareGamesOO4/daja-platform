@@ -69,7 +69,9 @@ export async function proxyApi(request, env, browser = false) {
   target.pathname = url.pathname;
   target.search = url.search;
   const controller = new AbortController();
-  const searchSignal = /^\/api\/v1\/(?:public|staff)\/catalog\/search\/?$/.test(url.pathname) ? request.signal : undefined;
+  const searchSignal = /^\/api\/v1\/(?:public|staff)\/catalog\/search\/?$/.test(url.pathname)
+    ? request.signal
+    : undefined;
   const abortSearch = () => controller.abort();
   if (searchSignal?.aborted) abortSearch();
   else searchSignal?.addEventListener('abort', abortSearch, { once: true });

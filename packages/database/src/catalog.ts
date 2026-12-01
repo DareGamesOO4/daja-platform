@@ -107,8 +107,16 @@ export class CatalogRepository {
     return { items, nextCursor };
   }
 
-  async publicVariantGroup(ctx: Pick<RequestContext, 'organizationId'>, slug: string, thumbnailOnly: boolean) {
-    const { items, sourceKey } = await this.readPublicProducts(ctx, { limit: null, thumbnailOnly }, slug);
+  async publicVariantGroup(
+    ctx: Pick<RequestContext, 'organizationId'>,
+    slug: string,
+    thumbnailOnly: boolean
+  ) {
+    const { items, sourceKey } = await this.readPublicProducts(
+      ctx,
+      { limit: null, thumbnailOnly },
+      slug
+    );
     if (sourceKey === null) return null;
     const groupId = items.length
       ? createHash('sha256').update(`${ctx.organizationId}:${sourceKey}`).digest('hex').slice(0, 40)
@@ -116,12 +124,19 @@ export class CatalogRepository {
     if (!thumbnailOnly) return { items, groupId };
     // The selector needs a thumbnail and traits for colors or battery packs.
     // Full galleries and inventory belong to the selected product.
-    const choices = items.map(item => ({
-      productId: item.productId, name: item.name, slug: item.slug, brand: item.brand,
-      department: item.department, attributes: item.attributes,
+    const choices = items.map((item) => ({
+      productId: item.productId,
+      name: item.name,
+      slug: item.slug,
+      brand: item.brand,
+      department: item.department,
+      attributes: item.attributes,
       thumbnailUrl: item.thumbnailUrl || item.primaryImageUrl,
-      price: item.price, salePrice: item.salePrice, currency: item.currency,
-      saleValidUntil: item.saleValidUntil, nextSaleStartsAt: item.nextSaleStartsAt
+      price: item.price,
+      salePrice: item.salePrice,
+      currency: item.currency,
+      saleValidUntil: item.saleValidUntil,
+      nextSaleStartsAt: item.nextSaleStartsAt
     }));
     return { items: choices, groupId };
   }
@@ -131,7 +146,10 @@ export class CatalogRepository {
     filters: Omit<PublicProductFilters, 'limit'> & { limit: number | null },
     groupSlug?: string
   ) {
-    const params: unknown[] = [ctx.organizationId, filters.limit === null ? null : filters.limit + 1];
+    const params: unknown[] = [
+      ctx.organizationId,
+      filters.limit === null ? null : filters.limit + 1
+    ];
     const where = ['p.organization_id = $1', 'p.deleted_at IS NULL', 'v.deleted_at IS NULL'];
     if (filters.hiddenWatches) {
       params.push(filters.hiddenWatches.contributorId ?? null);
@@ -288,13 +306,16 @@ export class CatalogRepository {
          WHERE ib.organization_id = p.organization_id AND ib.variant_id = v.id
        ) inv ON true
        LEFT JOIN LATERAL (
-         ${filters.thumbnailOnly ? `SELECT '[]'::jsonb AS items, ma.public_url AS primary_image_url,
+         ${
+           filters.thumbnailOnly
+             ? `SELECT '[]'::jsonb AS items, ma.public_url AS primary_image_url,
            coalesce((SELECT md.public_url FROM media_derivatives md
              WHERE md.media_asset_id=ma.id AND md.mime_type=ma.mime_type
              ORDER BY md.width ASC LIMIT 1), ma.public_url) AS thumbnail_url
          FROM product_media pm JOIN media_assets ma ON ma.id=pm.media_asset_id AND ma.status='ready'
          WHERE pm.organization_id=p.organization_id AND pm.product_id=p.id ${media.filter}
-         ORDER BY ${media.order} LIMIT 1` : `SELECT
+         ORDER BY ${media.order} LIMIT 1`
+             : `SELECT
            jsonb_agg(
              jsonb_build_object(
                'linkId', pm.id,
@@ -320,14 +341,16 @@ export class CatalogRepository {
            FROM media_derivatives md
            WHERE md.media_asset_id = pm.media_asset_id AND md.mime_type = ma.mime_type
          ) thumb ON true
-         WHERE pm.organization_id = p.organization_id AND pm.product_id = p.id ${media.filter}`}
+         WHERE pm.organization_id = p.organization_id AND pm.product_id = p.id ${media.filter}`
+         }
        ) media ON true
        WHERE ${where.join(' AND ')}
        ORDER BY ${orderDate} DESC, p.id DESC
        LIMIT $2`;
     // A visible singleton returns one empty row. Missing/private sources return none.
     // Membership, publication, prices and images all come from the same snapshot.
-    const sql = groupParam ? `WITH source AS MATERIALIZED (
+    const sql = groupParam
+      ? `WITH source AS MATERIALIZED (
       SELECT m.source_key, ARRAY(
         SELECT sibling.product_id FROM storefront_variant_memberships sibling
         WHERE sibling.organization_id=$1 AND sibling.member_keys @> ARRAY[m.source_key]
@@ -338,9 +361,13 @@ export class CatalogRepository {
       WHERE p.organization_id=$1 AND p.slug=$${groupParam} AND p.deleted_at IS NULL AND p.active AND p.published
         AND EXISTS (SELECT 1 FROM product_variants v WHERE v.organization_id=p.organization_id
           AND v.product_id=p.id AND v.active AND v.published AND v.deleted_at IS NULL)
-    ) SELECT source.source_key, card.* FROM source LEFT JOIN LATERAL (${cards}) card ON true` : cards;
+    ) SELECT source.source_key, card.* FROM source LEFT JOIN LATERAL (${cards}) card ON true`
+      : cards;
     const result = await this.client.query<PublicProductRow & { source_key?: string }>(sql, params);
-    const rows = filters.limit === null ? result.rows.filter(row => row.product_id) : result.rows.slice(0, filters.limit);
+    const rows =
+      filters.limit === null
+        ? result.rows.filter((row) => row.product_id)
+        : result.rows.slice(0, filters.limit);
     const lastRow = rows.at(-1);
     return {
       sourceKey: result.rows[0]?.source_key ?? null,

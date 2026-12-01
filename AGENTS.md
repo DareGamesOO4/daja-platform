@@ -5,6 +5,8 @@
 - Novu verziju Android aplikacije instalirati ako je uređaj povezan; ako nije, preskočiti.
 - Ne proveravati da li je deploy završen.
 
+Pre commita formatiraj izmenjene fajlove koje podržava Prettier i pokreni ESLint za izmenjene TypeScript i JavaScript fajlove. Kada menjaš HTTP rute ili njihove šeme, pokreni `npm run openapi:generate` i uključi ažurirani ugovor u isti commit.
+
 ## Jezici i valute web prodavnice
 
 Prodavnica `dajashopweb` podržava srpski/engleski i prikaz RSD/EUR/USD/BAM/MKD/CHF. Kada dodaješ novu poruku namenjenu kupcima, u istom zadatku dopuni njen engleski prevod u web projektu (`src/localization/en.json`). Ne menjaj interne identifikatore ili vrednosti API parametara zbog jezika prikaza. Cene i porudžbine ostaju u osnovnoj valuti RSD; javni endpoint `GET /api/v1/public/catalog/exchange-rates` služi informativnom preračunu prikaza. `rates` sadrži jedinice strane valute za 1 RSD; `eurRsdRate` se zadržava za postojeći prikaz dobavljačkih cena.

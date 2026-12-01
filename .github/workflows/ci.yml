@@ -93,8 +93,6 @@ jobs:
           node-version: 24
           cache: npm
       - run: npm ci
-      - run: npm run build:packages
-      - run: npm --workspace @daja/api run build
       - run: npm run openapi:check
       - run: npm run openapi:compatibility -- "$DAJA_API_BASE_COMMIT"
         env:

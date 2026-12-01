@@ -50,8 +50,13 @@ export function configureApiApp(app: INestApplication, config: AppConfig, logger
     req.id = requestId;
     req.headers['x-request-id'] = requestId;
     res.setHeader('x-request-id', requestId);
-    const isSearch = req.method === 'GET' && /^\/api\/v1\/(?:public|staff)\/catalog\/search\/?$/i.test(req.path);
-    const searchMetric = isSearch ? (req.query.mode === 'results' ? 'results' : 'suggestions') : null;
+    const isSearch =
+      req.method === 'GET' && /^\/api\/v1\/(?:public|staff)\/catalog\/search\/?$/i.test(req.path);
+    const searchMetric = isSearch
+      ? req.query.mode === 'results'
+        ? 'results'
+        : 'suggestions'
+      : null;
     res.on('finish', () => {
       const durationMs = performance.now() - startedAt;
       if (searchMetric) recordSearchTiming(searchMetric, durationMs);

@@ -30,7 +30,9 @@
     "db:seed:dev": "tsx scripts/seed-dev.ts",
     "plan2:perf": "tsx scripts/plan2-performance-fixture.ts",
     "plan3:perf": "tsx scripts/plan3-performance.ts",
+    "preopenapi:generate": "tsc -b apps/api",
     "openapi:generate": "tsx scripts/generate-openapi.ts",
+    "preopenapi:check": "tsc -b apps/api",
     "openapi:check": "tsx scripts/generate-openapi.ts --check",
     "openapi:compatibility": "node scripts/check-openapi-compatibility.mjs",
     "preflight:production": "tsx scripts/preflight-production.ts",
@@ -95,6 +97,9 @@
       "uuid": "11.1.1"
     },
     "vite": "^7.3.7",
-    "minimatch@>=9 <11": "11.0.3"
+    "minimatch@>=9 <11": "11.0.10",
+    "engine.io-client": {
+      "ws": "^8.23.0"
+    }
   }
 }

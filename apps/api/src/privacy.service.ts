@@ -63,7 +63,9 @@ export class PrivacyService {
       version: publication?.version ?? LEGAL_POLICY_VERSION,
       // A new optional storage purpose requires a choice on the current notice.
       material: publication?.material ?? true,
-      changeSummary: publication?.change_summary ?? 'Ako dozvolite lokalno pamćenje, na ovom uređaju čuvamo do pet nedavnih pretraga najduže 30 dana. Možete ih obrisati u pretrazi.',
+      changeSummary:
+        publication?.change_summary ??
+        'Ako dozvolite lokalno pamćenje, na ovom uređaju čuvamo do pet nedavnih pretraga najduže 30 dana. Možete ih obrisati u pretrazi.',
       effectiveAt: publication?.effective_at?.toISOString() ?? '2026-11-29T00:00:00.000Z',
       ready: LEGAL_DOCUMENTS.every((document) => document.ready),
       documents: LEGAL_DOCUMENTS
@@ -194,7 +196,7 @@ export class PrivacyService {
     client: DbClient,
     organizationId: string,
     email: string,
-    customerId?: string | null | undefined,
+    customerId?: string | null,
     signup?: { firstName: string; lastName: string; browserKey: string }
   ) {
     const token = randomToken();

@@ -989,6 +989,22 @@
         "tags": ["CustomerAuth"]
       }
     },
+    "/api/v1/customer-auth/email-code/request": {
+      "post": {
+        "operationId": "CustomerAuthController_requestEmailCode",
+        "parameters": [],
+        "responses": { "201": { "description": "" } },
+        "tags": ["CustomerAuth"]
+      }
+    },
+    "/api/v1/customer-auth/email-code/verify": {
+      "post": {
+        "operationId": "CustomerAuthController_verifyEmailCode",
+        "parameters": [],
+        "responses": { "201": { "description": "" } },
+        "tags": ["CustomerAuth"]
+      }
+    },
     "/api/v1/customer-auth/login": {
       "post": {
         "operationId": "CustomerAuthController_login",
@@ -2220,6 +2236,22 @@
         "parameters": [
           { "name": "productId", "required": true, "in": "path", "schema": { "type": "string" } }
         ],
+        "responses": { "201": { "description": "" } },
+        "tags": ["StorefrontContent"]
+      }
+    },
+    "/api/v1/newsletter/welcome-account": {
+      "post": {
+        "operationId": "StorefrontContentController_requestWelcomeAccount",
+        "parameters": [],
+        "responses": { "201": { "description": "" } },
+        "tags": ["StorefrontContent"]
+      }
+    },
+    "/api/v1/newsletter/welcome-account/confirm": {
+      "post": {
+        "operationId": "StorefrontContentController_confirmWelcomeAccount",
+        "parameters": [],
         "responses": { "201": { "description": "" } },
         "tags": ["StorefrontContent"]
       }

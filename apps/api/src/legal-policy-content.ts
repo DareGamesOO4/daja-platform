@@ -32,7 +32,9 @@ export const LEGAL_DOCUMENTS: LegalDocument[] = [
       },
       {
         title: 'Pretraga i lokalna istorija',
-        body: ['Upit prosleđujemo našem serveru da bismo prikazali predloge i rezultate. Uz vaš pristanak na lokalno pamćenje, lista nedavnih potvrđenih upita ostaje samo u ovom pregledaču. Listu ne povezujemo sa nalogom, analitikom ili oglasima. Pretraga i kupovina rade i kada odbijete ovu opciju. Uz zaseban pristanak na analitiku, DAJA prima trajanje od unosa do prikaza predloga i artikala. Ova merenja sadrže samo vrstu prikaza i vreme u milisekundama.']
+        body: [
+          'Upit prosleđujemo našem serveru da bismo prikazali predloge i rezultate. Uz vaš pristanak na lokalno pamćenje, lista nedavnih potvrđenih upita ostaje samo u ovom pregledaču. Listu ne povezujemo sa nalogom, analitikom ili oglasima. Pretraga i kupovina rade i kada odbijete ovu opciju. Uz zaseban pristanak na analitiku, DAJA prima trajanje od unosa do prikaza predloga i artikala. Ova merenja sadrže samo vrstu prikaza i vreme u milisekundama.'
+        ]
       },
       {
         title: 'Nalog i bezbedna prijava',

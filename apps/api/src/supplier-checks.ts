@@ -50,8 +50,10 @@ function ekkaProduct(body: string, productId: string): Outcome {
     /<script\b[^>]*\btype=["']application\/ld\+json["'][^>]*>([\s\S]*?)<\/script>/gi
   )) {
     try {
-      const product = JSON.parse(script[1]!);
-      if (product?.['@type'] !== 'Product' || typeof product.url !== 'string') continue;
+      const parsed: unknown = JSON.parse(script[1]!);
+      if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) continue;
+      const product = parsed as Record<string, unknown>;
+      if (product['@type'] !== 'Product' || typeof product.url !== 'string') continue;
       const path = new URL(product.url).pathname;
       if (!path.startsWith(`/${productId}-`)) continue;
       if (typeof product.name === 'string') productName = product.name.trim();
