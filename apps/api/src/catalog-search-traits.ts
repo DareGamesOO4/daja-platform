@@ -5,6 +5,8 @@ export interface SearchTrait {
   label: string;
   english: string;
   kind: 'brand' | 'collection' | 'movement' | 'material';
+  department?: string | null;
+  brand?: string | null;
   rows: Map<SearchRow, Entry>;
 }
 type Kind = SearchTrait['kind'];
@@ -96,6 +98,8 @@ export function buildTraitIndex(entries: Entry[], normalizeTerm: (s: string) => 
     function add(kind: Kind, label: string, english = label, suggest = true) {
       const trait = term(kind, label, english);
       if (!trait) return;
+      trait.department = !trait.rows.size || trait.department === row.department ? row.department : null;
+      trait.brand = !trait.rows.size || trait.brand === row.brand ? row.brand : null;
       trait.rows.set(row, entry);
       if (suggest && !offered.includes(trait)) offered.push(trait);
     }
@@ -151,9 +155,9 @@ export function buildTraitIndex(entries: Entry[], normalizeTerm: (s: string) => 
     }
   }
   // Short names and phrases in the browser are drawn only from rows in this scope.
-  const combinations = new Map<string, { count: number; min: number; sr: string; en: string }>();
+  const combinations = new Map<string, { count: number; min: number; sr: string; en: string; brand: string }>();
   const emitted = new Set<string>();
-  const phrases = new Map<string, { label: string; key: string; department: string; language?: 'sr' | 'en' }>();
+  const phrases = new Map<string, { label: string; key: string; department?: string; brand?: string; collection?: string; language?: 'sr' | 'en' }>();
   for (const entry of entries) {
     const row = entry.row;
     const rowFacts = facts.get(row) ?? [];
@@ -166,7 +170,7 @@ export function buildTraitIndex(entries: Entry[], normalizeTerm: (s: string) => 
         const en = enGender + row.brand + ' ' + movement.english.toLowerCase();
         const group = combinations.get(sr);
         if (group) { group.count++; group.min = Math.min(group.min, row.price); }
-        else combinations.set(sr, { sr, en, count: 1, min: row.price });
+        else combinations.set(sr, { sr, en, brand: row.brand, count: 1, min: row.price });
       }
     }
     for (const trait of rowFacts) {
@@ -182,7 +186,11 @@ export function buildTraitIndex(entries: Entry[], normalizeTerm: (s: string) => 
         const id = row.department + ':' + key;
         const prior = phrases.get(id);
         if (prior && prior.language !== language) delete prior.language;
-        else if (!prior) phrases.set(id, { label, key, department: row.department, language });
+        else if (!prior) phrases.set(id, { label, key, language,
+          ...(trait.department && { department: trait.department }),
+          ...(trait.kind === 'brand' && { brand: trait.label }),
+          ...(trait.kind === 'collection' && { collection: trait.label, ...(row.brand && { brand: row.brand }) })
+        });
       }
     }
   }
@@ -195,7 +203,7 @@ export function buildTraitIndex(entries: Entry[], normalizeTerm: (s: string) => 
       const base = group[language];
       const labels = [base];
       if (ceiling > 0) labels.push(base + (language === 'en' ? ' under ' : ' do ') + ceiling + ' RSD');
-      for (const label of labels) if (label.length <= 120) previews.push({ label, key: searchKey(label), department: 'satovi', language });
+      for (const label of labels) if (label.length <= 120) previews.push({ label, key: searchKey(label), department: 'satovi', brand: group.brand, language });
     }
   }
   return { aliases, facts, phrases: [...phrases.values()], previews };

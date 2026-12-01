@@ -125,6 +125,7 @@ export interface CatalogSearchResponse {
   perPage?: number;
   availableCount?: number;
   querySuggestions?: string[];
+  querySuggestionContexts?: { label: string; department?: string; brand?: string; collection?: string }[];
   filterRelaxations?: Array<{
     parameter: 'min' | 'max' | 'stock' | 'filter';
     label: string;
@@ -2654,18 +2655,17 @@ async function indexedModelSuggestions(
     productNames.compare(a.name, b.name) || a.id.localeCompare(b.id));
   const querySuggestions = [...new Set(candidates.map(row => row.name))].filter(name =>
     name.length <= 120 && compact(name) !== code && compact(name).includes(code)).slice(0, 3);
-  const selected = input.compact === 'yes' ? candidates.slice(0, 6 - querySuggestions.length) : candidates;
   recordSearchTiming('suggestionBuild', performance.now() - suggestionsStarted);
   const cardsStarted = performance.now();
-  const ids = selected.map((row) => row.id);
+  const ids = candidates.map((row) => row.id);
   const { items } = await new CatalogRepository(pool).listPublicProducts(
     { organizationId },
-    { productIds: ids, variantIds: selected.map((row) => row.variant_id), limit: ids.length,
+    { productIds: ids, variantIds: candidates.map((row) => row.variant_id), limit: ids.length,
       hiddenWatches: staff, thumbnailOnly: input.compact === 'yes' }
   );
   recordSearchTiming('cards', performance.now() - cardsStarted);
   if (!items.length) return null;
-  const priority = new Map(selected.map((row) => [row.id, row.priority]));
+  const priority = new Map(candidates.map((row) => [row.id, row.priority]));
   items.sort(
     (a, b) =>
       (priority.get(b.productId) || 0) - (priority.get(a.productId) || 0) ||
@@ -2677,6 +2677,14 @@ async function indexedModelSuggestions(
     query: input.q,
     normalizedQuery: normalize(query),
     querySuggestions,
+    querySuggestionContexts: querySuggestions.map(label => {
+      const rows = matches.rows.filter(row => row.name === label);
+      const department = rows[0]?.department;
+      const products = items.filter(item => item.name === label);
+      const brand = products[0]?.brand;
+      return { label, ...(department && rows.every(row => row.department === department) && { department }),
+        ...(brand && products.length === rows.length && products.every(item => item.brand === brand) && { brand }) };
+    }),
     recognized: [],
     conditions: [],
     appliedCorrection: null,
@@ -2934,7 +2942,7 @@ function compactRows(data: SuggestionRows, hasProduct: boolean, buildCompletions
   const corrections = take(data.corrections, remaining - productSlot);
   const relaxations = take(data.relaxations || [], remaining - productSlot);
   const completions = remaining > 2 ? take(buildCompletions(1), 1) : [];
-  return { groups, querySuggestions, corrections, relaxations, completions, remaining };
+  return { groups, querySuggestions, corrections, relaxations, completions };
 }
 
 export function searchResponseBody(data: CatalogSearchResponse, compact: boolean) {
@@ -2955,9 +2963,9 @@ export function searchResponseBody(data: CatalogSearchResponse, compact: boolean
     saleValidUntil: p.saleValidUntil,
     nextSaleStartsAt: p.nextSaleStartsAt
   });
-  const { remaining, ...rows } = compactRows(data, data.items.length > 0, () => data.completions);
-  const items = data.items.slice(0, remaining).map(card);
-  const similar = data.similar.slice(0, remaining - items.length).map(item => ({ ...item, product: card(item.product) }));
+  const rows = compactRows(data, data.items.length > 0, () => data.completions);
+  const items = data.items.slice(0, 6).map(card);
+  const similar = data.similar.slice(0, 6 - items.length).map(item => ({ ...item, product: card(item.product) }));
   return { ...data, ...rows, items, similar, recommendations: [], filterGroups: undefined };
 }
 type SearchHit = { id: string; variantId?: string | undefined };
@@ -2966,7 +2974,6 @@ interface SearchMatches {
   hits: SearchHit[];
   similar: Array<SearchHit & { reason: string }>;
   cursorKey: string;
-  suggestionSlots?: number | undefined;
 }
 
 // A snapshot belongs to a single organization and visibility scope. Replacing
@@ -3285,13 +3292,22 @@ async function matchSearch(
     ? compactRows({ intent, groups, querySuggestions, corrections, relaxations }, ranked.length > 0, buildCompletions)
     : undefined;
   const completions = layout?.completions ?? buildCompletions(5);
-  const hits = input.mode === 'results' ? ranked : ranked.slice(0, layout?.remaining ?? 6);
+  const querySuggestionContexts = querySuggestions.map(label => {
+    const conditions = parseQuery(label, facets, data.synonyms).conditions;
+    const traits = conditions.flatMap(c => c.index?.trait ? [c.index.trait] : []);
+    const brandTrait = traits.find(trait => trait.kind === 'brand');
+    const collection = traits.find(trait => trait.kind === 'collection');
+    const department = input.department || conditions.find(c => c.index?.department)?.index?.department ||
+      collection?.department || brandTrait?.department || traits.find(trait => trait.department)?.department;
+    const brand = brandTrait?.label || collection?.brand;
+    return { label, ...(department && { department }), ...(brand && { brand }), ...(collection && { collection: collection.label }) };
+  });
+  const hits = input.mode === 'results' ? ranked : ranked.slice(0, 6);
   recordSearchTiming('suggestionBuild', performance.now() - suggestionsStarted);
   return {
     hits: hits.map(({ entry }) => ({ id: entry.row.id, variantId: entry.row.variant_id })),
     similar: alternatives.slice(0, 6),
     cursorKey: key,
-    suggestionSlots: layout?.remaining,
     response: {
       needsAssistance: instant && Boolean(raw && !ranked.length && (parsed.terms.length ||
         (parsed.conditions.length && !parsed.conditions.some(condition => condition.index?.trait)))),
@@ -3305,6 +3321,7 @@ async function matchSearch(
       intent,
       groups,
       querySuggestions,
+      ...(querySuggestionContexts.length > 0 && { querySuggestionContexts }),
       filterGroups: filtered.groups,
       ...(input.mode === 'results' && { priceCeiling: filtered.priceCeiling ?? 0 }),
       availableCount: filtered.availableCount,
@@ -3335,9 +3352,9 @@ async function loadSearchCards(
   const size = numbered ? 32 : input.mode === 'results' ? 24 : 6;
   const page = Math.min(input.page ?? 1, Math.max(1, Math.ceil(matches.response.total / size)));
   const offset = numbered ? (page - 1) * size : input.mode === 'results' ? cursorOffset(input.cursor, matches.cursorKey) : 0;
-  const visible = matches.hits.slice(offset, offset + (matches.suggestionSlots ?? size));
+  const visible = matches.hits.slice(offset, offset + size);
   const selected = visible.map(hit => hit.id);
-  const nearby = matches.similar.slice(0, matches.suggestionSlots === undefined ? 6 : matches.suggestionSlots - selected.length);
+  const nearby = matches.similar.slice(0, input.compact === 'yes' && input.mode === 'suggestions' ? 6 - selected.length : 6);
   const cardsStarted = performance.now();
   const ids = [...new Set([...selected, ...nearby.map((a) => a.id)])];
   const variantIds = [
