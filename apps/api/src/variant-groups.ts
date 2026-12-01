@@ -331,15 +331,33 @@ export async function loadPublicGroupMembers(
     WHERE p.organization_id=$1 AND p.slug=$2 AND p.deleted_at IS NULL AND p.active AND p.published
       AND EXISTS (SELECT 1 FROM product_variants v WHERE v.organization_id=p.organization_id
         AND v.product_id=p.id AND v.active AND v.published AND v.deleted_at IS NULL)
-  ), target AS (
-    SELECT s.*, g.source_prefix AS owner_prefix, g.kind AS owner_kind, g.customized, g.follow_auto
+  ), target AS MATERIALIZED (
+    SELECT s.*, CASE WHEN NOT s.has_owner THEN s.base
+      WHEN g.kind='automatic' AND g.customized AND g.follow_auto THEN g.source_prefix END AS auto_prefix
     FROM source s LEFT JOIN catalog_variant_groups g ON g.organization_id=$1 AND g.id=s.owner_id
+  ), candidate_ids AS MATERIALIZED (
+    SELECT t.id FROM target t WHERE t.owner_id IS NULL AND t.auto_prefix IS NULL
+    UNION
+    SELECT m.product_id FROM target t JOIN catalog_variant_group_products m
+      ON m.organization_id=$1 AND m.group_id=t.owner_id
+    UNION
+    SELECT p.id FROM target t
+    JOIN departments d ON d.organization_id=$1 AND d.slug='naocare'
+    JOIN products p ON p.organization_id=d.organization_id AND p.department_id=d.id
+      AND catalog_eyewear_group_key(p.name,'naocare',p.brand_id::text)=t.auto_prefix
+    WHERE left(t.auto_prefix,8)='naocare:' AND p.active AND p.published AND p.deleted_at IS NULL
+    UNION
+    SELECT p.id FROM target t
+    JOIN products p ON p.organization_id=$1 AND p.active AND p.published AND p.deleted_at IS NULL
+    LEFT JOIN departments d ON d.id=p.department_id AND d.organization_id=p.organization_id
+    LEFT JOIN brands b ON b.id=p.brand_id AND b.organization_id=p.organization_id
+    WHERE left(t.auto_prefix,8)<>'naocare:' AND ${matchesAutomaticPrefixSql('t.auto_prefix')}
   )
   SELECT t.id AS "sourceId",
     CASE WHEN t.owner_id IS NOT NULL THEN 'group:' || t.owner_id::text
       WHEN NOT t.has_owner AND t.base IS NOT NULL THEN 'auto:' || t.base
       ELSE 'product:' || t.id::text END AS "groupKey", ARRAY(
-    SELECT p.id FROM products p
+    SELECT p.id FROM candidate_ids c JOIN products p ON p.id=c.id
     LEFT JOIN departments d ON d.id=p.department_id AND d.organization_id=p.organization_id
     LEFT JOIN brands b ON b.id=p.brand_id AND b.organization_id=p.organization_id
     LEFT JOIN catalog_variant_group_products policy ON policy.organization_id=p.organization_id AND policy.product_id=p.id
@@ -356,12 +374,9 @@ export async function loadPublicGroupMembers(
         (t.has_owner AND t.owner_id IS NULL AND p.id=t.id)
         OR (t.has_owner AND t.owner_id IS NOT NULL AND (
           policy.group_id=t.owner_id
-          OR (policy.product_id IS NULL AND t.owner_kind='automatic' AND t.customized AND t.follow_auto
-            AND ${matchesAutomaticPrefixSql('t.owner_prefix')} AND rule.id=t.owner_id AND rule.follow_auto)
+          OR (policy.product_id IS NULL AND t.auto_prefix IS NOT NULL AND rule.id=t.owner_id AND rule.follow_auto)
         ))
-        OR (NOT t.has_owner AND policy.product_id IS NULL AND rule.id IS NULL
-          AND ((t.base IS NULL AND p.id=t.id) OR (t.base IS NOT NULL AND
-            ${matchesAutomaticPrefixSql('t.base')})))
+        OR (NOT t.has_owner AND policy.product_id IS NULL AND rule.id IS NULL)
       )
     ORDER BY p.name, p.id
   ) AS ids FROM target t`,
