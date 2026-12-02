@@ -1,3 +1,4 @@
+import { catalogGeneration, projectedSearchCards } from './catalog-projection.js';
 import { readSearchChanges, searchIndexState, searchSourceRows } from './catalog-search-store.js';
 import { setImmediate as yieldToRequests } from 'node:timers/promises';
 import { recordSearchTiming } from './catalog-search-metrics.js';
@@ -3040,16 +3041,28 @@ async function indexedModelSuggestions(
   recordSearchTiming('suggestionBuild', performance.now() - suggestionsStarted);
   const cardsStarted = performance.now();
   const ids = candidates.map((row) => row.id);
-  const { items } = await new CatalogRepository(pool).listPublicProducts(
-    { organizationId },
-    {
-      productIds: ids,
-      variantIds: candidates.map((row) => row.variant_id),
-      limit: ids.length,
-      hiddenWatches: staff,
-      thumbnailOnly: input.compact === 'yes'
-    }
-  );
+  const projection = catalogGeneration.getStore();
+  const { items } =
+    projection && !staff
+      ? {
+          items: await projectedSearchCards(
+            pool,
+            projection,
+            ids,
+            candidates.map((row) => row.variant_id),
+            input.compact === 'yes'
+          )
+        }
+      : await new CatalogRepository(pool).listPublicProducts(
+          { organizationId },
+          {
+            productIds: ids,
+            variantIds: candidates.map((row) => row.variant_id),
+            limit: ids.length,
+            hiddenWatches: staff,
+            thumbnailOnly: input.compact === 'yes'
+          }
+        );
   recordSearchTiming('cards', performance.now() - cardsStarted);
   if (!items.length) return null;
   const priority = new Map(candidates.map((row) => [row.id, row.priority]));
@@ -3948,19 +3961,22 @@ async function loadSearchCards(
   const variantIds = [...visible.map((v) => v.variantId), ...nearby.map((v) => v.variantId)].filter(
     (id): id is string => Boolean(id)
   );
+  const projection = catalogGeneration.getStore();
   const cards = ids.length
-    ? (
-        await new CatalogRepository(pool).listPublicProducts(
-          { organizationId },
-          {
-            productIds: ids,
-            variantIds,
-            limit: ids.length,
-            hiddenWatches: staff,
-            thumbnailOnly: input.compact === 'yes'
-          }
-        )
-      ).items
+    ? projection && !staff
+      ? await projectedSearchCards(pool, projection, ids, variantIds, input.compact === 'yes')
+      : (
+          await new CatalogRepository(pool).listPublicProducts(
+            { organizationId },
+            {
+              productIds: ids,
+              variantIds,
+              limit: ids.length,
+              hiddenWatches: staff,
+              thumbnailOnly: input.compact === 'yes'
+            }
+          )
+        ).items
     : [];
   if (ids.length) recordSearchTiming('cards', performance.now() - cardsStarted);
   const byId = new Map(cards.map((card) => [card.productId, card]));

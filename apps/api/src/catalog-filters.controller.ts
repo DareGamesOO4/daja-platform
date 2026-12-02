@@ -1,3 +1,5 @@
+import { UseInterceptors } from '@nestjs/common';
+import { CatalogProjectionService } from './catalog-projection.service.js';
 import {
   Body,
   Controller,
@@ -168,6 +170,7 @@ export class CatalogFiltersController {
     @Inject(REDIS) private readonly redis: RedisConnection
   ) {}
 
+  @UseInterceptors(CatalogProjectionService)
   @Get('public/catalog/filters/:department')
   async published(
     @Req() request: Request,

@@ -245,7 +245,7 @@ export class CatalogRepository {
     const newest = filters.sort === 'newest';
     const orderDate = newest ? publicationDate : 'p.updated_at';
     const cursorKey = newest ? 'publishedAt' : 'updatedAt';
-    const cursor = decodeCursor(filters.cursor, cursorKey);
+    const cursor = decodeCatalogCursor(filters.cursor, cursorKey);
     if (cursor) {
       params.push(cursor.date, cursor.id);
       where.push(
@@ -376,7 +376,7 @@ export class CatalogRepository {
       ),
       nextCursor:
         filters.limit !== null && result.rows.length > filters.limit && lastRow
-          ? encodeCursor(
+          ? encodeCatalogCursor(
               cursorKey,
               newest ? lastRow.published_at : lastRow.updated_at,
               lastRow.product_id
@@ -1147,11 +1147,15 @@ function mapPublicProduct(row: PublicProductRow): PublicProductCard {
   };
 }
 
-function encodeCursor(key: 'publishedAt' | 'updatedAt', date: string, id: string): string {
+export function encodeCatalogCursor(
+  key: 'publishedAt' | 'updatedAt',
+  date: string,
+  id: string
+): string {
   return Buffer.from(JSON.stringify({ [key]: date, id })).toString('base64url');
 }
 
-function decodeCursor(
+export function decodeCatalogCursor(
   cursor: string | undefined,
   key: 'publishedAt' | 'updatedAt'
 ): { date: string; id: string } | null {

@@ -1,3 +1,4 @@
+import { catalogGeneration } from './catalog-generation.js';
 import { createHash } from 'node:crypto';
 import { ServiceUnavailableException } from '@nestjs/common';
 import type { Request, Response } from 'express';
@@ -65,7 +66,7 @@ export function invalidatePublicCatalogCache(
   const prefix = organizationId + ':';
   const pagePrefix = prefix + 'page:';
   const affected = (key: string) => {
-    if (!key.startsWith(prefix)) return false;
+    if (!key.startsWith(prefix) || key.startsWith(prefix + 'metadata:')) return false;
     if (typeof productSlug === 'string') {
       const productPrefix = prefix + 'product:';
       if (key.startsWith(productPrefix))
@@ -198,6 +199,18 @@ export async function publicCatalogResponse<T extends Value>(
   load: () => Promise<T>,
   ttl = FRESH_MS
 ) {
+  const g = catalogGeneration.getStore();
+  if (g) {
+    const start = performance.now();
+    const catalogSettings = ['brands', 'categories', 'hero-slides'].some(
+      (name) => key === g.org + ':' + name
+    );
+    const settingsKey = g.org + ':metadata:' + g.id + ':' + g.settings + ':' + key;
+    const value = catalogSettings
+      ? (await cachedCatalogEntry(settingsKey, load, 86_400_000)).entry.value
+      : await load();
+    return replyCatalog(request, response, catalogEntry(value, Date.now()), 'projection', start);
+  }
   if (!enabled) return load();
   const started = performance.now();
   const force = bypassCatalogCache(request);

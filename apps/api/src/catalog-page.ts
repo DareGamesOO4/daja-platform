@@ -1,6 +1,11 @@
+import {
+  catalogGeneration,
+  projectedCards,
+  projectionPlanChanges,
+  type CatalogGeneration
+} from './catalog-projection.js';
 import { scalarText } from './scalar-text.js';
 import {
-  catalogChangeKey,
   catalogListingListeners,
   invalidatePublicCatalogCache,
   type ListingChange
@@ -18,7 +23,7 @@ import {
 } from './catalog-page-params.js';
 import { createHash } from 'node:crypto';
 import type { Pool } from 'pg';
-import { CatalogRepository } from '@daja/database';
+import { productsSnapshot, loadCards, type Product } from './catalog-product-source.js';
 import { z } from 'zod';
 import { automaticFilterOptions } from './catalog-filter-options.js';
 import { initializeCatalogFilters } from './catalog-filters-defaults.js';
@@ -51,22 +56,6 @@ export interface Node {
 export interface Configuration {
   schemaVersion: number;
   filters: Node[];
-}
-interface Product {
-  id: string;
-  name: string;
-  slug: string;
-  department: string;
-  brand: string | null;
-  category: string | null;
-  gender: string | null;
-  price: number;
-  attributes: Record<string, unknown>;
-  features: Array<{ title: string }>;
-  active: boolean;
-  published: boolean;
-  publicationTime: number;
-  updatedMicros: number;
 }
 export const catalogPageSchema = z.object({
   department: z.enum(['satovi', 'daljinski', 'baterije', 'naocare']).default('satovi'),
@@ -233,77 +222,6 @@ function activeFilters(
       : [];
   });
 }
-async function productsSnapshot(
-  pool: Pool,
-  organizationId: string,
-  department?: string,
-  includeHidden = false,
-  limit?: number,
-  productIds?: string[]
-): Promise<Product[]> {
-  // Filter/sort metadata stays on the server. Only selected cards load media.
-  const result = await pool.query<Product>(
-    `SELECT p.id, p.name, p.slug, COALESCE(d.slug,'satovi') AS department,
-    b.name AS brand, c.name AS category, v.gender, v.current_price_amount::double precision / 100 AS price,
-    COALESCE(v.attributes,'{}'::jsonb) AS attributes, COALESCE(p.features,'[]'::jsonb) AS features,
-    p.active, p.published, (EXTRACT(EPOCH FROM p.updated_at) * 1000000)::float8 AS "updatedMicros",
-    EXTRACT(EPOCH FROM COALESCE(p.published_at, p.created_at))::double precision AS "publicationTime"
-    FROM products p
-    JOIN LATERAL (SELECT pv.gender, pv.current_price_amount, pv.attributes FROM product_variants pv
-      WHERE pv.organization_id=p.organization_id AND pv.product_id=p.id AND pv.deleted_at IS NULL AND pv.active AND pv.published
-      ORDER BY pv.current_price_amount DESC, pv.id LIMIT 1) v ON true
-    LEFT JOIN departments d ON d.id=p.department_id AND d.organization_id=p.organization_id AND d.deleted_at IS NULL
-    LEFT JOIN brands b ON b.id=p.brand_id AND b.organization_id=p.organization_id AND b.deleted_at IS NULL
-    LEFT JOIN categories c ON c.id=p.primary_category_id AND c.organization_id=p.organization_id AND c.deleted_at IS NULL
-    WHERE p.organization_id=$1 AND p.deleted_at IS NULL AND ($3::boolean OR (p.active AND p.published))
-      AND ($2::text IS NULL OR COALESCE(d.slug,'satovi')=$2)
-      ${productIds ? 'AND p.id = ANY($5::uuid[])' : ''}
-    ORDER BY p.updated_at DESC, p.id DESC LIMIT $4`,
-    [
-      organizationId,
-      department ?? null,
-      includeHidden,
-      limit ?? null,
-      ...(productIds ? [productIds] : [])
-    ]
-  );
-  return result.rows;
-}
-async function loadCards(
-  pool: Pool,
-  organizationId: string,
-  ids: string[],
-  includeHidden: boolean
-) {
-  if (!ids.length) return [];
-  const result = await new CatalogRepository(pool).listPublicProducts(
-    { organizationId },
-    { productIds: ids, limit: ids.length, includeHidden }
-  );
-  const order = new Map(ids.map((id, index) => [id, index]));
-  // Preserve card galleries, prices, availability and cart identity, without
-  // serializing every specification and feature twice in the initial HTML.
-  return result.items
-    .sort((a, b) => order.get(a.productId)! - order.get(b.productId)!)
-    .map((card) => {
-      const { attributes: _attributes, features: _features, ...compact } = card;
-      const value = {
-        ...compact,
-        catalogChangeKey: catalogChangeKey(organizationId, card.productId),
-        images: compact.images.map((image) => ({
-          url: image.url,
-          thumb: image.thumb,
-          sources: image.sources
-        }))
-      };
-      const encoded = JSON.stringify(value);
-      return {
-        ...value,
-        cardVersion: createHash('sha256').update(encoded).digest('base64url').slice(0, 22)
-      };
-    });
-}
-
 type Card = Awaited<ReturnType<typeof loadCards>>[number];
 const cardCache = new Map<string, { pool: Pool; card: Card; expires: number }>();
 let cardGeneration = 0;
@@ -315,6 +233,8 @@ async function cards(
   includeHidden = false,
   previous?: Card[]
 ) {
+  const g = catalogGeneration.getStore();
+  if (!includeHidden && g?.org === org) return projectedCards(pool, g, ids);
   if (!catalogListingListeners.has(org)) return loadCards(pool, org, ids, includeHidden);
   const prefix = `${org}:${includeHidden ? 'staff' : 'public'}:`;
   const now = Date.now();
@@ -384,6 +304,8 @@ interface Snapshot {
   nodes: Node[];
   selections: Map<string, Selection>;
   orders: Map<string, Product[]>;
+  namedOrders?: Set<string>;
+  namedSelections?: Set<string>;
 }
 // Reuse source-value posting lists across all combinations of facets.
 const sourcePostings = new WeakMap<Snapshot, Map<string, Map<string, Set<Product>>>>();
@@ -461,10 +383,11 @@ async function loadSnapshot(
   pool: Pool,
   organizationId: string,
   department: string,
-  includeHidden: boolean
+  includeHidden: boolean,
+  supplied?: Product[]
 ): Promise<Snapshot> {
   const [products, configResult, brands] = await Promise.all([
-    productsSnapshot(pool, organizationId, department, includeHidden),
+    supplied ?? productsSnapshot(pool, organizationId, department, includeHidden),
     pool.query<{ configuration: Configuration }>(
       'SELECT published AS configuration FROM catalog_filter_configurations WHERE organization_id=$1 AND department=$2',
       [organizationId, department]
@@ -535,6 +458,233 @@ function buildSnapshot(
     version: createHash('sha256').update(JSON.stringify(configuration)).digest('hex')
   };
 }
+type PreparedDepartment = { revision: string; data: Snapshot };
+const preparedDepartments = new WeakMap<Pool, Map<string, Promise<PreparedDepartment>>>();
+
+// Keep named routes ready across arbitrary searches and user-selected filters.
+function keepNamedPlan(data: Snapshot, params: URLSearchParams) {
+  const selection = new URLSearchParams(params);
+  selection.delete('sort');
+  (data.namedOrders ??= new Set()).add(JSON.stringify([null, params.toString()]));
+  (data.namedSelections ??= new Set()).add(JSON.stringify([null, selection.toString()]));
+}
+function trimQueryPlans<T>(cache: Map<string, T>, named?: Set<string>) {
+  if (cache.size <= 64 + (named?.size ?? 0)) return;
+  for (const key of cache.keys())
+    if (!named?.has(key)) {
+      cache.delete(key);
+      break;
+    }
+}
+function carryForwardPlans(previous: Snapshot, next: Snapshot, dirty: Set<string>) {
+  if (previous.namedOrders) next.namedOrders = new Set(previous.namedOrders);
+  if (previous.namedSelections) next.namedSelections = new Set(previous.namedSelections);
+  const newConfiguration = previous.version !== next.version;
+  const before = previous.products.filter((p) => dirty.has(p.id));
+  const after = next.products.filter((p) => dirty.has(p.id));
+  const byId = new Map(after.map((p) => [p.id, p]));
+  // Evaluate just the changed contribution, including counts from self-excluding facets.
+  // An update on another page can affect a counter even when membership is identical.
+  const subset = (source: Snapshot, products: Product[]): Snapshot => ({
+    ...source,
+    products,
+    selections: new Map(),
+    orders: new Map()
+  });
+  const oldSubset = subset(previous, before),
+    newSubset = subset(next, after);
+  for (const [key, selection] of previous.selections) {
+    const [gender, raw] = JSON.parse(key) as [string | null, string];
+    const params = new URLSearchParams(raw);
+    // An option that becomes selectable can change the meaning of the entire query.
+    if (newConfiguration && [...params.keys()].some((key) => key.startsWith('cf_'))) continue;
+    const oldPart = selectProducts(
+      oldSubset,
+      params,
+      gender ?? undefined,
+      Boolean(selection.facets)
+    );
+    const newPart = selectProducts(
+      newSubset,
+      params,
+      gender ?? undefined,
+      Boolean(selection.facets)
+    );
+    const ids = (part: Selection) =>
+      part.products
+        .map((p) => p.id)
+        .sort()
+        .join(',');
+    if (
+      ids(oldPart) !== ids(newPart) ||
+      JSON.stringify(oldPart.facets) !== JSON.stringify(newPart.facets)
+    )
+      continue;
+    next.selections.set(
+      key,
+      newPart.products.length
+        ? { ...selection, products: selection.products.map((p) => byId.get(p.id) ?? p) }
+        : selection
+    );
+  }
+  for (const [key, order] of previous.orders) {
+    const [gender, raw] = JSON.parse(key) as [string | null, string];
+    const params = new URLSearchParams(raw);
+    params.delete('sort');
+    params.sort();
+    if (!next.selections.has(JSON.stringify([gender, params.toString()]))) continue;
+    if (!order.some((p) => dirty.has(p.id))) next.orders.set(key, order);
+  }
+}
+
+function departmentStamp(data: Snapshot) {
+  const digest = createHash('sha256').update(data.version);
+  for (const product of data.products) digest.update(JSON.stringify(product));
+  return digest.digest('hex');
+}
+
+async function restorePreparedLists(
+  pool: Pool,
+  g: CatalogGeneration,
+  department: string,
+  data: Snapshot
+) {
+  const result = await pool.query<{ params: string; ids: string[]; facets: Record<string, Facet> }>(
+    `
+    SELECT params,ids,facets FROM public_catalog_lists JOIN public_catalog_list_state USING(organization_id,generation,department)
+      WHERE organization_id=$1 AND generation=$2 AND department=$3 AND stamp=$4`,
+    [g.org, g.id, department, departmentStamp(data)]
+  );
+  const byId = new Map(data.products.map((product) => [product.id, product]));
+  for (const row of result.rows) {
+    const params = new URLSearchParams(row.params);
+    keepNamedPlan(data, params);
+    const products = row.ids.flatMap((id) => byId.get(id) ?? []);
+    if (products.length !== row.ids.length) continue;
+    data.orders.set(JSON.stringify([null, row.params]), products);
+    params.delete('sort');
+    const members = new Set(row.ids);
+    data.selections.set(JSON.stringify([null, params.toString()]), {
+      products: data.products.filter((p) => members.has(p.id)),
+      facets: row.facets
+    });
+  }
+}
+
+export async function warmPublicLists(pool: Pool, g: CatalogGeneration) {
+  // A time-bounded claim survives process exits and works with a single pool connection.
+  const claim = await pool.query<{
+    department: string;
+    revision: string;
+    lease: string;
+    plan_settings: Record<string, string>;
+  }>(
+    `WITH target AS (SELECT department FROM public_catalog_list_state
+       WHERE organization_id=$1 AND generation=$2 AND dirty AND (lease_until IS NULL OR lease_until<=now())
+       ORDER BY department FOR UPDATE SKIP LOCKED LIMIT 1)
+     UPDATE public_catalog_list_state l SET lease=gen_random_uuid(), lease_until=now()+interval '5 minutes'
+       FROM target,public_catalog_store s WHERE l.organization_id=$1 AND l.generation=$2 AND l.department=target.department
+       AND s.organization_id=l.organization_id RETURNING l.department,l.revision,l.lease,s.plan_settings`,
+    [g.org, g.id]
+  );
+  const job = claim.rows[0];
+  if (!job) return;
+  const { department } = job;
+  const data = await projectedSnapshot(pool, { ...g, planSettings: job.plan_settings }, department);
+  const queries = [new URLSearchParams()];
+  for (const node of data.nodes.filter((n) => n.sources.includes('brand')))
+    for (const option of node.options.filter((o) => o.visible))
+      queries.push(new URLSearchParams({ ['cf_' + node.id]: option.id }));
+  if (department === 'satovi')
+    for (const path of [
+      '/muski-satovi',
+      '/zenski-satovi',
+      ...catalogLandings.map((item) => item.path)
+    ])
+      queries.push(publicListingParams(new URLSearchParams(), data.configuration, path));
+  const plans = new Map<string, { params: string; ids: string[]; facets: Record<string, Facet> }>();
+  for (const params of queries) {
+    params.set('sort', 'newest');
+    params.sort();
+    const key = params.toString();
+    if (plans.has(key)) continue;
+    keepNamedPlan(data, params);
+    const { filtered, facets } = planCatalogPage(data, params);
+    plans.set(key, { params: key, ids: filtered.map((p) => p.id), facets });
+  }
+  const stamp = departmentStamp(data);
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    const current = await client.query<{ dirty: boolean }>(
+      `UPDATE public_catalog_list_state SET lease=NULL,lease_until=NULL,dirty=revision<>$5,
+      stamp=CASE WHEN revision=$5 THEN $6 ELSE stamp END
+      WHERE organization_id=$1 AND generation=$2 AND department=$3 AND lease=$4 RETURNING dirty`,
+      [g.org, g.id, department, job.lease, job.revision, stamp]
+    );
+    if (current.rows[0]?.dirty === false) {
+      await client.query(
+        `INSERT INTO public_catalog_lists AS l(organization_id,generation,department,params,ids,facets)
+        SELECT $1,$2,$3,x.params,x.ids,x.facets FROM jsonb_to_recordset($4::jsonb) AS x(params text,ids uuid[],facets jsonb)
+        ON CONFLICT(organization_id,generation,department,params) DO UPDATE SET ids=excluded.ids,facets=excluded.facets
+        WHERE (l.ids,l.facets) IS DISTINCT FROM (excluded.ids,excluded.facets)`,
+        [g.org, g.id, department, JSON.stringify([...plans.values()])]
+      );
+      await client.query(
+        `DELETE FROM public_catalog_lists WHERE organization_id=$1 AND generation=$2 AND department=$3 AND NOT(params=ANY($4::text[]))`,
+        [g.org, g.id, department, [...plans.keys()]]
+      );
+    }
+    await client.query('COMMIT');
+  } catch (error) {
+    await client.query('ROLLBACK');
+    throw error;
+  } finally {
+    client.release();
+  }
+}
+async function projectedSnapshot(pool: Pool, g: CatalogGeneration, department: string) {
+  let entries = preparedDepartments.get(pool);
+  if (!entries) {
+    entries = new Map();
+    preparedDepartments.set(pool, entries);
+  }
+  const key = [g.org, g.id, g.planSettings[department] ?? 0, department].join(':');
+  const previous = entries.get(key);
+  const read = async (): Promise<PreparedDepartment> => {
+    const base = await previous;
+    const changes = await projectionPlanChanges(pool, g, base?.revision ?? '0', department);
+    if (base && !changes.length) return base;
+    const revision = changes.at(-1)?.revision ?? base?.revision ?? '0';
+    const updates = changes.flatMap((row) => row.plan ?? []);
+    const ids = new Set(changes.map((row) => row.product_id));
+    const compare = (a: Product, b: Product) =>
+      b.updatedMicros - a.updatedMicros || b.id.localeCompare(a.id);
+    if (!base) {
+      const data = await loadSnapshot(pool, g.org, department, false, updates.sort(compare));
+      await restorePreparedLists(pool, g, department, data);
+      return { revision, data };
+    }
+    if (!updates.length && !base.data.products.some((p) => ids.has(p.id)))
+      return { revision, data: base.data };
+    const products = [...base.data.products.filter((p) => !ids.has(p.id)), ...updates].sort(
+      compare
+    );
+    const brands = await departmentBrandNames(pool, g.org, department);
+    const data = buildSnapshot(products, base.data.publishedFilters, brands, department);
+    carryForwardPlans(base.data, data, ids);
+    return { revision, data };
+  };
+  const request = read();
+  entries.set(key, request);
+  if (entries.size > 16) entries.delete(entries.keys().next().value!);
+  try {
+    return (await request).data;
+  } catch (e) {
+    if (entries.get(key) === request) entries.delete(key);
+    throw e;
+  }
+}
 function snapshot(
   pool: Pool,
   organizationId: string,
@@ -542,6 +692,11 @@ function snapshot(
   includeHidden = false,
   observe?: (cache: 'warm' | 'cold') => void
 ) {
+  const g = catalogGeneration.getStore();
+  if (!includeHidden && g?.org === organizationId) {
+    observe?.('warm');
+    return projectedSnapshot(pool, g, department);
+  }
   const key = `${organizationId}:${department}:${includeHidden ? 'admin' : 'public'}`;
   const cached = snapshots.get(key);
   if (cached && cached.pool === pool && cached.expires > Date.now()) {
@@ -628,7 +783,7 @@ function selectProducts(
   if (!withFacets) {
     const selection = { products: filtered };
     data.selections.set(key, selection);
-    while (data.selections.size > 64) data.selections.delete(data.selections.keys().next().value!);
+    trimQueryPlans(data.selections, data.namedSelections);
     return selection;
   }
   const facets = Object.fromEntries(
@@ -685,7 +840,7 @@ function selectProducts(
   );
   const result = { products: filtered, facets };
   data.selections.set(key, result);
-  while (data.selections.size > 64) data.selections.delete(data.selections.keys().next().value!);
+  trimQueryPlans(data.selections, data.namedSelections);
   return result;
 }
 function planCatalogPage(
@@ -728,7 +883,7 @@ function planCatalogPage(
     });
   if (!preparedOrder) {
     data.orders.set(orderKey, filtered);
-    while (data.orders.size > 64) data.orders.delete(data.orders.keys().next().value!);
+    trimQueryPlans(data.orders, data.namedOrders);
   }
   return { filtered, facets: selection.facets || {} };
 }
@@ -899,7 +1054,17 @@ const homeSlugs = [
 export async function publicHomeProducts(pool: Pool, organizationId: string) {
   // Same selection as the former 64-card homepage seed; send only the six
   // cards that its public recommendations section actually renders.
-  const products = await productsSnapshot(pool, organizationId, undefined, false, 64);
+  const g = catalogGeneration.getStore();
+  const products =
+    g?.org === organizationId
+      ? (
+          await pool.query<{ plan: Product }>(
+            `SELECT plan FROM public_catalog_records
+    WHERE organization_id=$1 AND generation=$2 AND plan IS NOT NULL ORDER BY modified DESC,product_id DESC LIMIT 64`,
+            [g.org, g.id]
+          )
+        ).rows.map((row) => row.plan)
+      : await productsSnapshot(pool, organizationId, undefined, false, 64);
   const curated = homeSlugs.flatMap((slug) => products.filter((product) => product.slug === slug));
   const chosen = [
     ...curated,

@@ -1,3 +1,4 @@
+import { projectionStatus } from './catalog-projection.js';
 import { Inject, Injectable, type OnModuleDestroy, type OnModuleInit } from '@nestjs/common';
 import type { AppConfig } from '@daja/config';
 import { databaseConnectionOptions, type Database } from '@daja/database';
@@ -64,6 +65,11 @@ export class PublicBrandCacheService implements OnModuleInit, OnModuleDestroy {
   private watchConfiguration?: BrandPages['configuration'];
   private listening = false;
   private stopped = false;
+  private projectionActive = false;
+  private pendingCardKeys = new Set<string>();
+  private staffTimer: NodeJS.Timeout | undefined;
+  private staffChanges = new Map<string, Set<string> | null>();
+  private staffProducts = new Set<string>();
 
   constructor(
     @Inject(CONFIG) private readonly config: AppConfig,
@@ -82,6 +88,7 @@ export class PublicBrandCacheService implements OnModuleInit, OnModuleDestroy {
     clearTimeout(this.refreshTimer);
     clearTimeout(this.variantTimer);
     clearTimeout(this.listingTimer);
+    clearTimeout(this.staffTimer);
     if (this.config.PUBLIC_ORGANIZATION_ID)
       catalogListingListeners.delete(this.config.PUBLIC_ORGANIZATION_ID);
     this.warming?.abort();
@@ -179,6 +186,26 @@ export class PublicBrandCacheService implements OnModuleInit, OnModuleDestroy {
     client.on('notification', (message) => {
       const org = this.config.PUBLIC_ORGANIZATION_ID;
       if (!org || this.listener !== client) return;
+      if (message.channel === 'public_catalog_projected' && message.payload) {
+        const notice = JSON.parse(message.payload) as {
+          organizationId: string;
+          productId: string;
+          departments: string[];
+          cardChanged: boolean;
+        };
+        if (notice.organizationId === org) {
+          this.projectionActive = true;
+          if (notice.departments.length) {
+            for (const department of notice.departments)
+              this.notifyListings({ department }, notice.productId);
+          } else {
+            if (notice.cardChanged)
+              this.pendingCardKeys.add(catalogChangeKey(org, notice.productId));
+            this.notifyListings(undefined, notice.productId);
+          }
+        }
+        return;
+      }
       if (message.payload === org) {
         if (message.channel === CHANNEL) this.invalidate();
         if (message.channel === VARIANT_CHANNEL) this.notifyVariantChange();
@@ -217,11 +244,31 @@ export class PublicBrandCacheService implements OnModuleInit, OnModuleDestroy {
           this.schedule(1000);
         }
       }
-      this.notifyListings(change, notice.productId);
+      if (this.projectionActive) {
+        this.mergeChange(this.staffChanges, change);
+        if (notice.productId) this.staffProducts.add(catalogChangeKey(org, notice.productId));
+        this.staffTimer ??= setTimeout(() => {
+          this.staffTimer = undefined;
+          this.realtime.publish({
+            organizationId: org,
+            event: 'catalog.listings.updated',
+            payload: {
+              staffOnly: true,
+              changes: Array.from(this.staffChanges, ([department, paths]) =>
+                paths ? { department, brandPaths: [...paths] } : { department }
+              ),
+              productKeys: [...this.staffProducts]
+            }
+          });
+          this.staffChanges.clear();
+          this.staffProducts.clear();
+        }, CHANGE_DELAY).unref();
+      } else this.notifyListings(change, notice.productId);
     });
     try {
       await client.connect();
       await client.query(`LISTEN ${CHANNEL}`);
+      await client.query('LISTEN public_catalog_projected');
       await client.query(`LISTEN ${VARIANT_CHANNEL}`);
       if (this.stopped || this.listener !== client) return;
       this.listening = true;
@@ -312,7 +359,7 @@ export class PublicBrandCacheService implements OnModuleInit, OnModuleDestroy {
 
   private notifyListings(change?: ListingChange, productId?: string) {
     if (change) this.mergeChange(this.pendingListings, change);
-    else this.fullListingChange = true;
+    else if (!productId) this.fullListingChange = true;
     if (productId && this.pendingProducts) {
       this.pendingProducts.add(catalogChangeKey(this.config.PUBLIC_ORGANIZATION_ID, productId));
       if (this.pendingProducts.size > 128) this.pendingProducts = undefined;
@@ -328,9 +375,14 @@ export class PublicBrandCacheService implements OnModuleInit, OnModuleDestroy {
         event: 'catalog.listings.updated',
         payload: this.fullListingChange
           ? {}
-          : { changes, ...(this.pendingProducts && { productKeys: [...this.pendingProducts] }) }
+          : {
+              changes,
+              ...(this.pendingCardKeys.size && { cardKeys: [...this.pendingCardKeys] }),
+              ...(this.pendingProducts && { productKeys: [...this.pendingProducts] })
+            }
       });
       this.pendingListings.clear();
+      this.pendingCardKeys.clear();
       this.pendingProducts = new Set();
       this.fullListingChange = false;
     }, CHANGE_DELAY).unref();
@@ -361,6 +413,15 @@ export class PublicBrandCacheService implements OnModuleInit, OnModuleDestroy {
     if (!organizationId || !this.listening || this.stopped) return;
     if (this.warming || apiUnderLoad()) {
       this.schedule(1000);
+      return;
+    }
+    // The durable generation serves every public page; prewarm legacy pages only during bootstrap.
+    const state = await projectionStatus(this.database.pool, organizationId).catch(() => undefined);
+    if (state?.active) {
+      this.projectionActive = true;
+      this.defaults.clear();
+      this.cache = undefined;
+      this.schedule(REFRESH_INTERVAL);
       return;
     }
     const controller = new AbortController();

@@ -411,6 +411,7 @@ export class RealtimeGateway {
       target.emit(input.event, envelope);
     }
     if (
+      !input.payload.staffOnly &&
       ['product.updated', 'catalog.variant-groups.updated', 'catalog.listings.updated'].includes(
         input.event
       ) &&

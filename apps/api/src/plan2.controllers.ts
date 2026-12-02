@@ -1,3 +1,11 @@
+import { CatalogProjectionService } from './catalog-projection.service.js';
+import {
+  catalogGeneration,
+  projectedGroup,
+  projectedRelated,
+  projectedDetail,
+  projectedProducts
+} from './catalog-projection.js';
 import { contractBody } from './runtime/api-contract.js';
 import { recordSearchTiming } from './catalog-search-metrics.js';
 import { scalarText } from './scalar-text.js';
@@ -6,6 +14,7 @@ import { performance } from 'node:perf_hooks';
 import { CatalogDeliveryService, enqueueCatalogDelivery } from './catalog-delivery.service.js';
 /* eslint-disable @typescript-eslint/no-unsafe-return, @typescript-eslint/no-unsafe-assignment, @typescript-eslint/no-unsafe-member-access, @typescript-eslint/no-unsafe-argument */
 import {
+  UseInterceptors,
   Body,
   Controller,
   Delete,
@@ -420,6 +429,7 @@ export class PublicCatalogController {
     private readonly brandCache: PublicBrandCacheService
   ) {}
 
+  @UseInterceptors(CatalogProjectionService)
   @Get('search')
   @Throttle({ default: { limit: 300, ttl: 60_000 } })
   async search(
@@ -445,6 +455,7 @@ export class PublicCatalogController {
     return searchResponseBody(result, query.compact === 'yes');
   }
 
+  @UseInterceptors(CatalogProjectionService)
   @Get('search-phrases')
   @Throttle({ default: { limit: 60, ttl: 60_000 } })
   searchPhrases(@Req() request: Request) {
@@ -467,6 +478,7 @@ export class PublicCatalogController {
     return rate;
   }
 
+  @UseInterceptors(CatalogProjectionService)
   @Get('collections')
   async collections(@Req() request: Request, @Res({ passthrough: true }) response: Response) {
     const { organizationId } = this.publicContext(request);
@@ -479,6 +491,7 @@ export class PublicCatalogController {
     );
   }
 
+  @UseInterceptors(CatalogProjectionService)
   @Get('page')
   async catalogPage(
     @Req() request: Request,
@@ -489,6 +502,21 @@ export class PublicCatalogController {
     const organizationId = this.publicContext(request).organizationId;
     const { knownCards, ...input } = parseWithSchema(catalogPageReadSchema, query);
     if (knownCards) response.setHeader('Cache-Control', 'no-store');
+    if (catalogGeneration.getStore()) {
+      const page = await publicCatalogPage(this.database.pool, organizationId, input);
+      const entry = catalogEntry(page, Date.now());
+      if (knownCards)
+        return {
+          ...catalogPageDelta(page, knownCards),
+          _catalogCache: {
+            generatedAt: entry.generatedAt,
+            freshUntil: entry.freshUntil,
+            staleUntil: entry.staleUntil,
+            etag: entry.etag
+          }
+        };
+      return replyCatalog(request, response, entry, 'projection', started);
+    }
     const pathname = input.pathname ?? '';
     const watchLanding =
       input.department === 'satovi' &&
@@ -555,6 +583,7 @@ export class PublicCatalogController {
     return catalogPageDelta(result, knownCards);
   }
 
+  @UseInterceptors(CatalogProjectionService)
   @Post('prepare')
   async prepareCatalog(@Req() request: Request, @Body() body: unknown) {
     return prepareCatalogPages(
@@ -564,6 +593,7 @@ export class PublicCatalogController {
     );
   }
 
+  @UseInterceptors(CatalogProjectionService)
   @Get('home')
   async homeProducts(@Req() request: Request, @Res({ passthrough: true }) response: Response) {
     const { organizationId } = this.publicContext(request);
@@ -576,6 +606,7 @@ export class PublicCatalogController {
     );
   }
 
+  @UseInterceptors(CatalogProjectionService)
   @Get('hero-slides')
   async homeHeroSlides(@Req() request: Request, @Res({ passthrough: true }) response: Response) {
     response.setHeader('Cache-Control', 'no-store');
@@ -590,10 +621,11 @@ export class PublicCatalogController {
     );
   }
 
+  @UseInterceptors(CatalogProjectionService)
   @Get('products')
   async products(@Req() request: Request, @Query() query: Record<string, string | undefined>) {
     const ctx = this.publicContext(request);
-    return new CatalogRepository(this.database.pool).listPublicProducts(ctx, {
+    const filters = {
       brand: query.brand,
       category: query.category,
       gender: query.gender,
@@ -603,7 +635,11 @@ export class PublicCatalogController {
       cursor: query.cursor,
       limit: parseWithSchema(paginationLimitSchema, query.limit),
       sort: query.sort
-    });
+    };
+    const g = catalogGeneration.getStore();
+    return g
+      ? projectedProducts(this.database.pool, g, filters)
+      : new CatalogRepository(this.database.pool).listPublicProducts(ctx, filters);
   }
 
   @Get('sitemap.xml')
@@ -806,6 +842,7 @@ export class PublicCatalogController {
     response.type('application/xml').setHeader('Cache-Control', 'public, max-age=3600').send(xml);
   }
 
+  @UseInterceptors(CatalogProjectionService)
   @Get('products/:slug/related')
   async relatedProducts(
     @Req() request: Request,
@@ -814,6 +851,8 @@ export class PublicCatalogController {
   ) {
     const ctx = this.publicContext(request);
     response.setHeader('Cache-Control', 'no-store');
+    const g = catalogGeneration.getStore();
+    if (g) return projectedRelated(this.database.pool, g, parseWithSchema(slugSchema, slug));
     const result = await new CatalogRepository(this.database.pool).listPublicProducts(ctx, {
       relatedTo: parseWithSchema(slugSchema, slug),
       limit: 12,
@@ -822,6 +861,7 @@ export class PublicCatalogController {
     return { items: result.items };
   }
 
+  @UseInterceptors(CatalogProjectionService)
   @Get('products/:slug/variants')
   async productVariantGroup(
     @Req() request: Request,
@@ -837,17 +877,21 @@ export class PublicCatalogController {
       response,
       `${ctx.organizationId}:variants:${normalizedSlug}`,
       async () => {
-        const group = await new CatalogRepository(this.database.pool).publicVariantGroup(
-          ctx,
-          normalizedSlug,
-          false
-        );
+        const g = catalogGeneration.getStore();
+        const group = g
+          ? await projectedGroup(this.database.pool, g, normalizedSlug, false)
+          : await new CatalogRepository(this.database.pool).publicVariantGroup(
+              ctx,
+              normalizedSlug,
+              false
+            );
         if (!group) throw new NotFoundException('Product not found');
         return group;
       }
     );
   }
 
+  @UseInterceptors(CatalogProjectionService)
   @Get('products/:slug')
   async productBySlug(
     @Req() request: Request,
@@ -860,6 +904,28 @@ export class PublicCatalogController {
     const normalizedSlug = parseWithSchema(slugSchema, slug);
     const repository = new CatalogRepository(this.database.pool);
     response.setHeader('Cache-Control', 'no-store');
+    const generation = catalogGeneration.getStore();
+    if (generation) {
+      const projectedAt = performance.now();
+      const selected = variant ? parseWithSchema(uuidSchema, variant) : undefined;
+      const [product, group] = await Promise.all([
+        projectedDetail(this.database.pool, generation, normalizedSlug, selected),
+        projectedGroup(this.database.pool, generation, normalizedSlug, true)
+      ]);
+      if (!product) {
+        if (!selected) {
+          const redirect = await repository.getPublicProductRedirect(ctx, normalizedSlug);
+          if (redirect) return { redirectTo: '/product/' + encodeURIComponent(redirect) };
+          if (realtime === '1') return null;
+        }
+        throw new NotFoundException('Product not found');
+      }
+      const entry = catalogEntry(
+        { ...product, variantGroup: group ?? { items: [], groupId: null } },
+        Date.now()
+      );
+      return replyCatalog(request, response, entry, 'projection', projectedAt);
+    }
     const loadGroup = async () => {
       try {
         return (
@@ -950,6 +1016,7 @@ export class PublicCatalogController {
     return result.value;
   }
 
+  @UseInterceptors(CatalogProjectionService)
   @Get('brands')
   async brands(@Req() request: Request, @Res({ passthrough: true }) response: Response) {
     const ctx = this.publicContext(request);
@@ -963,6 +1030,7 @@ export class PublicCatalogController {
     );
   }
 
+  @UseInterceptors(CatalogProjectionService)
   @Get('categories')
   async categories(@Req() request: Request, @Res({ passthrough: true }) response: Response) {
     const ctx = this.publicContext(request);

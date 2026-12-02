@@ -1,3 +1,4 @@
+import { CatalogProjectionService } from './catalog-projection.service.js';
 import { MiddlewareConsumer, Module, type NestModule } from '@nestjs/common';
 import { ThrottlerModule } from '@nestjs/throttler';
 import { ApiRateGuard } from './runtime/api-rate.guard.js';
@@ -144,6 +145,7 @@ const rateStorage = new SharedRateStorage(config);
     CatalogBulkService,
     CatalogDeliveryService,
     PublicBrandCacheService,
+    CatalogProjectionService,
     BrowserSessionInterceptor,
     { provide: APP_GUARD, useClass: ApiRateGuard },
     { provide: SharedRateStorage, useValue: rateStorage },
