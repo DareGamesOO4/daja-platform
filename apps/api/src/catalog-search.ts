@@ -409,6 +409,7 @@ Object.assign(synonyms, {
   gumena: 'silikon',
   rubber: 'silikon',
   silikonskim: 'silikon',
+  silikonskom: 'silikon',
   metalni: 'metal',
   metalna: 'metal',
   metalnim: 'metal',
@@ -2523,6 +2524,20 @@ function phrasePredicate(label: string, parsed: Parsed) {
   };
 }
 
+function hasPhraseMatch(
+  label: string,
+  entries: Entry[],
+  facets: Facet[],
+  synonyms: SearchSynonym[]
+) {
+  const parsed = parseQuery(label, facets, synonyms);
+  const matches = phrasePredicate(label, parsed);
+  for (const entry of conditionCandidates(entries, parsed)) {
+    if (matches(entry)) return true;
+  }
+  return false;
+}
+
 function phraseAvailable(
   label: string,
   entries: Entry[],
@@ -2536,16 +2551,9 @@ function phraseAvailable(
   }
   const known = cache.available.get(label);
   if (known !== undefined) return known;
-  const parsed = parseQuery(label, facets, synonyms);
-  const matches = phrasePredicate(label, parsed);
-  for (const entry of conditionCandidates(entries, parsed)) {
-    if (matches(entry)) {
-      cache.available.set(label, true);
-      return true;
-    }
-  }
-  cache.available.set(label, false);
-  return false;
+  const available = hasPhraseMatch(label, entries, facets, synonyms);
+  cache.available.set(label, available);
+  return available;
 }
 
 export async function publicSearchPhrases(pool: Pool, organizationId: string) {
@@ -2751,12 +2759,47 @@ const watchRefinements = [
   ['sa metalnom narukvicom', 'with a metal bracelet'],
   ['sa kožnom narukvicom', 'with a leather strap'],
   ['sa automatskim mehanizmom', 'with an automatic movement'],
-  ['sa narukvicom od silikona', 'with a silicone strap'],
+  ['sa silikonskom narukvicom', 'with a silicone strap'],
   ['sa kvarcnim mehanizmom', 'with a quartz movement'],
   ['sa datumom', 'with a date window'],
   ['sa narukvicom od titanijuma', 'with a titanium bracelet'],
   ['sa solarnim mehanizmom', 'with a solar movement']
 ] as const;
+
+function indexEndings(phrases: string[], connector: RegExp) {
+  const forms = new Set(phrases.flatMap((phrase) => [phrase, phrase.replace(connector, '')]));
+  return [...forms].map((label) => ({ label, key: normalize(label) }));
+}
+const refinementEndings = {
+  sr: indexEndings(
+    [
+      ...watchRefinements.map(([sr]) => sr),
+      'sa narukvicom od silikona',
+      'na stanju',
+      ...Object.keys(colorForms).flatMap((color) =>
+        ['narukvica', 'brojcanik', 'kuciste'].map((part) => colorPhrase(color, part))
+      )
+    ],
+    /^sa /
+  ),
+  en: indexEndings([...watchRefinements.map(([, en]) => en), 'in stock'], /^with (?:an? )?/)
+};
+
+// Finish the longest overlapping phrase before offering another search condition.
+function unfinishedRefinements(raw: string, language: 'sr' | 'en') {
+  const endings = refinementEndings[language];
+  for (const word of [...raw.matchAll(/\S+/gu)].slice(-5)) {
+    const prefix = normalize(raw.slice(word.index));
+    if (prefix.length < 2) continue;
+    if (word.index === 0 && !prefix.includes(' ') && prefix.length < 3) return [];
+    const matches = endings.filter((ending) => ending.key.startsWith(prefix));
+    if (!matches.length) continue;
+    if (matches.some((ending) => ending.key === prefix)) return [];
+    const start = raw.slice(0, word.index);
+    return matches.map((ending) => start + ending.label).filter((label) => label.length <= 120);
+  }
+  return [];
+}
 
 function completionQueries(
   base: string,
@@ -3725,11 +3768,21 @@ async function matchSearch(
         ? 'collections'
         : 'products';
   let querySuggestions: string[] = [];
+  const unfinished =
+    raw && input.mode === 'suggestions' && !parsed.model && input.literal !== 'yes'
+      ? unfinishedRefinements(raw, input.language)
+      : [];
   if (raw && input.mode === 'suggestions') {
     // With an unfinished price, predict the rest of the query. The product list
     // still uses the actual number the shopper typed.
     const pendingPrice = /\s+(?:do|ispod|under|below)(?:\s+(\d{1,2}))?$/iu.exec(raw.trim());
-    if (pendingPrice && (!pendingPrice[1] || !ranked.length) && input.literal !== 'yes') {
+    if (unfinished.length) {
+      for (const label of unfinished) {
+        if (hasPhraseMatch(label, scope, facets, data.synonyms))
+          querySuggestions.push(label[0]!.toLocaleUpperCase(input.language) + label.slice(1));
+        if (querySuggestions.length === 3) break;
+      }
+    } else if (pendingPrice && (!pendingPrice[1] || !ranked.length) && input.literal !== 'yes') {
       const base = raw.slice(0, pendingPrice.index);
       const prior = directMatches(base);
       if (prior.parsed.conditions.some((c) => c.index?.trait)) {
@@ -3785,7 +3838,7 @@ async function matchSearch(
   }
   const corrections = corrected.slice(0, 3);
   const completions =
-    raw && !parsed.model && input.mode === 'suggestions'
+    raw && !parsed.model && !unfinished.length && input.mode === 'suggestions'
       ? completionQueries(
           completedInput,
           parsed,
