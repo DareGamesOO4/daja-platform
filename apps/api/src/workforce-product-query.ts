@@ -80,6 +80,9 @@ const sortColumns = {
   missing: `CASE WHEN p.deleted_at IS NULL THEN cardinality(${scalarMissingSql}) END`
 };
 const repeatedCheck = z.enum(checkKeys);
+const qualitySelection = z
+  .union([repeatedCheck.transform((key) => [key]), z.array(repeatedCheck).max(checkKeys.length)])
+  .optional();
 const hour = z.coerce.number().int().min(0).max(23);
 export const workforceProductPageSchema = z
   .object({
@@ -90,12 +93,8 @@ export const workforceProductPageSchema = z
       .enum(['all', 'pending', 'changes_requested', 'approved', 'incomplete', 'deleted'])
       .default('all'),
     completeness: z.enum(['complete', 'incomplete']).optional(),
-    missing: z
-      .union([
-        repeatedCheck.transform((key) => [key]),
-        z.array(repeatedCheck).max(checkKeys.length)
-      ])
-      .optional(),
+    missing: qualitySelection,
+    present: qualitySelection,
     department: z.string().max(300).optional(),
     brand: z.string().max(300).optional(),
     category: z.string().max(300).optional(),
@@ -142,11 +141,17 @@ export function workforcePageSelection(
   if (options.status === 'deleted') where.push('p.deleted_at IS NOT NULL');
   else if (options.status && options.status !== 'all' && options.status !== 'incomplete')
     where.push(`p.deleted_at IS NULL AND p.quality_review_status=${bind(options.status)}`);
-  if (options.status === 'incomplete' || options.completeness || options.missing?.length) {
+  if (
+    options.status === 'incomplete' ||
+    options.completeness ||
+    options.missing?.length ||
+    options.present?.length
+  ) {
     where.push('p.deleted_at IS NULL');
     if (options.status === 'incomplete' || options.completeness === 'incomplete')
       where.push(incompleteWorkforceProductSql);
     if (options.completeness === 'complete') where.push(`NOT (${incompleteWorkforceProductSql})`);
+    for (const key of options.present ?? []) where.push(checks[key][1]);
     for (const key of options.missing ?? []) where.push(`NOT (${checks[key][1]})`);
   }
   for (const key of ['department', 'brand', 'category'] as const) {

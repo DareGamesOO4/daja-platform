@@ -61,6 +61,7 @@ export async function workforceSummary(
   COALESCE(s.returned,0)::int AS "changesRequestedCount", COALESCE(s.incomplete,0)::int AS "incompleteCount",
   COALESCE(s.deleted,0)::int AS "deletedCount", COALESCE(s.amount,0) AS "approvedAmountMinor",
   COALESCE(s.credited,0)::int AS "creditedCount", s.last_added AS "lastProductAt",
+  (SELECT p.id FROM products p WHERE p.organization_id=u.organization_id AND p.created_by_user_id=u.id ORDER BY p.created_at DESC,p.id LIMIT 1) AS "lastProductId",
   COALESCE(rate.rate_minor,settings.default_rate_minor,0)::int AS "rateMinor", rate.rate_minor AS "personalRateMinor",
   COALESCE(returns.total,0)::int AS "returnedTotal", COALESCE(returns.distinct_products,0)::int AS "returnedProductsCount",
   COALESCE(hours.data,'{}'::jsonb) AS hourly, COALESCE(days.data,'[]'::jsonb) AS daily
@@ -138,6 +139,7 @@ export async function workforceProducts(
     ${meaningfulSpecsSql}::int AS specs_count, jsonb_array_length(p.features)::int AS features_count,
     ${mediaCountSql} AS media_count,
     ${options.overview ? 'NULL::text AS "primaryImageUrl", NULL::text AS "thumbnailUrl",' : 'media.public_url AS "primaryImageUrl", media.thumbnail_url AS "thumbnailUrl",'}
+    ${options.returned ? `(SELECT count(*)::int FROM audit_events a WHERE a.organization_id=p.organization_id AND a.aggregate_type='product' AND a.aggregate_id=p.id AND a.operation='quality_changes_requested') AS "returnCount",` : ''}
     ${lastReturnedSql} AS "lastReturnedAt",
     ${options.overview ? '0' : effectiveRateSql('p')} AS "effectiveRateMinor"
     FROM ${options.limit ? 'selected_products' : 'products'} p

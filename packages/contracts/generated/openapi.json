@@ -3193,6 +3193,55 @@
             }
           },
           {
+            "name": "present",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "enum": [
+                    "name",
+                    "price",
+                    "barcode",
+                    "description",
+                    "department",
+                    "brand",
+                    "category",
+                    "gender",
+                    "location",
+                    "quantity",
+                    "features",
+                    "specs",
+                    "images"
+                  ]
+                },
+                {
+                  "maxItems": 13,
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "enum": [
+                      "name",
+                      "price",
+                      "barcode",
+                      "description",
+                      "department",
+                      "brand",
+                      "category",
+                      "gender",
+                      "location",
+                      "quantity",
+                      "features",
+                      "specs",
+                      "images"
+                    ]
+                  }
+                }
+              ]
+            }
+          },
+          {
             "name": "department",
             "in": "query",
             "required": false,
