@@ -100,6 +100,11 @@ export async function workforceSummary(
   ).rows;
 }
 
+// The catalog change journal also covers variants, stock and media updates.
+const workforceRowVersionSql = `concat(p.updated_at::text, '/', (SELECT ac.change_xid::text
+  FROM admin_catalog_changes ac WHERE ac.organization_id=p.organization_id AND ac.product_id=p.id
+  ORDER BY ac.change_xid DESC LIMIT 1))`;
+
 // The workforce view needs one row per product, without supplier/RFID data.
 // Calculate the checklist in the same query, rather than one round trip per item.
 export async function workforceProducts(
@@ -131,7 +136,7 @@ export async function workforceProducts(
       media_count: number;
     } & Record<string, unknown>
   >(
-    `${page?.cte || ''} SELECT ${options.limit ? 'p.matched_total AS "matchedTotal",' : ''} p.id, p.name, p.slug, p.created_at AS "createdAt", p.updated_at AS "updatedAt",
+    `${page?.cte || ''} SELECT ${options.limit ? 'p.matched_total AS "matchedTotal",' : ''} p.id, p.name, p.slug, p.created_at AS "createdAt", p.updated_at AS "updatedAt", ${page ? workforceRowVersionSql + ' AS "rowVersion",' : ''}
     p.deleted_at AS "deletedAt", p.quality_review_status AS "qualityReviewStatus", p.quality_review_note AS "qualityReviewNote",
     p.compensation_amount_minor AS "compensationAmountMinor", p.compensation_approved_at AS "compensationApprovedAt",
     d.name AS department, b.name AS brand, c.name AS category, v.sku,
@@ -172,6 +177,46 @@ export async function workforceProducts(
       qualityMissing: checks.filter((check) => !check.complete).map((check) => check.label)
     };
   });
+}
+
+export async function syncWorkforceWindow(
+  db: Database['pool'],
+  organizationId: string,
+  userId: string,
+  options: WorkforceProductOptions,
+  known: { id: string; version: string }[]
+) {
+  const client = await db.connect();
+  try {
+    await client.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');
+    const values: unknown[] = [organizationId, userId];
+    const page = workforcePageSelection(options, values, effectiveRateSql('p'));
+    const { rows } = await client.query<{ id: string; matched_total: string; version: string }>(
+      `${page.cte} SELECT p.id,p.matched_total,${workforceRowVersionSql} AS version FROM selected_products p ORDER BY ${page.order}`,
+      values
+    );
+    const order = rows.map((row) => row.id);
+    const versions = new Map(known.map((row) => [row.id, row.version]));
+    const onlyIds = rows.filter((row) => versions.get(row.id) !== row.version).map((row) => row.id);
+    const items = onlyIds.length
+      ? await workforceProducts(client, organizationId, userId, {
+          onlyIds,
+          limit: onlyIds.length,
+          returned: options.returned
+        })
+      : [];
+    await client.query('COMMIT');
+    return {
+      order,
+      items: items.map(({ matchedTotal: _total, ...product }) => product),
+      total: rows.length ? Number(rows[0]!.matched_total) : options.offset ? null : 0
+    };
+  } catch (error) {
+    await client.query('ROLLBACK');
+    throw error;
+  } finally {
+    client.release();
+  }
 }
 
 export async function workforceTimelineEntries(

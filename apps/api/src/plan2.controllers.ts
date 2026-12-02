@@ -10,6 +10,7 @@ import {
   Controller,
   Delete,
   Get,
+  HttpCode,
   Inject,
   NotFoundException,
   ForbiddenException,
@@ -144,10 +145,11 @@ import {
   publicSearchQuerySchema,
   searchResponseBody
 } from './catalog-search.js';
-import { workforceProductPageSchema } from './workforce-product-query.js';
+import { workforceProductPageSchema, workforceWindowSchema } from './workforce-product-query.js';
 import {
   workforceSummary,
   workforceProducts,
+  syncWorkforceWindow,
   workforceTimelineEntries,
   effectiveRateSql
 } from './workforce-data.js';
@@ -2784,6 +2786,31 @@ export class StaffCatalogController {
       total: Number(rows[0]?.matchedTotal || 0),
       nextOffset: rows.length > input.limit ? input.offset + input.limit : null
     };
+  }
+
+  @Post('admin/workforce/:userId/products/sync')
+  @HttpCode(200)
+  @contractBody(workforceWindowSchema)
+  async syncWorkforceProducts(
+    @Req() request: Request,
+    @Param('userId') userId: string,
+    @Query() query: Record<string, string | undefined>,
+    @Body() body: unknown,
+    @Res({ passthrough: true }) response: Response
+  ) {
+    const ctx = resolveRequestContext(request);
+    this.requireWorkforceManager(ctx);
+    const id = parseWithSchema(uuidSchema, userId);
+    const filters = parseWithSchema(workforceProductPageSchema, query);
+    const { known, limit, offset } = parseWithSchema(workforceWindowSchema, body);
+    response.setHeader('Cache-Control', 'private, no-store');
+    return syncWorkforceWindow(
+      this.database.pool,
+      ctx.organizationId,
+      id,
+      { ...filters, limit, offset },
+      known
+    );
   }
 
   @Get('admin/workforce/:userId/timeline')

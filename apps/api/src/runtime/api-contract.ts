@@ -105,8 +105,12 @@ export function createApiDocument(app: INestApplication): OpenAPIObject {
         }
       ];
   }
-  const workforcePage = document.paths['/api/v1/admin/workforce/{userId}/products']?.get;
-  if (workforcePage) {
+  const syncPage = document.paths['/api/v1/admin/workforce/{userId}/products/sync']?.post;
+  for (const workforcePage of [
+    document.paths['/api/v1/admin/workforce/{userId}/products']?.get,
+    syncPage
+  ]) {
+    if (!workforcePage) continue;
     const query = z.toJSONSchema(workforceProductPageSchema, {
       target: 'openapi-3.0',
       io: 'input',
@@ -114,12 +118,14 @@ export function createApiDocument(app: INestApplication): OpenAPIObject {
     }) as SchemaObject;
     workforcePage.parameters = [
       ...(workforcePage.parameters ?? []),
-      ...Object.entries(query.properties ?? {}).map(([name, schema]) => ({
-        name,
-        in: 'query' as const,
-        required: false,
-        schema
-      }))
+      ...Object.entries(query.properties ?? {})
+        .filter(([name]) => workforcePage !== syncPage || (name !== 'offset' && name !== 'limit'))
+        .map(([name, schema]) => ({
+          name,
+          in: 'query' as const,
+          required: false,
+          schema
+        }))
     ];
   }
   const checkoutHeaders: ParameterObject[] = [

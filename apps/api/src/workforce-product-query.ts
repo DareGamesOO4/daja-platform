@@ -90,7 +90,7 @@ export const workforceProductPageSchema = z
     offset: z.coerce.number().int().min(0).default(0),
     search: z.string().trim().max(300).default(''),
     status: z
-      .enum(['all', 'pending', 'changes_requested', 'approved', 'incomplete', 'deleted'])
+      .enum(['all', 'active', 'pending', 'changes_requested', 'approved', 'incomplete', 'deleted'])
       .default('all'),
     completeness: z.enum(['complete', 'incomplete']).optional(),
     missing: qualitySelection,
@@ -117,8 +117,15 @@ export const workforceProductPageSchema = z
   })
   .refine((q) => !q.from || !q.to || q.from <= q.to)
   .refine((q) => q.hourFrom == null || q.hourTo == null || q.hourFrom <= q.hourTo);
+// The client sends IDs it can reuse in this window; omitted rows need fresh details.
+export const workforceWindowSchema = z.object({
+  offset: z.number().int().nonnegative(),
+  limit: z.number().int().min(1).max(500),
+  known: z.array(z.object({ id: z.string().uuid(), version: z.string().max(80) })).max(500)
+});
 export type WorkforceProductOptions = Partial<z.infer<typeof workforceProductPageSchema>> & {
   overview?: boolean;
+  onlyIds?: string[];
 };
 
 export function workforcePageSelection(
@@ -131,6 +138,7 @@ export function workforcePageSelection(
     return '$' + values.length;
   };
   const where = ['p.organization_id=$1', 'p.created_by_user_id=$2'];
+  if (options.onlyIds) where.push(`p.id=ANY(${bind(options.onlyIds)}::uuid[])`);
   if (options.productId) where.push(`p.id=${bind(options.productId)}`);
   if (options.search) {
     const term = bind('%' + options.search + '%');
@@ -139,6 +147,7 @@ export function workforcePageSelection(
     );
   }
   if (options.status === 'deleted') where.push('p.deleted_at IS NOT NULL');
+  else if (options.status === 'active') where.push('p.deleted_at IS NULL');
   else if (options.status && options.status !== 'all' && options.status !== 'incomplete')
     where.push(`p.deleted_at IS NULL AND p.quality_review_status=${bind(options.status)}`);
   if (
