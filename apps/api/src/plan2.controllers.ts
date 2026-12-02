@@ -143,6 +143,7 @@ import {
   publicSearchQuerySchema,
   searchResponseBody
 } from './catalog-search.js';
+import { workforceProductPageSchema } from './workforce-product-query.js';
 import {
   workforceSummary,
   workforceProducts,
@@ -2757,17 +2758,7 @@ export class StaffCatalogController {
     const ctx = resolveRequestContext(request);
     this.requireWorkforceManager(ctx);
     const id = parseWithSchema(uuidSchema, userId);
-    const input = parseWithSchema(
-      z.object({
-        limit: z.coerce.number().int().min(1).max(30).default(30),
-        offset: z.coerce.number().int().min(0).default(0),
-        search: z.string().trim().max(300).default(''),
-        status: z
-          .enum(['all', 'pending', 'changes_requested', 'approved', 'incomplete', 'deleted'])
-          .default('all')
-      }),
-      query
-    );
+    const input = parseWithSchema(workforceProductPageSchema, query);
     response.setHeader('Cache-Control', 'private, no-store');
     const rows = await workforceProducts(this.database.pool, ctx.organizationId, id, {
       ...input,

@@ -3108,7 +3108,230 @@
       "get": {
         "operationId": "StaffCatalogController_workforceProductPage",
         "parameters": [
-          { "name": "userId", "required": true, "in": "path", "schema": { "type": "string" } }
+          { "name": "userId", "required": true, "in": "path", "schema": { "type": "string" } },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": { "default": 30, "type": "integer", "minimum": 1, "maximum": 30 }
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "required": false,
+            "schema": { "default": 0, "type": "integer", "minimum": 0, "maximum": 9007199254740991 }
+          },
+          {
+            "name": "search",
+            "in": "query",
+            "required": false,
+            "schema": { "default": "", "type": "string", "maxLength": 300 }
+          },
+          {
+            "name": "status",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "default": "all",
+              "type": "string",
+              "enum": ["all", "pending", "changes_requested", "approved", "incomplete", "deleted"]
+            }
+          },
+          {
+            "name": "completeness",
+            "in": "query",
+            "required": false,
+            "schema": { "type": "string", "enum": ["complete", "incomplete"] }
+          },
+          {
+            "name": "missing",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "enum": [
+                    "name",
+                    "price",
+                    "barcode",
+                    "description",
+                    "department",
+                    "brand",
+                    "category",
+                    "gender",
+                    "location",
+                    "quantity",
+                    "features",
+                    "specs",
+                    "images"
+                  ]
+                },
+                {
+                  "maxItems": 13,
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "enum": [
+                      "name",
+                      "price",
+                      "barcode",
+                      "description",
+                      "department",
+                      "brand",
+                      "category",
+                      "gender",
+                      "location",
+                      "quantity",
+                      "features",
+                      "specs",
+                      "images"
+                    ]
+                  }
+                }
+              ]
+            }
+          },
+          {
+            "name": "department",
+            "in": "query",
+            "required": false,
+            "schema": { "type": "string", "maxLength": 300 }
+          },
+          {
+            "name": "brand",
+            "in": "query",
+            "required": false,
+            "schema": { "type": "string", "maxLength": 300 }
+          },
+          {
+            "name": "category",
+            "in": "query",
+            "required": false,
+            "schema": { "type": "string", "maxLength": 300 }
+          },
+          {
+            "name": "dateField",
+            "in": "query",
+            "required": false,
+            "schema": { "type": "string", "enum": ["created", "updated"] }
+          },
+          {
+            "name": "from",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "date",
+              "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))$"
+            }
+          },
+          {
+            "name": "to",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "date",
+              "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))$"
+            }
+          },
+          {
+            "name": "periodStart",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "date-time",
+              "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+            }
+          },
+          {
+            "name": "periodEnd",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "date-time",
+              "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+            }
+          },
+          {
+            "name": "hourFrom",
+            "in": "query",
+            "required": false,
+            "schema": { "type": "integer", "minimum": 0, "maximum": 23 }
+          },
+          {
+            "name": "hourTo",
+            "in": "query",
+            "required": false,
+            "schema": { "type": "integer", "minimum": 0, "maximum": 23 }
+          },
+          {
+            "name": "payment",
+            "in": "query",
+            "required": false,
+            "schema": { "type": "string", "enum": ["credited", "uncredited"] }
+          },
+          {
+            "name": "returned",
+            "in": "query",
+            "required": false,
+            "schema": { "type": "string", "enum": ["yes"] }
+          },
+          {
+            "name": "waiting",
+            "in": "query",
+            "required": false,
+            "schema": { "type": "string", "enum": ["under1", "1to3", "3to7", "over7", "unknown"] }
+          },
+          {
+            "name": "asOf",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "date-time",
+              "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+            }
+          },
+          {
+            "name": "productId",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+            }
+          },
+          {
+            "name": "sort",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "default": "priority",
+              "type": "string",
+              "enum": [
+                "priority",
+                "created",
+                "updated",
+                "name",
+                "sku",
+                "status",
+                "fee",
+                "brand",
+                "missing"
+              ]
+            }
+          },
+          {
+            "name": "direction",
+            "in": "query",
+            "required": false,
+            "schema": { "default": "desc", "type": "string", "enum": ["asc", "desc"] }
+          }
         ],
         "responses": { "200": { "description": "" } },
         "tags": ["StaffCatalog"]

@@ -8,6 +8,7 @@ import {
   type SchemaObject
 } from '@nestjs/swagger';
 import { z } from 'zod';
+import { workforceProductPageSchema } from '../workforce-product-query.js';
 
 export function contractBody(schema: z.ZodType) {
   return ApiBody({
@@ -103,6 +104,23 @@ export function createApiDocument(app: INestApplication): OpenAPIObject {
             'Comma-separated cardVersion values currently held by the client. The response includes the complete cardOrder and only new or changed entries in items.'
         }
       ];
+  }
+  const workforcePage = document.paths['/api/v1/admin/workforce/{userId}/products']?.get;
+  if (workforcePage) {
+    const query = z.toJSONSchema(workforceProductPageSchema, {
+      target: 'openapi-3.0',
+      io: 'input',
+      unrepresentable: 'any'
+    }) as SchemaObject;
+    workforcePage.parameters = [
+      ...(workforcePage.parameters ?? []),
+      ...Object.entries(query.properties ?? {}).map(([name, schema]) => ({
+        name,
+        in: 'query' as const,
+        required: false,
+        schema
+      }))
+    ];
   }
   const checkoutHeaders: ParameterObject[] = [
     { name: 'Idempotency-Key', in: 'header', required: true, schema: uuid },
