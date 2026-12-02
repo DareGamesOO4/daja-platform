@@ -22,6 +22,12 @@ export function supplierPanelVersions(org: string) {
       stamp('queue', org + ':supplier', org + ':catalog') + ':' + Math.floor(Date.now() / 60_000)
   };
 }
+export function adminMediaRevision(org: string) {
+  return listening ? connectionId + ':' + (readVersions.get(org + ':media') ?? 0) : null;
+}
+export function adminCatalogRevision(org: string) {
+  return listening ? connectionId + ':' + (readVersions.get(org + ':catalog') ?? 0) : null;
+}
 export function orderListVersion(org: string, includeSupplierQueue: boolean) {
   if (!listening) return null;
   return [
@@ -108,7 +114,8 @@ export function listenSupplierChanges(
       | 'admin.catalog.updated'
       | 'orders.details.updated'
       | 'orders.list.updated'
-      | 'admin.lookup.updated',
+      | 'admin.lookup.updated'
+      | 'admin.media.updated',
     collection?: string
   ) => void
 ) {
@@ -137,6 +144,10 @@ export function listenSupplierChanges(
     connection.on('end', disconnected);
     connection.on('notification', ({ channel, payload }) => {
       if (!payload) return;
+      if (channel === 'daja_admin_media') {
+        markRead(payload + ':media');
+        onRevision(payload, 'admin.media.updated');
+      }
       if (channel === 'daja_supplier_revision') {
         markRead(payload + ':supplier');
         onRevision(payload, 'supplier.state.updated');
@@ -180,7 +191,7 @@ export function listenSupplierChanges(
     try {
       await connection.connect();
       await connection.query(
-        'LISTEN daja_supplier_wake; LISTEN daja_supplier_revision; LISTEN daja_admin_catalog; LISTEN daja_admin_orders; LISTEN daja_order_details; LISTEN daja_lookup_changed; LISTEN daja_supplier_stats'
+        'LISTEN daja_supplier_wake; LISTEN daja_supplier_revision; LISTEN daja_admin_catalog; LISTEN daja_admin_orders; LISTEN daja_order_details; LISTEN daja_lookup_changed; LISTEN daja_supplier_stats; LISTEN daja_admin_media'
       );
       if (!stopped && client === connection) {
         connectionId = randomUUID();
@@ -191,6 +202,7 @@ export function listenSupplierChanges(
         onRevision('*', 'admin.catalog.updated');
         onRevision('*', 'orders.list.updated');
         onRevision('*', 'admin.lookup.updated');
+        onRevision('*', 'admin.media.updated');
       }
     } catch (error) {
       disconnected(error);

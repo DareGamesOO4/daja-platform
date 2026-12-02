@@ -15,6 +15,7 @@ import type { AppConfig } from '@daja/config';
 import type { Database } from '@daja/database';
 import { AuthService } from './auth.service.js';
 import { CustomerAuthService } from './customer-auth.service.js';
+import { adminCatalogRevision, adminMediaRevision } from './supplier-wake.js';
 import { CONFIG, DATABASE } from './tokens.js';
 import { allowedRealtimeOrigin } from './runtime/cors-policy.js';
 import { invalidateCatalogSearch } from './catalog-search.js';
@@ -28,6 +29,7 @@ import { BROWSER_COOKIES, browserStaffToken, cookieValue } from './runtime/brows
 const transportBudget = new AdmissionBudget(1);
 
 type RealtimeEvent =
+  | 'admin.media.updated'
   | 'admin.lookup.updated'
   | 'admin.catalog.updated'
   | 'supplier.queue.updated'
@@ -51,6 +53,7 @@ type RealtimeEvent =
   | 'customer.email_verified';
 
 const allowedEvents: RealtimeEvent[] = [
+  'admin.media.updated',
   'admin.lookup.updated',
   'admin.catalog.updated',
   'supplier.queue.updated',
@@ -240,7 +243,17 @@ export class RealtimeGateway {
           void socket.join(locationRoom(ctx.organizationId, ctx.locationId));
         }
         if (canReadOrders) await socket.join(orderRoom(ctx.organizationId));
-        socket.emit('staff.ready');
+        const canReadMedia = ctx.isOwner || ctx.permissions.includes('catalog.read');
+        if (canReadMedia) await socket.join('admin-media:' + ctx.organizationId);
+        socket.emit(
+          'staff.ready',
+          canReadMedia
+            ? {
+                mediaRevision: adminMediaRevision(ctx.organizationId),
+                catalogRevision: adminCatalogRevision(ctx.organizationId)
+              }
+            : {}
+        );
         return;
       } catch {
         try {
@@ -417,6 +430,11 @@ export class RealtimeGateway {
       ),
       serverTime: new Date().toISOString()
     };
+    if (input.event === 'admin.media.updated') {
+      envelope.data = { mediaRevision: adminMediaRevision(input.organizationId) };
+      this.server.to('admin-media:' + input.organizationId).emit(input.event, envelope);
+      return;
+    }
     if (
       [
         'supplier.state.updated',
@@ -425,6 +443,12 @@ export class RealtimeGateway {
         'supplier.queue.updated'
       ].includes(input.event)
     ) {
+      if (input.event === 'admin.catalog.updated') {
+        envelope.data = {
+          ...envelope.data,
+          catalogRevision: adminCatalogRevision(input.organizationId)
+        };
+      }
       this.server.to('staff-catalog:' + input.organizationId).emit(input.event, envelope);
       return;
     }

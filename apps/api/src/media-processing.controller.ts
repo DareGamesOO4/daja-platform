@@ -146,13 +146,15 @@ export class MediaProcessingController {
           WHERE j.organization_id=$1 AND j.paused_at IS NULL AND j.attempts<8) AS "oldestPendingAt",
         (SELECT count(*)::int FROM media_derivative_jobs j
           WHERE j.organization_id=$1 AND (j.paused_at IS NOT NULL OR j.attempts>=8)) AS "requiresReview",
+        (SELECT min(j.lease_until) FROM media_derivative_jobs j WHERE j.organization_id=$1 AND j.lease_until>now()) AS "nextLeaseExpiry",
         (SELECT count(*)::int FROM media_derivative_jobs j WHERE j.organization_id=$1 AND j.lease_until>now()) AS processing`,
       [ctx.organizationId, ctx.userId]
     );
-    const { studioSeenAt, studioOffline, studioImageError, studioLinkelError } =
-      await this.presence.status(ctx.organizationId);
+    const worker = await this.presence.status(ctx.organizationId);
+    const { studioSeenAt, studioOffline, studioImageError, studioLinkelError } = worker;
     return {
       ...result.rows[0],
+      worker,
       studio: {
         seenAt: studioSeenAt,
         offline: studioOffline,

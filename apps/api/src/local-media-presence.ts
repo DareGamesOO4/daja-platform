@@ -21,6 +21,7 @@ const studioIssues = [
 export class LocalMediaPresence implements OnModuleInit, OnModuleDestroy {
   private timer?: NodeJS.Timeout;
   private checking = false;
+  private lastOnlineState: string | undefined;
 
   constructor(
     @Inject(DATABASE) private readonly db: Database,
@@ -50,46 +51,61 @@ export class LocalMediaPresence implements OnModuleInit, OnModuleDestroy {
     this.checking = true;
     try {
       const organizationId = this.config.PUBLIC_ORGANIZATION_ID;
-      await new TransactionManager(this.db.pool, this.logger).run(async (client) => {
-        const studio = (
-          await client.query<{ mask: number; notified: number }>(
-            `SELECT (CASE WHEN ${studioOffline} THEN 1 | (studio_notified_mask & 6) ELSE
+      const onlineState = await new TransactionManager(this.db.pool, this.logger).run(
+        async (client) => {
+          const studio = (
+            await client.query<{
+              mask: number;
+              notified: number;
+              online_state: string;
+              monitored: boolean;
+            }>(
+              `SELECT (CASE WHEN ${studioOffline} THEN 1 | (studio_notified_mask & 6) ELSE
             CASE WHEN studio_image_error_since <= now()-interval '2 minutes' THEN 2 ELSE 0 END
             + CASE WHEN studio_linkel_error_since <= now()-interval '2 minutes' THEN 4 ELSE 0 END
-            END) AS mask, studio_notified_mask AS notified
-           FROM media_worker_settings WHERE organization_id=$1 AND studio_seen_at IS NOT NULL FOR UPDATE`,
-            [organizationId]
-          )
-        ).rows[0];
-        if (!studio) return;
-        if ((studio.mask & 1) !== 0)
-          await this.whatsapp.enqueueStudioOffline(client, organizationId);
-        if (studio.mask === studio.notified) return;
-        const newIssues = studioIssues.filter(
-          (issue) => (studio.mask & ~studio.notified & issue.bit) !== 0
-        );
-        const recipients = orderNotificationRecipients(this.config);
-        if (newIssues.length && recipients.length) {
-          const messages = newIssues.map((issue) => issue.message);
-          await this.email.send(
-            {
-              organizationId,
-              recipients,
-              tag: 'studio-health-alert',
-              subject: 'DAJA Studio · upozorenje',
-              text: messages.join('\n') + '\nDetalji: Admin → Slike.',
-              html:
-                messages.map((message) => '<p>' + message + '</p>').join('') +
-                '<p>Detalji: Admin → Slike.</p>'
-            },
-            client
+            END) AS mask, studio_notified_mask AS notified, studio_seen_at IS NOT NULL AS monitored,
+           concat_ws(',', coalesce(pc_seen_at>now()-interval '45 seconds',false),
+             coalesce(render_seen_at>now()-interval '6 minutes',false), ${studioOffline}) AS online_state
+           FROM media_worker_settings WHERE organization_id=$1 FOR UPDATE`,
+              [organizationId]
+            )
+          ).rows[0];
+          if (!studio) return;
+          if (studio.online_state !== this.lastOnlineState) {
+            await client.query("SELECT pg_notify('daja_admin_media',$1)", [organizationId]);
+          }
+          if (!studio.monitored) return studio.online_state;
+          if ((studio.mask & 1) !== 0)
+            await this.whatsapp.enqueueStudioOffline(client, organizationId);
+          if (studio.mask === studio.notified) return studio.online_state;
+          const newIssues = studioIssues.filter(
+            (issue) => (studio.mask & ~studio.notified & issue.bit) !== 0
           );
+          const recipients = orderNotificationRecipients(this.config);
+          if (newIssues.length && recipients.length) {
+            const messages = newIssues.map((issue) => issue.message);
+            await this.email.send(
+              {
+                organizationId,
+                recipients,
+                tag: 'studio-health-alert',
+                subject: 'DAJA Studio · upozorenje',
+                text: messages.join('\n') + '\nDetalji: Admin → Slike.',
+                html:
+                  messages.map((message) => '<p>' + message + '</p>').join('') +
+                  '<p>Detalji: Admin → Slike.</p>'
+              },
+              client
+            );
+          }
+          await client.query(
+            'UPDATE media_worker_settings SET studio_notified_mask=$2 WHERE organization_id=$1',
+            [organizationId, studio.mask]
+          );
+          return studio.online_state;
         }
-        await client.query(
-          'UPDATE media_worker_settings SET studio_notified_mask=$2 WHERE organization_id=$1',
-          [organizationId, studio.mask]
-        );
-      });
+      );
+      this.lastOnlineState = onlineState;
     } catch (error) {
       this.logger.error({ err: error }, 'Studio health check failed');
     } finally {
