@@ -11,6 +11,8 @@ import { type Database } from '@daja/database';
 import { createLogger } from '@daja/observability';
 import { EmailWorker } from '@daja/worker/email-worker';
 import { DATABASE } from './tokens.js';
+import { listenSupplierChanges } from './supplier-wake.js';
+import { RealtimeGateway } from './realtime.gateway.js';
 import { startSupplierChecks } from './supplier-checks.js';
 import { startMilanoWorkbookImport } from './milano-workbook-import.js';
 
@@ -48,6 +50,16 @@ const stopSearchIndexer = startSearchIndexer(
   warmPublicSearch,
   logger
 );
+const realtime = app.get(RealtimeGateway);
+const stopSupplierListener = listenSupplierChanges(
+  config.DATABASE_URL,
+  logger,
+  (org, event, collection) => {
+    const organizationId = org === '*' ? config.PUBLIC_ORGANIZATION_ID : org;
+    if (organizationId)
+      realtime.publish({ organizationId, event, payload: collection ? { collection } : {} });
+  }
+);
 const stopSupplierChecks = startSupplierChecks(database, logger);
 if (config.NODE_ENV === 'production') {
   const stopMilanoImport = startMilanoWorkbookImport(config, database, logger);
@@ -59,6 +71,7 @@ if (config.NODE_ENV === 'production') {
     shuttingDown = true;
     stopSearchIndexer();
     stopSupplierChecks();
+    stopSupplierListener();
     void (async () => {
       await stopMilanoImport();
       await emailWorker.close();

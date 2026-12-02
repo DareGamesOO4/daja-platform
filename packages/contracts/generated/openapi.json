@@ -1822,6 +1822,22 @@
         "tags": ["StorefrontOrders"]
       }
     },
+    "/api/v1/admin/orders/list-version": {
+      "get": {
+        "operationId": "StorefrontOrdersController_orderVersion",
+        "parameters": [],
+        "responses": { "200": { "description": "" } },
+        "tags": ["StorefrontOrders"]
+      }
+    },
+    "/api/v1/admin/orders/unread-count": {
+      "get": {
+        "operationId": "StorefrontOrdersController_unreadOrderCount",
+        "parameters": [],
+        "responses": { "200": { "description": "" } },
+        "tags": ["StorefrontOrders"]
+      }
+    },
     "/api/v1/admin/orders/page": {
       "get": {
         "operationId": "StorefrontOrdersController_adminOrderPage",
@@ -2784,6 +2800,14 @@
         "tags": ["StaffCatalog"]
       }
     },
+    "/api/v1/supplier-links/versions": {
+      "get": {
+        "operationId": "StaffCatalogController_supplierVersions",
+        "parameters": [],
+        "responses": { "200": { "description": "" } },
+        "tags": ["StaffCatalog"]
+      }
+    },
     "/api/v1/supplier-links/providers": {
       "get": {
         "operationId": "StaffCatalogController_supplierProviders",
@@ -2954,6 +2978,14 @@
     "/api/v1/admin/catalog/batches": {
       "get": {
         "operationId": "StaffCatalogController_adminCatalogBatch",
+        "parameters": [],
+        "responses": { "200": { "description": "" } },
+        "tags": ["StaffCatalog"]
+      }
+    },
+    "/api/v1/admin/catalog/lookup-versions": {
+      "get": {
+        "operationId": "StaffCatalogController_lookupVersions",
         "parameters": [],
         "responses": { "200": { "description": "" } },
         "tags": ["StaffCatalog"]

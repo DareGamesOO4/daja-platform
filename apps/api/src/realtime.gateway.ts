@@ -28,6 +28,10 @@ import { BROWSER_COOKIES, browserStaffToken, cookieValue } from './runtime/brows
 const transportBudget = new AdmissionBudget(1);
 
 type RealtimeEvent =
+  | 'admin.lookup.updated'
+  | 'admin.catalog.updated'
+  | 'supplier.queue.updated'
+  | 'supplier.state.updated'
   | 'catalog.listings.updated'
   | 'catalog.variant-groups.updated'
   | 'product.updated'
@@ -40,11 +44,17 @@ type RealtimeEvent =
   | 'reader.status'
   | 'sync.changed'
   | 'sync.conflict'
+  | 'orders.list.updated'
+  | 'orders.details.updated'
   | 'orders.created'
   | 'orders.updated'
   | 'customer.email_verified';
 
 const allowedEvents: RealtimeEvent[] = [
+  'admin.lookup.updated',
+  'admin.catalog.updated',
+  'supplier.queue.updated',
+  'supplier.state.updated',
   'catalog.listings.updated',
   'catalog.variant-groups.updated',
   'product.updated',
@@ -57,6 +67,8 @@ const allowedEvents: RealtimeEvent[] = [
   'reader.status',
   'sync.changed',
   'sync.conflict',
+  'orders.list.updated',
+  'orders.details.updated',
   'orders.created',
   'orders.updated',
   'customer.email_verified'
@@ -214,6 +226,12 @@ export class RealtimeGateway {
         });
         // Catalog contributors need taxonomy invalidations, but must not
         // receive the organization-wide order and inventory events.
+        if (
+          ctx.isOwner ||
+          ctx.permissions.includes('catalog.read') ||
+          ctx.permissions.includes('catalog.workforce.manage')
+        )
+          await socket.join('staff-catalog:' + ctx.organizationId);
         if (socket.data.canReadOrganization) void socket.join(orgRoom(ctx.organizationId));
         else if (catalogContributor && ctx.permissions.includes('catalog.read')) {
           void socket.join(taxonomyRoom(ctx.organizationId));
@@ -221,7 +239,8 @@ export class RealtimeGateway {
         if (ctx.locationId && socket.data.canReadOrganization) {
           void socket.join(locationRoom(ctx.organizationId, ctx.locationId));
         }
-        if (canReadOrders) void socket.join(orderRoom(ctx.organizationId));
+        if (canReadOrders) await socket.join(orderRoom(ctx.organizationId));
+        socket.emit('staff.ready');
         return;
       } catch {
         try {
@@ -398,7 +417,25 @@ export class RealtimeGateway {
       ),
       serverTime: new Date().toISOString()
     };
-    if (input.event === 'orders.created' || input.event === 'orders.updated') {
+    if (
+      [
+        'supplier.state.updated',
+        'admin.catalog.updated',
+        'admin.lookup.updated',
+        'supplier.queue.updated'
+      ].includes(input.event)
+    ) {
+      this.server.to('staff-catalog:' + input.organizationId).emit(input.event, envelope);
+      return;
+    }
+    if (
+      [
+        'orders.created',
+        'orders.updated',
+        'orders.list.updated',
+        'orders.details.updated'
+      ].includes(input.event)
+    ) {
       this.server.to(orderRoom(input.organizationId)).emit(input.event, envelope);
       return;
     }

@@ -1,3 +1,4 @@
+import { supplierPanelVersions } from './supplier-wake.js';
 import { ApiQuery } from '@nestjs/swagger';
 import { CatalogProjectionService } from './catalog-projection.service.js';
 import {
@@ -1227,6 +1228,14 @@ export class StaffCatalogController {
     }
   }
 
+  @Get('supplier-links/versions')
+  supplierVersions(@Req() request: Request, @Res({ passthrough: true }) response: Response) {
+    const ctx = resolveRequestContext(request);
+    requirePermission(ctx, 'catalog.read');
+    response.setHeader('Cache-Control', 'private, no-store');
+    return { versions: supplierPanelVersions(ctx.organizationId) };
+  }
+
   @Get('supplier-links/providers')
   async supplierProviders(@Req() request: Request) {
     const ctx = resolveRequestContext(request);
@@ -2291,6 +2300,18 @@ export class StaffCatalogController {
     };
   }
 
+  @Get('admin/catalog/lookup-versions')
+  async lookupVersions(@Req() request: Request, @Res({ passthrough: true }) response: Response) {
+    const ctx = resolveRequestContext(request);
+    requirePermission(ctx, 'catalog.read');
+    response.setHeader('Cache-Control', 'private, no-store');
+    const { rows } = await this.database.pool.query<{ collection: string; version: string }>(
+      'SELECT collection, revision::text AS version FROM staff_catalog_lookup_versions WHERE organization_id=$1',
+      [ctx.organizationId]
+    );
+    return Object.fromEntries(rows.map((row) => [row.collection, row.version]));
+  }
+
   @Get('admin/catalog/changes')
   async adminCatalogChanges(
     @Req() request: Request,
@@ -2313,11 +2334,14 @@ export class StaffCatalogController {
     const limit = 60;
     const { rows } = await this.database.pool.query<{
       fence: string;
+      pending: boolean;
       xid: string | null;
       id: string | null;
     }>(
       `WITH fence AS MATERIALIZED (SELECT pg_snapshot_xmin(pg_current_snapshot()) AS xid)
-       SELECT fence.xid::text AS fence, changed.change_xid::text AS xid, changed.product_id AS id
+       SELECT fence.xid::text AS fence, changed.change_xid::text AS xid, changed.product_id AS id,
+         EXISTS (SELECT FROM admin_catalog_changes a WHERE a.organization_id=$1 AND a.change_xid>=fence.xid
+           AND ($4::uuid IS NULL OR a.owner_id=$4 OR a.previous_owner_id=$4)) AS pending
        FROM fence LEFT JOIN LATERAL (
          SELECT change_xid, product_id FROM admin_catalog_changes
          WHERE organization_id=$1 AND change_xid >= $2::xid8 AND change_xid < fence.xid
@@ -2346,7 +2370,13 @@ export class StaffCatalogController {
         })
       : [];
     const matching = new Set(items.map((item) => String(item.id)));
-    return { items, removedIds: productIds.filter((id) => !matching.has(id)), nextCursor, hasMore };
+    return {
+      items,
+      removedIds: productIds.filter((id) => !matching.has(id)),
+      nextCursor,
+      hasMore,
+      pendingChanges: rows[0]?.pending === true
+    };
   }
 
   @Get('admin/catalog/page')

@@ -31,8 +31,16 @@ import {
   claimLocalStilius,
   completeLocalLinkel,
   completeLocalStilius,
+  nextStiliusDeadline,
   localLinkelQueueStatus
 } from './supplier-queue.js';
+
+import {
+  idleSupplier,
+  rememberIdleSupplier,
+  waitForSupplier,
+  wakeVersion
+} from './supplier-wake.js';
 
 const variants = ['avif', 'webp', 'avifThumb', 'webpThumb'] as const;
 type Variant = (typeof variants)[number];
@@ -142,6 +150,7 @@ export class LocalMediaWorkerController {
     response.setHeader('Cache-Control', 'no-store');
     const claim = z
       .object({
+        waitForWork: z.boolean().optional(),
         workerId: z
           .string()
           .regex(/^[a-f0-9]{64}$/)
@@ -149,6 +158,15 @@ export class LocalMediaWorkerController {
       })
       .safeParse(body ?? {});
     if (!claim.success) throw new ValidationFailedError('Invalid Linkel worker identity');
+    const version = wakeVersion('linkel');
+    const cached = claim.data.waitForWork && idleSupplier('linkel', organizationId);
+    if (cached) {
+      response.setHeader('X-Daja-Linkel-State', cached.state ?? 'empty');
+      if (cached.nextAt) response.setHeader('X-Daja-Linkel-Next-At', cached.nextAt.toISOString());
+      await waitForSupplier('linkel', version, cached.until - Date.now(), response);
+      response.status(204);
+      return;
+    }
     const job = await claimLocalLinkel(this.db.pool, organizationId, claim.data.workerId);
     // A status lookup must never prevent delivery of an already reserved lease.
     if (job) {
@@ -159,6 +177,21 @@ export class LocalMediaWorkerController {
     response.setHeader('X-Daja-Linkel-Wait-Ms', String(queue.wait_ms));
     response.setHeader('X-Daja-Linkel-State', queue.state);
     if (queue.next_at) response.setHeader('X-Daja-Linkel-Next-At', queue.next_at.toISOString());
+    if (claim.data.waitForWork) {
+      if (['empty', 'waiting', 'paused', 'protection'].includes(queue.state)) {
+        const until = Math.min(Date.now() + 3_600_000, queue.next_at?.getTime() ?? Infinity);
+        rememberIdleSupplier('linkel', organizationId, version, until, queue);
+      }
+      const delay = queue.next_at
+        ? Math.max(
+            queue.state === 'bulk' ? queue.wait_ms : 1000,
+            queue.next_at.getTime() - Date.now()
+          )
+        : queue.state === 'bulk'
+          ? queue.wait_ms
+          : 30000;
+      await waitForSupplier('linkel', version, delay, response);
+    }
     response.status(204);
   }
 
@@ -179,12 +212,27 @@ export class LocalMediaWorkerController {
     const organizationId = this.authenticate(request);
     response.setHeader('Cache-Control', 'no-store');
     // Older Studios cannot follow the supplier's domain change and would pause the shared queue.
-    if (!z.object({ catalogHost: z.literal('stiliusltd.com') }).safeParse(body).success) {
+    const claim = z
+      .object({ catalogHost: z.literal('stiliusltd.com'), waitForWork: z.boolean().optional() })
+      .safeParse(body);
+    if (!claim.success) {
       response.status(204);
       return;
     }
-    const job = await claimLocalStilius(this.db.pool, organizationId);
-    if (job) return job;
+    const version = wakeVersion('qandq');
+    let until = claim.data.waitForWork && idleSupplier('qandq', organizationId)?.until;
+    if (!until) {
+      const job = await claimLocalStilius(this.db.pool, organizationId);
+      if (job) return job;
+      if (claim.data.waitForWork) {
+        until = Math.min(
+          Date.now() + 3_600_000,
+          await nextStiliusDeadline(this.db.pool, organizationId)
+        );
+        rememberIdleSupplier('qandq', organizationId, version, until);
+      }
+    }
+    if (until) await waitForSupplier('qandq', version, until - Date.now(), response);
     response.status(204);
   }
 

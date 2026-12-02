@@ -2,6 +2,12 @@ import type pg from 'pg';
 import { SyncRepository, mediaProcessingActive, type Database } from '@daja/database';
 import { randomUUID } from 'node:crypto';
 import { recordSupplierStatistics } from './supplier-metrics.js';
+import {
+  onSupplierWake,
+  capacityVersion,
+  hasSupplierListener,
+  wakeStiliusOnCapacity
+} from './supplier-wake.js';
 import { stiliusProductUrl } from './stilius-url.js';
 import type { Logger } from '@daja/observability';
 import { ValidationFailedError } from '@daja/security';
@@ -469,7 +475,7 @@ async function deferExpiredConfirmations(
       AND l.provider_code=ANY($1::text[]) AND ($2::text IS NULL OR l.provider_code=$2)
       AND l.confirmation_due_at<=now() AND (p.paused_until IS NOT NULL OR p.manual_pause_mode IS NOT NULL OR
         (p.provider_code<>'qandq' AND (p.dispatcher_seen_at IS NULL
-          OR (p.dispatcher_seen_at<now()-interval '2 seconds' AND l.confirmation_due_at>=p.dispatcher_seen_at))))`,
+          OR (COALESCE(p.dispatcher_expected_at,p.dispatcher_seen_at)<now()-interval '2 seconds' AND l.confirmation_due_at>=p.dispatcher_seen_at))))`,
     [NUMBERED_PROVIDERS, provider]
   );
 }
@@ -1126,11 +1132,12 @@ export async function localLinkelQueueStatus(pool: pg.Pool, organizationId: stri
     ) lease ON true
     LEFT JOIN LATERAL (
       SELECT min(LEAST(l.initial_requested_at, CASE WHEN p.manual_pause_mode IS NULL
-        THEN LEAST(l.manual_requested_at,l.confirmation_due_at,l.next_check_at) END)) AS due_at,
+        THEN LEAST(order_check.order_requested_at,l.manual_requested_at,l.confirmation_due_at,l.next_check_at) END)) AS due_at,
         min(l.bulk_requested_at) FILTER (WHERE l.next_check_at>now()
           AND (l.confirmation_due_at IS NULL OR l.confirmation_due_at>now())) AS bulk_due_at
       FROM supplier_product_links l JOIN products product ON product.id=l.product_id
         AND product.organization_id=l.organization_id AND product.deleted_at IS NULL
+      ${ORDER_CHECK_REQUEST}
       WHERE l.organization_id=$1 AND l.provider_code=p.provider_code AND l.checks_enabled AND NOT l.removed AND l.url IS NOT NULL
     ) pending ON p.paused_until IS NULL AND p.probe_requested_at IS NULL
     WHERE p.provider_code='linkel'`,
@@ -1398,6 +1405,57 @@ export async function rollMissedSlots(
       skipped: row.skipped
     });
 }
+// Keep the timer aligned with the same pause, capacity and pacing rules as claim.
+async function nextSupplierDeadline(
+  client: QueryClient,
+  providers: readonly string[],
+  capacity: boolean,
+  organizationId: string | null = null
+) {
+  const { rows } = await client.query<{ due: Date | null }>(
+    `
+    WITH providers AS (SELECT * FROM supplier_provider_checks WHERE provider_code=ANY($1::text[])),
+    links AS (
+      SELECT p.provider_code, min(LEAST(
+        CASE WHEN l.initial_requested_at IS NOT NULL AND p.manual_pause_mode IS DISTINCT FROM 'all'
+          AND (p.provider_code<>'qandq' OR p.paused_until IS NULL) THEN now() END,
+        CASE WHEN p.manual_pause_mode IS NULL AND (p.paused_until IS NULL OR p.interval_seconds IS NULL AND p.paused_until<=now()) THEN LEAST(
+          CASE WHEN c.link_id IS NOT NULL OR l.manual_requested_at IS NOT NULL THEN now() END,
+          l.confirmation_due_at, CASE WHEN p.provider_code='milano' THEN l.next_check_at
+            WHEN l.next_regular_at IS NOT NULL THEN greatest(l.next_regular_at,l.first_problem_at+interval '24 hours') END) END
+      )) AS due
+      FROM providers p JOIN supplier_product_links l USING(provider_code)
+      JOIN products product ON product.id=l.product_id AND product.deleted_at IS NULL
+      LEFT JOIN order_supplier_checks c ON c.link_id=l.id AND c.generation=l.generation AND c.url=l.url AND c.checked_at IS NULL
+      WHERE $2 AND ($3::uuid IS NULL OR l.organization_id=$3) AND l.checks_enabled AND NOT l.removed AND l.url IS NOT NULL
+        AND NOT EXISTS (SELECT FROM supplier_check_leases lease WHERE lease.link_id=l.id)
+      GROUP BY p.provider_code
+    ), deadlines AS (
+      SELECT CASE WHEN p.interval_seconds IS NULL OR p.provider_code='qandq' THEN greatest(p.next_request_at,links.due) ELSE links.due END AS due
+        FROM links JOIN providers p USING(provider_code) WHERE links.due IS NOT NULL
+      UNION ALL SELECT CASE WHEN p.provider_code='qandq' THEN greatest(h.due,p.next_request_at) ELSE h.due END
+        FROM providers p CROSS JOIN LATERAL (SELECT CASE WHEN p.probe_requested_at IS NOT NULL THEN now()
+          WHEN p.manual_pause_mode IS DISTINCT FROM 'all' THEN p.paused_until END AS due) h
+        WHERE $2 AND h.due IS NOT NULL AND NOT EXISTS (SELECT FROM supplier_check_leases s WHERE s.provider_code=p.provider_code AND s.kind='health')
+      UNION ALL SELECT min(manual_pause_until) FROM supplier_provider_checks WHERE $3::uuid IS NULL OR provider_code=ANY($1::text[])
+      UNION ALL SELECT min(expires_at) FROM supplier_check_leases
+    ) SELECT min(due) AS due FROM deadlines`,
+    [providers, capacity, organizationId]
+  );
+  const due = rows[0]?.due;
+  return due instanceof Date ? due.getTime() : Infinity;
+}
+
+export async function nextStiliusDeadline(pool: pg.Pool, org: string) {
+  const version = capacityVersion();
+  const { rows } = await pool.query<{ full: boolean; busy: boolean }>(
+    "SELECT count(*)>=20 AS full, COALESCE(bool_or(provider_code='qandq'),false) AS busy FROM supplier_check_leases"
+  );
+  const state = rows[0]!;
+  if (state.full) wakeStiliusOnCapacity(version);
+  return nextSupplierDeadline(pool, ['qandq'], !state.full && !state.busy, org);
+}
+
 export function startNumberedSupplierChecks(
   database: Database,
   logger: Logger,
@@ -1407,6 +1465,24 @@ export function startNumberedSupplierChecks(
   let closed = false;
   let initialized = false;
   let lastMaintenance = 0;
+  let timer: NodeJS.Timeout | undefined;
+  let pending = false;
+  let capacityLimited = false;
+  let retryMs = 1000;
+  let scheduledAt = Infinity;
+  const schedule = (at: number) => {
+    if (closed || (timer && at >= scheduledAt)) return;
+    clearTimeout(timer);
+    scheduledAt = at;
+    timer = setTimeout(
+      () => {
+        timer = undefined;
+        scheduledAt = Infinity;
+        void dispatch();
+      },
+      Math.max(0, at - Date.now())
+    );
+  };
   const perform = async (lease: Lease, link?: QueueLink) => {
     const started = Date.now();
     const signal = AbortSignal.timeout(60_000);
@@ -1486,7 +1562,17 @@ export function startNumberedSupplierChecks(
     }
   };
   const dispatch = async () => {
-    if (closed || dispatching || mediaProcessingActive()) return;
+    if (closed) return;
+    if (dispatching) {
+      pending = true;
+      return;
+    }
+    if (mediaProcessingActive()) {
+      schedule(Date.now() + 1000);
+      return;
+    }
+    pending = false;
+    let next: number;
     dispatching = true;
     try {
       const claimed = await supplierTransaction(database.pool, async (client) => {
@@ -1508,10 +1594,6 @@ export function startNumberedSupplierChecks(
         await deferExpiredConfirmations(client);
         await client.query(`UPDATE supplier_provider_checks SET manual_pause_mode=NULL,manual_pause_until=NULL,manual_pause_reason=NULL,manual_pause_by=NULL,manual_pause_at=NULL
           WHERE manual_pause_until<=now()`);
-        await client.query(
-          `UPDATE supplier_provider_checks SET dispatcher_seen_at=now() WHERE provider_code=ANY($1::text[])`,
-          [SERVER_NUMBERED_PROVIDERS]
-        );
         if (Date.now() - lastMaintenance > 3_600_000) {
           await client.query(
             `UPDATE supplier_product_links SET window_observed_at=NULL,window_bad=NULL WHERE window_observed_at<now()-interval '2 hours'`
@@ -1599,22 +1681,51 @@ export function startNumberedSupplierChecks(
             tasks.push({ lease: lease.rows[0]!, link });
           }
         }
-        return tasks;
+        const limited = (used.rows[0]?.count ?? 0) + tasks.length >= 20;
+        const deadline = Math.min(
+          lastMaintenance + 3_600_000,
+          await nextSupplierDeadline(client, SERVER_PROVIDERS, !limited)
+        );
+        await client.query(
+          `UPDATE supplier_provider_checks SET dispatcher_seen_at=now(),dispatcher_expected_at=$2 WHERE provider_code=ANY($1::text[])`,
+          [SERVER_NUMBERED_PROVIDERS, new Date(deadline)]
+        );
+        return { tasks, deadline, limited };
       });
       initialized = true;
-      for (const task of claimed) void perform(task.lease, task.link);
+      retryMs = 1000;
+      capacityLimited = claimed.limited;
+      for (const task of claimed.tasks) void perform(task.lease, task.link);
+      next = pending ? Date.now() + 75 : Math.max(Date.now() + 75, claimed.deadline);
+      if (!hasSupplierListener()) next = Math.min(next, Date.now() + 30_000);
     } catch (error) {
       logger.error({ err: error }, 'Supplier dispatcher failed');
+      next = Date.now() + retryMs;
+      retryMs = Math.min(30_000, retryMs * 2);
     } finally {
       dispatching = false;
     }
+    schedule(next);
   };
-  const timer = setInterval(() => {
-    void dispatch();
-  }, 1_000);
+  const stopWake = onSupplierWake((provider, released) => {
+    if (provider.startsWith('leased:')) {
+      schedule(Number(provider.split(':')[2]));
+      return;
+    }
+    if (
+      provider !== '*' &&
+      !provider.startsWith('control:') &&
+      !(released && capacityLimited) &&
+      !SERVER_PROVIDERS.some((code) => code === provider)
+    )
+      return;
+    if (dispatching) pending = true;
+    else schedule(Date.now() + 75);
+  });
   void dispatch();
   return () => {
     closed = true;
-    clearInterval(timer);
+    stopWake();
+    clearTimeout(timer);
   };
 }

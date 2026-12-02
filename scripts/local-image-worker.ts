@@ -169,7 +169,16 @@ async function api(config: Config, route: string, payload: unknown, signal: Abor
     headers: { authorization: 'Bearer ' + config.token, 'content-type': 'application/json' },
     body: JSON.stringify(payload),
     redirect: 'error',
-    signal: AbortSignal.any([signal, AbortSignal.timeout(route === 'complete' ? 65_000 : 15_000)])
+    signal: AbortSignal.any([
+      signal,
+      AbortSignal.timeout(
+        route === 'complete'
+          ? 65_000
+          : ['stilius/claim', 'linkel/claim'].includes(route)
+            ? 45_000
+            : 15_000
+      )
+    ])
   });
   if (!response.ok) {
     let code: string | undefined;

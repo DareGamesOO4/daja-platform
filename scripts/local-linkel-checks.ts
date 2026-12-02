@@ -151,11 +151,12 @@ export async function runLocalLinkel(
   while (!shutdown.aborted) {
     let wait = 15_000;
     try {
-      const response = await api('linkel/claim', { workerId }, shutdown);
+      const response = await api('linkel/claim', { workerId, waitForWork: true }, shutdown);
       const serverWait = Number(response.headers.get('X-Daja-Linkel-Wait-Ms'));
       if (Number.isFinite(serverWait) && serverWait >= 3_000 && serverWait <= 400_000)
         wait = serverWait;
       if (response.status === 204) {
+        if (response.headers.has('X-Daja-Supplier-Waited')) wait = 0;
         setStatus(idleStatus(response));
       } else {
         const payload: unknown = await response.json();

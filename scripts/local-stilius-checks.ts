@@ -137,8 +137,13 @@ export async function runLocalStilius(
       let wait = 15_000;
       try {
         if (browser && Date.now() - lastJob > 60_000) await close();
-        const claim = await api('stilius/claim', { catalogHost: new URL(home).hostname }, shutdown);
+        const claim = await api(
+          'stilius/claim',
+          { catalogHost: new URL(home).hostname, waitForWork: true },
+          shutdown
+        );
         if (claim.status === 204) {
+          if (claim.headers.has('X-Daja-Supplier-Waited')) wait = 0;
           setStatus('Čeka posao');
         } else {
           const payload: unknown = await claim.json();

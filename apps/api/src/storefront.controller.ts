@@ -1,3 +1,4 @@
+import { orderListVersion } from './supplier-wake.js';
 import { createHash, createHmac, randomUUID } from 'node:crypto';
 import {
   Body,
@@ -1278,6 +1279,29 @@ export class StorefrontOrdersController {
     const ctx = resolveRequestContext(request);
     requirePermission(ctx, 'orders.read');
     return new StorefrontRepository(this.database.pool).listAdminOrders(ctx.organizationId);
+  }
+
+  @Get('admin/orders/list-version')
+  orderVersion(
+    @Req() request: Request,
+    @Query('suppliers') suppliers: string | undefined,
+    @Res({ passthrough: true }) response: Response
+  ) {
+    const ctx = resolveRequestContext(request);
+    requirePermission(ctx, 'orders.read');
+    response.setHeader('Cache-Control', 'private, no-store');
+    return { version: orderListVersion(ctx.organizationId, suppliers === '1') };
+  }
+
+  @Get('admin/orders/unread-count')
+  async unreadOrderCount(@Req() request: Request) {
+    const ctx = resolveRequestContext(request);
+    requirePermission(ctx, 'orders.read');
+    const { rows } = await this.database.pool.query<{ count: number }>(
+      'SELECT count(*)::integer AS count FROM orders WHERE organization_id=$1 AND deleted_at IS NULL AND NOT is_read',
+      [ctx.organizationId]
+    );
+    return { count: rows[0]!.count };
   }
 
   @Get('admin/orders/page')
