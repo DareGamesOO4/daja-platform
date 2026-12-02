@@ -18,6 +18,9 @@ import { invalidateCatalogSearch } from './catalog-search.js';
 import { RealtimeGateway } from './realtime.gateway.js';
 import { apiUnderLoad } from './runtime/abuse-protection.js';
 
+// The audit context accepts labels, while sync trace columns require UUIDs.
+// A delivery's own ID stays stable across retries and across its variants.
+const syncUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 export async function enqueueCatalogDelivery(
   client: pg.PoolClient,
   ctx: RequestContext | SystemRequestContext,
@@ -258,9 +261,16 @@ export class CatalogDeliveryService implements OnModuleInit, OnModuleDestroy {
             ORDER BY id`,
               [row.organization_id, row.product_id]
             );
+            const context = {
+              ...row.context,
+              requestId: syncUuid.test(row.context.requestId) ? row.context.requestId : row.id,
+              correlationId: syncUuid.test(row.context.correlationId)
+                ? row.context.correlationId
+                : row.id
+            };
             const projector = new OperationalSyncProjector(client);
             for (const variant of variants.rows)
-              await projector.publishProductChange(row.context, row.product_id, variant.id);
+              await projector.publishProductChange(context, row.product_id, variant.id);
             await new OutboxRepository(client).append({
               ctx: row.context,
               eventType: 'ProductUpdated',

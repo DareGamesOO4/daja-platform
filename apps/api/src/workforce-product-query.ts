@@ -11,13 +11,14 @@ export const workforceVariantJoin = `LEFT JOIN LATERAL (SELECT * FROM product_va
 export const workforceInventoryJoin = `LEFT JOIN LATERAL (SELECT location_id,quantity FROM inventory_balances
  WHERE organization_id=p.organization_id AND variant_id=v.id
  ORDER BY updated_at DESC,location_id LIMIT 1) inventory ON true`;
-export const mediaCountSql = `(SELECT count(*)::int FROM product_media pm JOIN media_assets ma ON ma.id=pm.media_asset_id AND ma.status='ready'
- WHERE pm.organization_id=p.organization_id AND pm.product_id=p.id)`;
+const readyMediaFrom = `FROM product_media pm JOIN media_assets ma ON ma.id=pm.media_asset_id AND ma.status='ready'
+ WHERE pm.organization_id=p.organization_id AND pm.product_id=p.id`;
+export const mediaCountSql = `(SELECT count(*)::int ${readyMediaFrom})`;
 export const lastReturnedSql = `(SELECT max(a.occurred_at) FROM audit_events a WHERE a.organization_id=p.organization_id
  AND a.aggregate_type='product' AND a.aggregate_id=p.id AND a.operation='quality_changes_requested')`;
 
 // Each predicate is used for both the displayed checklist and the matching filter.
-const checks = {
+export const workforceChecks = {
   name: ['Naziv', "btrim(COALESCE(p.name,'')) <> ''"],
   price: ['Cena', 'COALESCE(v.current_price_amount,0) > 0'],
   barcode: ['GTIN proizvoda', "btrim(COALESCE(v.barcode,'')) <> ''"],
@@ -30,17 +31,17 @@ const checks = {
   quantity: ['Količina', 'COALESCE(inventory.quantity,0) > 0'],
   features: ['Istaknute kartice', 'COALESCE(jsonb_array_length(p.features),0) >= 3'],
   specs: ['Specifikacije', `${meaningfulSpecsSql} >= 5`],
-  images: ['Slike', `${mediaCountSql} >= 1`]
+  images: ['Slike', `EXISTS(SELECT 1 ${readyMediaFrom})`]
 } as const;
-type Check = keyof typeof checks;
-const checkKeys = Object.keys(checks) as Check[];
-export const incompleteWorkforceProductSql = `NOT (${checkKeys.map((key) => checks[key][1]).join(' AND ')})`;
+type Check = keyof typeof workforceChecks;
+const checkKeys = Object.keys(workforceChecks) as Check[];
+export const incompleteWorkforceProductSql = `NOT (${checkKeys.map((key) => workforceChecks[key][1]).join(' AND ')})`;
 export function workforceChecklist(
   missing: string[],
   counts: { features: number; specs: number; images: number }
 ) {
   return checkKeys.map((key) => {
-    let label: string = checks[key][0];
+    let label: string = workforceChecks[key][0];
     if (key === 'features') label += ` (${counts.features}/3)`;
     if (key === 'specs') label += ` (${counts.specs}/5)`;
     if (key === 'images') label += ` (${counts.images}/1)`;
@@ -56,7 +57,7 @@ export function workforceChecklist(
   });
 }
 const missingSql = (keys: Check[]) =>
-  `array_remove(ARRAY[${keys.map((key) => `CASE WHEN NOT (${checks[key][1]}) THEN '${key}' END`).join(',')}],NULL)`;
+  `array_remove(ARRAY[${keys.map((key) => `CASE WHEN NOT (${workforceChecks[key][1]}) THEN '${key}' END`).join(',')}],NULL)`;
 const scalarMissingSql = missingSql(checkKeys);
 export const basicMissingSql = missingSql(
   checkKeys.filter((key) => !['features', 'specs', 'images'].includes(key))
@@ -160,8 +161,8 @@ export function workforcePageSelection(
     if (options.status === 'incomplete' || options.completeness === 'incomplete')
       where.push(incompleteWorkforceProductSql);
     if (options.completeness === 'complete') where.push(`NOT (${incompleteWorkforceProductSql})`);
-    for (const key of options.present ?? []) where.push(checks[key][1]);
-    for (const key of options.missing ?? []) where.push(`NOT (${checks[key][1]})`);
+    for (const key of options.present ?? []) where.push(workforceChecks[key][1]);
+    for (const key of options.missing ?? []) where.push(`NOT (${workforceChecks[key][1]})`);
   }
   for (const key of ['department', 'brand', 'category'] as const) {
     if (options[key])

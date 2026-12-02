@@ -3098,7 +3098,13 @@
         "operationId": "StaffCatalogController_workforceMember",
         "parameters": [
           { "name": "userId", "required": true, "in": "path", "schema": { "type": "string" } },
-          { "name": "paged", "required": true, "in": "query", "schema": { "type": "string" } }
+          { "name": "paged", "required": true, "in": "query", "schema": { "type": "string" } },
+          {
+            "name": "section",
+            "required": false,
+            "in": "query",
+            "schema": { "enum": ["summary", "activity", "both"], "type": "string" }
+          }
         ],
         "responses": { "200": { "description": "" } },
         "tags": ["StaffCatalog"]
@@ -3737,7 +3743,13 @@
       "get": {
         "operationId": "StaffCatalogController_workforceDashboard",
         "parameters": [
-          { "name": "userId", "required": true, "in": "path", "schema": { "type": "string" } }
+          { "name": "userId", "required": true, "in": "path", "schema": { "type": "string" } },
+          {
+            "name": "section",
+            "required": false,
+            "in": "query",
+            "schema": { "enum": ["timings"], "type": "string" }
+          }
         ],
         "responses": { "200": { "description": "" } },
         "tags": ["StaffCatalog"]

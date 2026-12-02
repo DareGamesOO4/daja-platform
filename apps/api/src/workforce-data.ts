@@ -8,6 +8,7 @@ import {
   workforceVariantJoin,
   workforcePageSelection,
   workforceChecklist,
+  workforceChecks,
   basicMissingSql,
   type WorkforceProductOptions
 } from './workforce-product-query.js';
@@ -273,81 +274,76 @@ export async function workforceProductStats(
   startHour: number,
   hours: number
 ) {
-  const products = await workforceProducts(db, organizationId, userId, { overview: true });
-  const quality = [
-    ['approved', 'Odobreni'],
-    ['pending', 'Na proveri'],
-    ['changes_requested', 'Na doradi'],
-    ['deleted', 'Obrisani']
-  ].map(([key, label]) => ({ key, label, count: 0 }));
-  const waiting = [
-    ['under1', 'Do 1 dana'],
-    ['1to3', '1–3 dana'],
-    ['3to7', '3–7 dana'],
-    ['over7', '7 dana i više']
-  ].map(([key, label]) => ({ key, label, count: 0 }));
   const asOf = new Date();
-  const missing = new Map<string, { key: string; label: string; count: number }>(),
-    brands = new Map<string, number>(),
-    departments = new Map<string, number>();
-  let unknownWaiting = 0;
-  const dayFormat = new Intl.DateTimeFormat('en-CA', {
-    timeZone: 'Europe/Belgrade',
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit'
-  });
-  const hourFormat = new Intl.DateTimeFormat('en-GB', {
-    timeZone: 'Europe/Belgrade',
-    hour: '2-digit',
-    hourCycle: 'h23'
-  });
-  for (const p of products) {
-    quality[
-      p.deletedAt
-        ? 3
-        : p.qualityReviewStatus === 'approved'
-          ? 0
-          : p.qualityReviewStatus === 'changes_requested'
-            ? 2
-            : 1
-    ]!.count++;
-    const created = new Date(p.createdAt),
-      hour = Number(hourFormat.format(created));
-    if (dayFormat.format(created) === date && hour >= startHour && hour < startHour + hours) {
-      for (const [map, label] of [
-        [brands, p.brand || 'Neraspoređeno'],
-        [departments, p.department || 'Neraspoređeno']
-      ] as const)
-        map.set(label, (map.get(label) || 0) + 1);
-    }
-    if (p.deletedAt) continue;
-    for (const check of p.qualityChecks.filter(
-      (check: { complete: boolean; label: string }) => !check.complete
-    )) {
-      const label = check.label.replace(/\s*\(.*\)$/, '');
-      const item = missing.get(check.key) || { key: check.key, label, count: 0 };
-      item.count++;
-      missing.set(check.key, item);
-    }
-    if (!['pending', 'changes_requested'].includes(p.qualityReviewStatus)) continue;
-    const since = p.qualityReviewStatus === 'changes_requested' ? p.lastReturnedAt : p.createdAt;
-    if (!since) {
-      unknownWaiting++;
-      continue;
-    }
-    const days = Math.max(0, (asOf.getTime() - new Date(since).getTime()) / 86400000);
-    waiting[days < 1 ? 0 : days < 3 ? 1 : days < 7 ? 2 : 3]!.count++;
-  }
-  const entries = (map: Map<string, number>) =>
-    [...map].map(([label, count]) => ({ label, count })).sort((a, b) => b.count - a.count);
+  const checks = Object.entries(workforceChecks);
+  const missingCounts = checks.map(
+    ([key, [, predicate]]) =>
+      `count(*) FILTER(WHERE p.deleted_at IS NULL AND NOT (${predicate}))::int AS "missing_${key}"`
+  );
+  const { rows } = await db.query<Record<string, number>>(
+    `WITH scoped AS (
+      SELECT p.*, CASE WHEN p.deleted_at IS NULL THEN CASE p.quality_review_status
+        WHEN 'pending' THEN p.created_at WHEN 'changes_requested' THEN ${lastReturnedSql} END END AS since
+      FROM products p WHERE p.organization_id=$1 AND p.created_by_user_id=$2)
+     SELECT count(*) FILTER(WHERE p.deleted_at IS NOT NULL)::int AS deleted,
+       count(*) FILTER(WHERE p.deleted_at IS NULL AND p.quality_review_status='approved')::int AS approved,
+       count(*) FILTER(WHERE p.deleted_at IS NULL AND p.quality_review_status='changes_requested')::int AS changes_requested,
+       count(*) FILTER(WHERE p.deleted_at IS NULL AND p.quality_review_status NOT IN ('approved','changes_requested'))::int AS pending,
+       count(*) FILTER(WHERE since > $3::timestamptz - interval '24 hours')::int AS under1,
+       count(*) FILTER(WHERE since <= $3::timestamptz - interval '24 hours' AND since > $3::timestamptz - interval '72 hours')::int AS "1to3",
+       count(*) FILTER(WHERE since <= $3::timestamptz - interval '72 hours' AND since > $3::timestamptz - interval '168 hours')::int AS "3to7",
+       count(*) FILTER(WHERE since <= $3::timestamptz - interval '168 hours')::int AS "over7",
+       count(*) FILTER(WHERE p.deleted_at IS NULL AND p.quality_review_status='changes_requested' AND since IS NULL)::int AS unknown,
+       ${missingCounts.join(',')}
+       FROM scoped p ${workforceVariantJoin} ${workforceInventoryJoin}`,
+    [organizationId, userId, asOf]
+  );
+  const groups = await db.query<{
+    brand: string | null;
+    department: string | null;
+    grouped: number;
+    count: number;
+  }>(
+    `SELECT coalesce(b.name,'Neraspoređeno') AS brand,coalesce(d.name,'Neraspoređeno') AS department,
+       grouping(coalesce(b.name,'Neraspoređeno')) AS grouped,count(*)::int AS count
+     FROM products p LEFT JOIN brands b ON b.organization_id=p.organization_id AND b.id=p.brand_id
+     LEFT JOIN departments d ON d.organization_id=p.organization_id AND d.id=p.department_id
+     WHERE p.organization_id=$1 AND p.created_by_user_id=$2
+       AND p.created_at >= ($3::date::timestamp AT TIME ZONE 'Europe/Belgrade')
+       AND p.created_at < (($3::date+1)::timestamp AT TIME ZONE 'Europe/Belgrade')
+       AND extract(hour FROM p.created_at AT TIME ZONE 'Europe/Belgrade') >= $4::int
+       AND extract(hour FROM p.created_at AT TIME ZONE 'Europe/Belgrade') < $4::int+$5::int
+     GROUP BY GROUPING SETS ((coalesce(b.name,'Neraspoređeno')),(coalesce(d.name,'Neraspoređeno')))
+     ORDER BY count DESC,brand,department`,
+    [organizationId, userId, date, startHour, hours]
+  );
+  const counts = rows[0]!;
+  const buckets = (labels: [string, string][]) =>
+    labels.map(([key, label]) => ({ key, label, count: counts[key] ?? 0 }));
   return {
-    quality,
-    waiting,
-    unknownWaiting,
+    quality: buckets([
+      ['approved', 'Odobreni'],
+      ['pending', 'Na proveri'],
+      ['changes_requested', 'Na doradi'],
+      ['deleted', 'Obrisani']
+    ]),
+    waiting: buckets([
+      ['under1', 'Do 1 dana'],
+      ['1to3', '1–3 dana'],
+      ['3to7', '3–7 dana'],
+      ['over7', '7 dana i više']
+    ]),
+    unknownWaiting: counts.unknown ?? 0,
     asOf: asOf.toISOString(),
-    missing: [...missing.values()].sort((a, b) => b.count - a.count),
-    brands: entries(brands),
-    departments: entries(departments)
+    missing: checks
+      .map(([key, [label]]) => ({ key, label, count: counts['missing_' + key] ?? 0 }))
+      .filter((row) => row.count > 0)
+      .sort((a, b) => b.count - a.count),
+    brands: groups.rows
+      .filter((row) => !row.grouped)
+      .map((row) => ({ label: row.brand!, count: row.count })),
+    departments: groups.rows
+      .filter((row) => row.grouped)
+      .map((row) => ({ label: row.department!, count: row.count }))
   };
 }

@@ -1,3 +1,4 @@
+import { ApiQuery } from '@nestjs/swagger';
 import { CatalogProjectionService } from './catalog-projection.service.js';
 import {
   catalogGeneration,
@@ -167,7 +168,8 @@ import {
   recordWorkSession,
   workSessionSchema,
   workforceDashboard,
-  dashboardQuerySchema
+  dashboardQuerySchema,
+  workforceTimings
 } from './workforce-sessions.js';
 import {
   loadGroupState,
@@ -2794,20 +2796,25 @@ export class StaffCatalogController {
   }
 
   @Get('admin/workforce/:userId')
+  @ApiQuery({ name: 'section', required: false, enum: ['summary', 'activity', 'both'] })
   async workforceMember(
     @Req() request: Request,
     @Param('userId') userId: string,
-    @Query('paged') paged?: string
+    @Query('paged') paged?: string,
+    @Query('section') section?: string
   ) {
     const ctx = resolveRequestContext(request);
     this.requireWorkforceManager(ctx);
     const id = parseWithSchema(uuidSchema, userId);
+    const part = paged === '1' ? section : undefined;
     const [products, activityResult, summaries] = await Promise.all([
       paged === '1'
         ? Promise.resolve([])
         : workforceProducts(this.database.pool, ctx.organizationId, id),
-      this.database.pool.query(
-        `SELECT audit.id, audit.operation, audit.occurred_at AS "occurredAt", audit.aggregate_type AS "aggregateType", audit.aggregate_id AS "aggregateId",
+      part === 'summary'
+        ? Promise.resolve({ rows: [] })
+        : this.database.pool.query(
+            `SELECT audit.id, audit.operation, audit.occurred_at AS "occurredAt", audit.aggregate_type AS "aggregateType", audit.aggregate_id AS "aggregateId",
               audit.before_payload AS "beforePayload", audit.after_payload AS "afterPayload", audit.reason,
               COALESCE(audit.after_payload ->> 'name', audit.before_payload ->> 'name', 'Artikal') AS "productName"
        FROM audit_events audit
@@ -2815,15 +2822,17 @@ export class StaffCatalogController {
          AND (audit.actor_user_id = $2 OR (audit.aggregate_type='product' AND EXISTS (
            SELECT 1 FROM products p WHERE p.organization_id=$1 AND p.id=audit.aggregate_id AND p.created_by_user_id=$2)))
        ORDER BY audit.occurred_at DESC LIMIT 250`,
-        [ctx.organizationId, id]
-      ),
-      workforceSummary(
-        this.database.pool,
-        ctx.organizationId,
-        new Date(Date.now() - 30 * 86_400_000).toISOString(),
-        new Date().toISOString(),
-        id
-      )
+            [ctx.organizationId, id]
+          ),
+      part === 'activity'
+        ? Promise.resolve([])
+        : workforceSummary(
+            this.database.pool,
+            ctx.organizationId,
+            new Date(Date.now() - 30 * 86_400_000).toISOString(),
+            new Date().toISOString(),
+            id
+          )
     ]);
     return {
       products,
@@ -2955,6 +2964,7 @@ export class StaffCatalogController {
   }
 
   @Get('admin/workforce/:userId/dashboard')
+  @ApiQuery({ name: 'section', required: false, enum: ['timings'] })
   async workforceDashboard(
     @Req() request: Request,
     @Param('userId') userId: string,
@@ -2962,12 +2972,13 @@ export class StaffCatalogController {
   ) {
     const ctx = resolveRequestContext(request);
     this.requireWorkforceManager(ctx);
-    return workforceDashboard(
-      this.database.pool,
-      ctx.organizationId,
-      parseWithSchema(uuidSchema, userId),
-      parseWithSchema(dashboardQuerySchema, query)
-    );
+    const id = parseWithSchema(uuidSchema, userId);
+    const input = parseWithSchema(dashboardQuerySchema, query);
+    if (query.section === 'timings')
+      return {
+        timings: await workforceTimings(this.database.pool, ctx.organizationId, id, input.date)
+      };
+    return workforceDashboard(this.database.pool, ctx.organizationId, id, input);
   }
 
   @Patch('admin/workforce/products/:id/review')

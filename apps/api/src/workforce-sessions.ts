@@ -234,6 +234,39 @@ export async function recordWorkSession(
   }
 }
 
+export async function workforceTimings(
+  db: Database['pool'],
+  organizationId: string,
+  userId: string,
+  date: string
+) {
+  return (
+    await db.query<TimingRow>(
+      `SELECT * FROM (SELECT s.id::text,s.product_id AS "productId",COALESCE(p.name,'Nesačuvan unos') AS "productName",
+      s.kind,s.status,s.complete,s.started_at AS "startedAt",s.finished_at AS "finishedAt",s.active_seconds AS "activeSeconds",
+      extract(epoch FROM(COALESCE(s.finished_at,now())-s.started_at)) AS "elapsedSeconds",
+      (SELECT count(*)::int FROM catalog_work_sessions e WHERE e.organization_id=$1 AND e.user_id=$2
+        AND e.product_id=s.product_id AND e.kind='edit' AND e.status='completed') AS "editSessions"
+    FROM catalog_work_sessions s LEFT JOIN products p ON p.id=s.product_id AND p.organization_id=$1
+    WHERE s.organization_id=$1 AND s.user_id=$2
+      AND COALESCE(s.finished_at,s.started_at) >= ($3::date::timestamp AT TIME ZONE 'Europe/Belgrade')
+      AND COALESCE(s.finished_at,s.started_at) < (($3::date+1)::timestamp AT TIME ZONE 'Europe/Belgrade')
+    UNION ALL
+    SELECT 'unmeasured:' || p.id::text, p.id, p.name, 'create', 'unmeasured', false,
+      NULL::timestamptz, p.created_at, NULL::integer, NULL::numeric,
+      (SELECT count(*)::int FROM catalog_work_sessions e WHERE e.organization_id=$1 AND e.user_id=$2
+        AND e.product_id=p.id AND e.kind='edit' AND e.status='completed')
+    FROM products p WHERE p.organization_id=$1 AND p.created_by_user_id=$2
+      AND p.created_at >= ($3::date::timestamp AT TIME ZONE 'Europe/Belgrade')
+      AND p.created_at < (($3::date+1)::timestamp AT TIME ZONE 'Europe/Belgrade')
+      AND NOT EXISTS (SELECT 1 FROM catalog_work_sessions existing WHERE existing.organization_id=$1
+        AND existing.user_id=$2 AND existing.product_id=p.id AND existing.kind='create')
+    ) entries ORDER BY COALESCE("finishedAt","startedAt"),id`,
+      [organizationId, userId, date]
+    )
+  ).rows;
+}
+
 export async function workforceDashboard(
   db: Database['pool'],
   organizationId: string,
@@ -243,61 +276,43 @@ export async function workforceDashboard(
   const values = [organizationId, userId, input.date, input.startHour, input.hours];
   const daily = (
     await db.query<{ date: string; count: number; periodCount: number }>(
-      `SELECT to_char(g.day,'YYYY-MM-DD') AS date,count(p.id)::int AS count,
-      count(p.id) FILTER(WHERE extract(hour FROM p.created_at AT TIME ZONE 'Europe/Belgrade') >= $4::int
-        AND extract(hour FROM p.created_at AT TIME ZONE 'Europe/Belgrade') < $4::int+$5::int)::int AS "periodCount"
-    FROM generate_series(($3::date-89)::timestamp,$3::date::timestamp,interval '1 day') g(day)
-    LEFT JOIN products p ON p.organization_id=$1 AND p.created_by_user_id=$2
-      AND (p.created_at AT TIME ZONE 'Europe/Belgrade')::date=g.day::date
-    GROUP BY g.day ORDER BY g.day`,
+      `WITH totals AS (
+        SELECT (created_at AT TIME ZONE 'Europe/Belgrade')::date AS day, count(*)::int AS count,
+          count(*) FILTER (WHERE extract(hour FROM created_at AT TIME ZONE 'Europe/Belgrade') >= $4::int
+            AND extract(hour FROM created_at AT TIME ZONE 'Europe/Belgrade') < $4::int+$5::int)::int AS period_count
+        FROM products WHERE organization_id=$1 AND created_by_user_id=$2
+          AND created_at >= (($3::date-89)::timestamp AT TIME ZONE 'Europe/Belgrade')
+          AND created_at < (($3::date+1)::timestamp AT TIME ZONE 'Europe/Belgrade')
+        GROUP BY 1
+      ) SELECT to_char(g.day,'YYYY-MM-DD') AS date,coalesce(t.count,0) AS count,coalesce(t.period_count,0) AS "periodCount"
+        FROM generate_series(($3::date-89)::timestamp,$3::date::timestamp,interval '1 day') g(day)
+        LEFT JOIN totals t ON t.day=g.day::date ORDER BY g.day`,
       values
     )
   ).rows;
-  const timings = (
-    await db.query<TimingRow>(
-      `SELECT * FROM (SELECT s.id::text,s.product_id AS "productId",COALESCE(p.name,'Nesačuvan unos') AS "productName",
-      s.kind,s.status,s.complete,s.started_at AS "startedAt",s.finished_at AS "finishedAt",s.active_seconds AS "activeSeconds",
-      extract(epoch FROM(COALESCE(s.finished_at,now())-s.started_at)) AS "elapsedSeconds",
-      (SELECT count(*)::int FROM catalog_work_sessions e WHERE e.organization_id=$1 AND e.user_id=$2
-        AND e.product_id=s.product_id AND e.kind='edit' AND e.status='completed') AS "editSessions"
-    FROM catalog_work_sessions s LEFT JOIN products p ON p.id=s.product_id AND p.organization_id=$1
-    WHERE s.organization_id=$1 AND s.user_id=$2
-      AND (COALESCE(s.finished_at,s.started_at) AT TIME ZONE 'Europe/Belgrade')::date=$3::date
-    UNION ALL
-    SELECT 'unmeasured:' || p.id::text, p.id, p.name, 'create', 'unmeasured', false,
-      NULL::timestamptz, p.created_at, NULL::integer, NULL::numeric,
-      (SELECT count(*)::int FROM catalog_work_sessions e WHERE e.organization_id=$1 AND e.user_id=$2
-        AND e.product_id=p.id AND e.kind='edit' AND e.status='completed')
-    FROM products p WHERE p.organization_id=$1 AND p.created_by_user_id=$2
-      AND (p.created_at AT TIME ZONE 'Europe/Belgrade')::date=$3::date
-      AND NOT EXISTS (SELECT 1 FROM catalog_work_sessions existing WHERE existing.organization_id=$1
-        AND existing.user_id=$2 AND existing.product_id=p.id AND existing.kind='create')
-    ) entries ORDER BY COALESCE("finishedAt","startedAt"),id`,
-      values.slice(0, 3)
-    )
-  ).rows;
+  const timings = await workforceTimings(db, organizationId, userId, input.date);
   const team = (
     await db.query<TeamRow>(
       `WITH bounds AS (
-      SELECT $2::uuid AS selected_user, ($3::date::timestamp + make_interval(hours=>$4::int)) AT TIME ZONE 'Europe/Belgrade' AS start,
-        ($3::date::timestamp + make_interval(hours=>($4::int+$5::int))) AT TIME ZONE 'Europe/Belgrade' AS finish
-    )
-    SELECT u.id,COALESCE(u.display_name,u.email) AS name,
-      (SELECT count(*)::int FROM products p CROSS JOIN bounds b WHERE p.organization_id=$1 AND p.created_by_user_id=u.id
-        AND p.created_at>=b.start AND p.created_at<b.finish) AS count,
-      (SELECT count(*)::int FROM products p CROSS JOIN bounds b WHERE p.organization_id=$1 AND p.created_by_user_id=u.id
-        AND p.created_at>=b.start AND p.created_at<b.finish AND p.deleted_at IS NULL AND p.quality_review_status='approved') AS approved,
-      (SELECT count(*)::int FROM products p CROSS JOIN bounds b WHERE p.organization_id=$1 AND p.created_by_user_id=u.id
-        AND p.created_at>=b.start AND p.created_at<b.finish AND p.deleted_at IS NULL AND p.quality_review_status='changes_requested') AS returned,
-      (SELECT avg(s.active_seconds) FROM catalog_work_sessions s CROSS JOIN bounds b WHERE s.organization_id=$1 AND s.user_id=u.id
-        AND s.kind='create' AND s.status='completed' AND s.complete AND s.finished_at>=b.start AND s.finished_at<b.finish) AS "activeSeconds",
-      (SELECT avg(extract(epoch FROM(s.finished_at-s.started_at))) FROM catalog_work_sessions s CROSS JOIN bounds b WHERE s.organization_id=$1 AND s.user_id=u.id
-        AND s.kind='create' AND s.status='completed' AND s.complete AND s.finished_at>=b.start AND s.finished_at<b.finish) AS "elapsedSeconds",
-      (SELECT count(*)::int FROM catalog_work_sessions s CROSS JOIN bounds b WHERE s.organization_id=$1 AND s.user_id=u.id
-        AND s.kind='create' AND s.status='completed' AND s.complete AND s.finished_at>=b.start AND s.finished_at<b.finish) AS measured
-    FROM users u WHERE u.organization_id=$1 AND EXISTS(SELECT 1 FROM products p WHERE p.organization_id=$1 AND p.created_by_user_id=u.id)
-    ORDER BY count DESC,name`,
-      values
+        SELECT ($2::date::timestamp + make_interval(hours=>$3::int)) AT TIME ZONE 'Europe/Belgrade' AS start,
+          ($2::date::timestamp + make_interval(hours=>($3::int+$4::int))) AT TIME ZONE 'Europe/Belgrade' AS finish
+      )
+      SELECT u.id,coalesce(u.display_name,u.email) AS name,p.count,p.approved,p.returned,s."activeSeconds",s."elapsedSeconds",s.measured
+      FROM users u CROSS JOIN bounds b
+      CROSS JOIN LATERAL (
+        SELECT count(*)::int AS count,
+          count(*) FILTER(WHERE deleted_at IS NULL AND quality_review_status='approved')::int AS approved,
+          count(*) FILTER(WHERE deleted_at IS NULL AND quality_review_status='changes_requested')::int AS returned
+        FROM products WHERE organization_id=u.organization_id AND created_by_user_id=u.id AND created_at>=b.start AND created_at<b.finish
+      ) p
+      CROSS JOIN LATERAL (
+        SELECT avg(active_seconds) AS "activeSeconds",avg(extract(epoch FROM(finished_at-started_at))) AS "elapsedSeconds",count(*)::int AS measured
+        FROM catalog_work_sessions WHERE organization_id=u.organization_id AND user_id=u.id
+          AND kind='create' AND status='completed' AND complete AND finished_at>=b.start AND finished_at<b.finish
+      ) s
+      WHERE u.organization_id=$1 AND EXISTS(SELECT 1 FROM products WHERE organization_id=u.organization_id AND created_by_user_id=u.id)
+      ORDER BY p.count DESC,name`,
+      [organizationId, input.date, input.startHour, input.hours]
     )
   ).rows;
   const productStats = await workforceProductStats(
