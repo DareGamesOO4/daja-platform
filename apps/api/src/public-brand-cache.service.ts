@@ -14,8 +14,11 @@ import {
   publicListingParams
 } from './catalog-page-params.js';
 import {
+  catalogChangeKey,
   catalogEntry,
   catalogListingListeners,
+  markCatalogPage,
+  reusablePageCards,
   type ListingChange
 } from './public-catalog-cache.js';
 import { apiUnderLoad } from './runtime/abuse-protection.js';
@@ -37,6 +40,12 @@ const DEFAULT_LISTINGS = {
 type Query = Parameters<typeof publicCatalogPage>[2];
 type BrandPages = Awaited<ReturnType<typeof prepareNewestBrandPages>>;
 type Listing = Awaited<ReturnType<typeof publicCatalogPage>>;
+type PreparedChange = {
+  department: string;
+  brand: string | null;
+  productId?: string;
+  replan?: boolean;
+};
 
 @Injectable()
 export class PublicBrandCacheService implements OnModuleInit, OnModuleDestroy {
@@ -49,8 +58,9 @@ export class PublicBrandCacheService implements OnModuleInit, OnModuleDestroy {
   private readonly defaults = new Map<string, { value: Listing; expiresAt: number }>();
   private listingTimer: NodeJS.Timeout | undefined;
   private pendingListings = new Map<string, Set<string> | null>();
+  private pendingProducts: Set<string> | undefined = new Set();
   private fullListingChange = false;
-  private readonly changedDuringWarm = new Map<string, Set<string | null>>();
+  private changedDuringWarm: PreparedChange[] = [];
   private watchConfiguration?: BrandPages['configuration'];
   private listening = false;
   private stopped = false;
@@ -99,6 +109,7 @@ export class PublicBrandCacheService implements OnModuleInit, OnModuleDestroy {
         const { configuration, ...value } = cached.value;
         return {
           expiresAt: cached.expiresAt,
+          reusableCards: reusablePageCards(cached.value),
           value: {
             ...value,
             pathname: input.pathname,
@@ -131,6 +142,7 @@ export class PublicBrandCacheService implements OnModuleInit, OnModuleDestroy {
     if (!page) return undefined;
     return {
       expiresAt: cache.expiresAt,
+      reusableCards: reusablePageCards(page),
       value: {
         ...page,
         pathname: input.pathname,
@@ -197,13 +209,15 @@ export class PublicBrandCacheService implements OnModuleInit, OnModuleDestroy {
       }
       const change = this.listingChange(notice.department, notice.brand);
       invalidateCatalogPages(org, change, notice.productId, notice.replan, notice.slug);
-      this.dropPrepared(change);
+      this.invalidatePrepared(change, notice.productId, notice.replan);
       if (this.warming) {
-        const brands = this.changedDuringWarm.get(notice.department) ?? new Set<string | null>();
-        brands.add(notice.brand);
-        this.changedDuringWarm.set(notice.department, brands);
+        if (this.changedDuringWarm.length < 256) this.changedDuringWarm.push(notice);
+        else {
+          this.warming.abort();
+          this.schedule(1000);
+        }
       }
-      this.notifyListings(change);
+      this.notifyListings(change, notice.productId);
     });
     try {
       await client.connect();
@@ -258,10 +272,22 @@ export class PublicBrandCacheService implements OnModuleInit, OnModuleDestroy {
     return { department, brandPaths: [...paths] };
   }
 
-  private dropPrepared(change: ListingChange) {
-    for (const [path, department] of Object.entries(DEFAULT_LISTINGS))
-      if (department === change.department) this.defaults.delete(path);
+  private invalidatePrepared(change: ListingChange, productId?: string, replan = true) {
+    for (const [path, department] of Object.entries(DEFAULT_LISTINGS)) {
+      const page = this.defaults.get(path);
+      if (department !== change.department || !page) continue;
+      if (productId) markCatalogPage(page.value, productId, replan);
+      else this.defaults.delete(path);
+    }
     if (change.department !== 'satovi' || !this.cache) return;
+    if (productId) {
+      const pages = change.brandPaths
+        ? change.brandPaths.map((path) => this.cache!.pages.get(path))
+        : this.cache.pages.values();
+      for (const group of new Set(pages))
+        if (group) for (const page of group.values()) markCatalogPage(page, productId, replan);
+      return;
+    }
     if (!change.brandPaths) {
       this.cache = undefined;
       return;
@@ -284,9 +310,13 @@ export class PublicBrandCacheService implements OnModuleInit, OnModuleDestroy {
     target.set(change.department, paths);
   }
 
-  private notifyListings(change?: ListingChange) {
+  private notifyListings(change?: ListingChange, productId?: string) {
     if (change) this.mergeChange(this.pendingListings, change);
     else this.fullListingChange = true;
+    if (productId && this.pendingProducts) {
+      this.pendingProducts.add(catalogChangeKey(this.config.PUBLIC_ORGANIZATION_ID, productId));
+      if (this.pendingProducts.size > 128) this.pendingProducts = undefined;
+    } else this.pendingProducts = undefined;
     if (this.listingTimer || this.stopped) return;
     this.listingTimer = setTimeout(() => {
       this.listingTimer = undefined;
@@ -296,9 +326,12 @@ export class PublicBrandCacheService implements OnModuleInit, OnModuleDestroy {
       this.realtime.publish({
         organizationId: this.config.PUBLIC_ORGANIZATION_ID,
         event: 'catalog.listings.updated',
-        payload: this.fullListingChange ? {} : { changes }
+        payload: this.fullListingChange
+          ? {}
+          : { changes, ...(this.pendingProducts && { productKeys: [...this.pendingProducts] }) }
       });
       this.pendingListings.clear();
+      this.pendingProducts = new Set();
       this.fullListingChange = false;
     }, CHANGE_DELAY).unref();
   }
@@ -332,7 +365,7 @@ export class PublicBrandCacheService implements OnModuleInit, OnModuleDestroy {
     }
     const controller = new AbortController();
     this.warming = controller;
-    this.changedDuringWarm.clear();
+    this.changedDuringWarm = [];
     try {
       const upcoming = await this.database.pool.query<{ starts_at: Date | null }>(
         `
@@ -364,8 +397,12 @@ export class PublicBrandCacheService implements OnModuleInit, OnModuleDestroy {
         );
         if (pathname === '/catalog' && value.configuration)
           this.watchConfiguration = value.configuration;
-        if (expiresAt > Date.now() && !this.changedDuringWarm.has(department))
+        const changes = this.changedDuringWarm.filter((change) => change.department === department);
+        if (expiresAt > Date.now() && changes.every((change) => change.productId)) {
+          for (const change of changes)
+            markCatalogPage(value, change.productId!, change.replan !== false);
           this.defaults.set(pathname, { value, expiresAt });
+        }
         nextBoundary = Math.min(nextBoundary, expiresAt);
       }
       controller.signal.throwIfAborted();
@@ -384,8 +421,8 @@ export class PublicBrandCacheService implements OnModuleInit, OnModuleDestroy {
           expiresAt: Math.min(saleBoundary, now + REFRESH_INTERVAL + 60_000)
         };
       }
-      for (const [department, brands] of this.changedDuringWarm)
-        for (const brand of brands) this.dropPrepared(this.listingChange(department, brand));
+      for (const { department, brand, productId, replan } of this.changedDuringWarm)
+        this.invalidatePrepared(this.listingChange(department, brand), productId, replan);
       this.schedule(
         Math.min(REFRESH_INTERVAL, Math.max(250, Math.min(saleBoundary, nextBoundary) - now))
       );

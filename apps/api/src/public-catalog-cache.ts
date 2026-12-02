@@ -29,10 +29,38 @@ export interface ListingChange {
 
 export const catalogListingListeners = new Set<string>();
 
+// Public change notices can match a card without disclosing unpublished product IDs or slugs.
+export const catalogChangeKey = (org: string, productId: string) =>
+  createHash('sha256')
+    .update(org + ':' + productId)
+    .digest('base64url')
+    .slice(0, 22);
+
+const changedPages = new WeakMap<object, Set<string>>();
+
+export function markCatalogPage(
+  page: { items: { productId: string }[] },
+  productId: string,
+  replan: boolean
+) {
+  const onPage = page.items.some((card) => card.productId === productId);
+  if (!onPage && !replan) return;
+  const dirty = changedPages.get(page) ?? new Set<string>();
+  if (onPage) dirty.add(productId);
+  changedPages.set(page, dirty);
+}
+
+export function reusablePageCards<T extends { productId: string }>(page?: { items: T[] }) {
+  const dirty = page && changedPages.get(page);
+  return dirty ? page.items.filter((card) => !dirty.has(card.productId)) : undefined;
+}
+
 export function invalidatePublicCatalogCache(
   organizationId: string,
   listing?: ListingChange | 'preserve',
-  productSlug?: string
+  productSlug?: string,
+  productId?: string,
+  replan = true
 ) {
   const prefix = organizationId + ':';
   const pagePrefix = prefix + 'page:';
@@ -63,7 +91,17 @@ export function invalidatePublicCatalogCache(
       (!path?.startsWith('/brend/') || !listing.brandPaths || listing.brandPaths.includes(path))
     );
   };
-  for (const key of memory.keys()) if (affected(key)) memory.delete(key);
+  for (const [key, entry] of memory) {
+    if (!affected(key)) continue;
+    if (
+      productId &&
+      key.startsWith(pagePrefix) &&
+      'items' in entry.value &&
+      Array.isArray(entry.value.items)
+    ) {
+      markCatalogPage(entry.value as { items: { productId: string }[] }, productId, replan);
+    } else memory.delete(key);
+  }
   for (const key of inflight.keys()) if (affected(key)) inflight.delete(key);
 }
 
@@ -169,16 +207,17 @@ export async function publicCatalogResponse<T extends Value>(
 
 export async function cachedCatalogEntry<T extends Value>(
   key: string,
-  load: () => Promise<T>,
+  load: (previous?: T) => Promise<T>,
   ttl = FRESH_MS,
   force = false
 ) {
   const cached = memory.get(key);
-  if (!force && cached && cached.freshUntil > Date.now())
-    return { entry: cached as Entry<T>, source: 'memory' };
+  const fresh = cached && cached.freshUntil > Date.now() ? cached : undefined;
+  if (!force && fresh && !changedPages.has(fresh.value))
+    return { entry: fresh as Entry<T>, source: 'memory' };
   const entry = await readPublicCatalog(key + (force ? ':refresh' : ''), async (current) => {
     const confirmedAt = Date.now();
-    const result = catalogEntry(await load(), confirmedAt, ttl);
+    const result = catalogEntry(await load(fresh?.value as T | undefined), confirmedAt, ttl);
     if (
       current() &&
       result.freshUntil > Date.now() &&

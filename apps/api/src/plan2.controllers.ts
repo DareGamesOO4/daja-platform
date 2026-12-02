@@ -77,6 +77,7 @@ import {
 import {
   bypassCatalogCache,
   cachedCatalogEntry,
+  reusablePageCards,
   catalogListingListeners,
   catalogEntry,
   productCacheEpoch,
@@ -505,20 +506,25 @@ export class PublicCatalogController {
           '/daljinski'
         ].includes(pathname) ||
         watchLanding);
-    const cached = bypassCatalogCache(request)
-      ? undefined
-      : this.brandCache.get(organizationId, input);
-    const loadPage = () =>
-      publicCatalogPage(this.database.pool, organizationId, input, false, (metrics) =>
-        this.logger.info(
-          {
-            event: 'catalog.page',
-            requestId: request.headers['x-request-id'],
-            ...metrics,
-            rssBytes: process.memoryUsage.rss()
-          },
-          'Catalog page prepared'
-        )
+    const prepared = this.brandCache.get(organizationId, input);
+    const cached = !bypassCatalogCache(request) && !prepared?.reusableCards ? prepared : undefined;
+    const loadPage = (previous?: Awaited<ReturnType<typeof publicCatalogPage>>) =>
+      publicCatalogPage(
+        this.database.pool,
+        organizationId,
+        input,
+        false,
+        (metrics) =>
+          this.logger.info(
+            {
+              event: 'catalog.page',
+              requestId: request.headers['x-request-id'],
+              ...metrics,
+              rssBytes: process.memoryUsage.rss()
+            },
+            'Catalog page prepared'
+          ),
+        reusablePageCards(previous) ?? prepared?.reusableCards
       );
     if (this.config.PUBLIC_CATALOG_CACHE_V2 && admitted) {
       const { entry, source } = cached
@@ -2282,7 +2288,15 @@ export class StaffCatalogController {
     if (this.isCatalogContributor(ctx)) throw new TenantAccessDeniedError();
     response.setHeader('Cache-Control', 'private, no-store');
     const { knownCards, ...input } = parseWithSchema(catalogPageReadSchema, query);
-    const load = () => publicCatalogPage(this.database.pool, ctx.organizationId, input, true);
+    const load = (previous?: Awaited<ReturnType<typeof publicCatalogPage>>) =>
+      publicCatalogPage(
+        this.database.pool,
+        ctx.organizationId,
+        input,
+        true,
+        undefined,
+        reusablePageCards(previous)
+      );
     if (
       catalogListingListeners.has(ctx.organizationId) &&
       input.department === 'satovi' &&

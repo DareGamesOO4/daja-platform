@@ -1,5 +1,6 @@
 import { scalarText } from './scalar-text.js';
 import {
+  catalogChangeKey,
   catalogListingListeners,
   invalidatePublicCatalogCache,
   type ListingChange
@@ -288,6 +289,7 @@ async function loadCards(
       const { attributes: _attributes, features: _features, ...compact } = card;
       const value = {
         ...compact,
+        catalogChangeKey: catalogChangeKey(organizationId, card.productId),
         images: compact.images.map((image) => ({
           url: image.url,
           thumb: image.thumb,
@@ -306,15 +308,28 @@ type Card = Awaited<ReturnType<typeof loadCards>>[number];
 const cardCache = new Map<string, { pool: Pool; card: Card; expires: number }>();
 let cardGeneration = 0;
 
-async function cards(pool: Pool, org: string, ids: string[], includeHidden = false) {
+async function cards(
+  pool: Pool,
+  org: string,
+  ids: string[],
+  includeHidden = false,
+  previous?: Card[]
+) {
   if (!catalogListingListeners.has(org)) return loadCards(pool, org, ids, includeHidden);
   const prefix = `${org}:${includeHidden ? 'staff' : 'public'}:`;
-  const found = new Map<string, Card>();
   const now = Date.now();
+  const found = new Map<string, Card>();
+  for (const card of previous ?? []) {
+    if (
+      [card.saleValidUntil, card.nextSaleStartsAt].some((date) => date && Date.parse(date) <= now)
+    )
+      continue;
+    found.set(card.productId, card);
+  }
   const generation = cardGeneration;
   const missing = ids.filter((id) => {
     const cached = cardCache.get(prefix + id);
-    if (!cached || cached.pool !== pool || cached.expires <= now) return true;
+    if (!cached || cached.pool !== pool || cached.expires <= now) return !found.has(id);
     found.set(id, cached.card);
     return false;
   });
@@ -425,7 +440,7 @@ export function invalidateCatalogPages(
   replan = true,
   productSlug?: string
 ) {
-  invalidatePublicCatalogCache(organizationId, change, productSlug);
+  invalidatePublicCatalogCache(organizationId, change, productSlug, productId, replan);
   cardGeneration++;
   if (productId) {
     cardCache.delete(`${organizationId}:public:${productId}`);
@@ -750,7 +765,8 @@ export async function publicCatalogPage(
     snapshotMs: number;
     cardQueryMs: number;
     productCount: number;
-  }) => void
+  }) => void,
+  previousCards?: Card[]
 ) {
   const started = performance.now();
   let cache: 'warm' | 'cold' = 'cold';
@@ -780,7 +796,9 @@ export async function publicCatalogPage(
   // Planning resolves membership/order only. No card, gallery or stock query.
   const cardQueryStarted = performance.now();
   const items =
-    input.prepareOnly === '1' ? [] : await cards(pool, organizationId, productIds, includeHidden);
+    input.prepareOnly === '1'
+      ? []
+      : await cards(pool, organizationId, productIds, includeHidden, previousCards);
   observe?.({
     cache,
     snapshotMs,
@@ -827,6 +845,8 @@ export async function prepareNewestBrandPages(
       );
       for (const item of itemsById.values()) {
         if (item.saleValidUntil) expiresAt = Math.min(expiresAt, Date.parse(item.saleValidUntil));
+        if (item.nextSaleStartsAt)
+          expiresAt = Math.min(expiresAt, Date.parse(item.nextSaleStartsAt));
       }
       brandPages = new Map();
       for (const requestedPage of [1, 2]) {
