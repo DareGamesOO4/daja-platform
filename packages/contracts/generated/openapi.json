@@ -2646,6 +2646,77 @@
         "tags": ["PublicCatalog"]
       }
     },
+    "/api/v1/public/catalog/recommendations": {
+      "get": {
+        "operationId": "PublicCatalogController_recommendations",
+        "parameters": [
+          {
+            "name": "gender",
+            "in": "query",
+            "required": false,
+            "schema": { "type": "string", "enum": ["MUŠKI", "ŽENSKI", "Unisex"] }
+          },
+          {
+            "name": "stil",
+            "in": "query",
+            "required": false,
+            "schema": { "type": "string", "enum": ["Poslovni", "Casual", "Sportski"] }
+          },
+          {
+            "name": "budzet",
+            "in": "query",
+            "required": false,
+            "schema": { "type": "string", "enum": ["0-10000", "0-20000", "0-40000"] }
+          },
+          {
+            "name": "brand",
+            "in": "query",
+            "required": false,
+            "schema": { "type": "string", "enum": ["CASIO", "DANIEL KLEIN", "Q&Q"] }
+          },
+          {
+            "name": "precnik",
+            "in": "query",
+            "required": false,
+            "schema": { "type": "string", "enum": ["<36mm", "36-40mm", "40-44mm"] }
+          },
+          {
+            "name": "narukvica",
+            "in": "query",
+            "required": false,
+            "schema": { "type": "string", "enum": ["Čelik", "Koža", "Silikon"] }
+          },
+          {
+            "name": "higher",
+            "in": "query",
+            "required": false,
+            "schema": { "type": "string", "enum": ["1"] }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Public watch recommendations",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": ["items", "hasHigher"],
+                  "properties": {
+                    "items": {
+                      "type": "array",
+                      "maxItems": 6,
+                      "items": { "type": "object", "additionalProperties": true }
+                    },
+                    "hasHigher": { "type": "boolean" }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "tags": ["PublicCatalog"]
+      }
+    },
     "/api/v1/public/catalog/search-phrases": {
       "get": {
         "operationId": "PublicCatalogController_searchPhrases",

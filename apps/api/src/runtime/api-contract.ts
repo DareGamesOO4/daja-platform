@@ -1,3 +1,4 @@
+import { watchAnswers } from '../watch-recommendations.js';
 import type { INestApplication } from '@nestjs/common';
 import {
   ApiBody,
@@ -85,6 +86,34 @@ export function createApiDocument(app: INestApplication): OpenAPIObject {
       )
         parameter.required = false;
     }
+  }
+  const recommendations = document.paths['/api/v1/public/catalog/recommendations']?.get;
+  if (recommendations) {
+    const schema = z.toJSONSchema(watchAnswers, {
+      target: 'openapi-3.0',
+      io: 'input'
+    }) as SchemaObject;
+    recommendations.parameters = Object.entries(schema.properties ?? {}).map(([name, value]) => ({
+      name,
+      in: 'query',
+      required: false,
+      schema: value
+    }));
+    recommendations.responses['200'] = {
+      description: 'Public watch recommendations',
+      content: {
+        'application/json': {
+          schema: {
+            type: 'object',
+            required: ['items', 'hasHigher'],
+            properties: {
+              items: { type: 'array', maxItems: 6, items: record },
+              hasHigher: { type: 'boolean' }
+            }
+          }
+        }
+      }
+    };
   }
   for (const route of ['/api/v1/public/catalog/page', '/api/v1/admin/catalog/page']) {
     const operation = document.paths[route]?.get;

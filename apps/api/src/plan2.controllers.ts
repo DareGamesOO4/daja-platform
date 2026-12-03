@@ -1,3 +1,5 @@
+import { recommendWatches, watchAnswers } from './watch-recommendations.js';
+import { versionedCatalogRead } from './catalog-snapshot-revision.js';
 import { supplierPanelVersions } from './supplier-wake.js';
 import { ApiQuery } from '@nestjs/swagger';
 import { CatalogProjectionService } from './catalog-projection.service.js';
@@ -462,6 +464,22 @@ export class PublicCatalogController {
   }
 
   @UseInterceptors(CatalogProjectionService)
+  @Get('recommendations')
+  @Throttle({ default: { limit: 60, ttl: 60_000 } })
+  async recommendations(
+    @Req() request: Request,
+    @Query() query: Record<string, string | undefined>,
+    @Res({ passthrough: true }) response: Response
+  ) {
+    response.setHeader('Cache-Control', 'private, no-store');
+    return recommendWatches(
+      this.database.pool,
+      this.publicContext(request).organizationId,
+      parseWithSchema(watchAnswers, query)
+    );
+  }
+
+  @UseInterceptors(CatalogProjectionService)
   @Get('search-phrases')
   @Throttle({ default: { limit: 60, ttl: 60_000 } })
   searchPhrases(@Req() request: Request) {
@@ -509,7 +527,9 @@ export class PublicCatalogController {
     const { knownCards, ...input } = parseWithSchema(catalogPageReadSchema, query);
     if (knownCards) response.setHeader('Cache-Control', 'no-store');
     if (catalogGeneration.getStore()) {
-      const page = await publicCatalogPage(this.database.pool, organizationId, input);
+      const page = await versionedCatalogRead(this.database.pool, organizationId, () =>
+        publicCatalogPage(this.database.pool, organizationId, input)
+      );
       const entry = catalogEntry(page, Date.now());
       if (knownCards)
         return {
@@ -608,7 +628,10 @@ export class PublicCatalogController {
       request,
       response,
       `${organizationId}:home`,
-      () => publicHomeProducts(this.database.pool, organizationId)
+      () =>
+        versionedCatalogRead(this.database.pool, organizationId, () =>
+          publicHomeProducts(this.database.pool, organizationId)
+        )
     );
   }
 

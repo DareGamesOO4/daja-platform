@@ -1,3 +1,4 @@
+import { catalogSnapshotRevision } from './catalog-snapshot-revision.js';
 /* eslint-disable @typescript-eslint/no-unsafe-member-access, @typescript-eslint/no-unsafe-argument */
 import { Inject } from '@nestjs/common';
 import {
@@ -199,7 +200,10 @@ export class RealtimeGateway {
       if (!org) return deny(socket);
       socket.data.publicCatalog = true;
       await socket.join(publicCatalogRoom(org));
-      socket.emit('catalog.ready', { live: catalogListingListeners.has(org) });
+      const revision = await catalogSnapshotRevision(this.database.pool, org).catch(
+        () => undefined
+      );
+      socket.emit('catalog.ready', { live: catalogListingListeners.has(org), revision });
       return;
     }
     const token = browserRequest(socket.request)
