@@ -4,6 +4,7 @@ import { Inject, Injectable } from '@nestjs/common';
 import { argon2id, hash, verify } from './password-work.js';
 import type { AppConfig } from '@daja/config';
 import {
+  localEmailQueue,
   StorefrontRepository,
   TransactionManager,
   type CustomerPrincipal,
@@ -312,25 +313,29 @@ export class CustomerAuthService {
   async requestEmailCode(organizationId: string, address: string) {
     const email = address.trim().toLowerCase();
     await consumeLoginAttempt(this.config, 'email-send:' + organizationId + ':' + sha256Hex(email));
-    await new TransactionManager(this.database.pool, this.logger).run(async (client) => {
-      const code = randomInt(1_000_000).toString().padStart(6, '0');
-      const nonce = randomBytes(32).toString('hex');
-      const expiresAt = new Date(Date.now() + 10 * 60_000);
-      const saved = await client.query(
-        `INSERT INTO customer_email_login_codes (customer_id,email,verifier,delivery_hash,expires_at)
+    const queued = await new TransactionManager(this.database.pool, this.logger).run(
+      async (client) => {
+        const code = randomInt(1_000_000).toString().padStart(6, '0');
+        const nonce = randomBytes(32).toString('hex');
+        const expiresAt = new Date(Date.now() + 10 * 60_000);
+        const saved = await client.query(
+          `INSERT INTO customer_email_login_codes (customer_id,email,verifier,delivery_hash,expires_at)
          SELECT id,$2,$3,$4,$5 FROM customers WHERE organization_id=$1 AND normalized_email=$2
            AND active AND email_verified AND deleted_at IS NULL
          ON CONFLICT (customer_id) DO UPDATE SET email=EXCLUDED.email, verifier=EXCLUDED.verifier,
            delivery_hash=EXCLUDED.delivery_hash, issued_at=now(), expires_at=EXCLUDED.expires_at, attempts=0
          WHERE customer_email_login_codes.issued_at <= now() - interval '1 minute' RETURNING customer_id`,
-        [organizationId, email, this.emailCodeVerifier(nonce, code), nonce, expiresAt]
-      );
-      if (saved.rowCount)
-        await this.email.sendLoginCode(
-          { recipient: email, code, tokenHash: nonce, expiresAt },
-          client
+          [organizationId, email, this.emailCodeVerifier(nonce, code), nonce, expiresAt]
         );
-    });
+        if (saved.rowCount)
+          await this.email.sendLoginCode(
+            { recipient: email, code, tokenHash: nonce, expiresAt },
+            client
+          );
+        return Boolean(saved.rowCount);
+      }
+    );
+    if (queued) localEmailQueue.emit('ready');
     return { status: 'queued' };
   }
 

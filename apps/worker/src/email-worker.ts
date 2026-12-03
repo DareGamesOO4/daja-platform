@@ -7,7 +7,7 @@ import {
   DeleteMessageCommand
 } from '@aws-sdk/client-sqs';
 import { orderNotificationRecipients, type AppConfig } from '@daja/config';
-import type { Database, QueuedEmail } from '@daja/database';
+import { listenForEmail, type Database, type QueuedEmail } from '@daja/database';
 import type { Logger } from '@daja/observability';
 
 interface DeliveryRow {
@@ -15,6 +15,7 @@ interface DeliveryRow {
   recipient: string;
   payload: QueuedEmail;
   attempts: number;
+  created_at: string;
   firebase_fallback: boolean;
 }
 
@@ -35,11 +36,18 @@ export class EmailWorker {
   private sqs: SQSClient | undefined;
   private queueUrl: string | undefined;
   private timer: NodeJS.Timeout | undefined;
+  private wakeAt = Infinity;
+  private permitAt = 0;
+  private listening = false;
+  private stopListener?: ReturnType<typeof listenForEmail>;
+  private maintenanceTimer?: NodeJS.Timeout;
+  private maintenanceTask: Promise<void> | undefined;
   private feedbackTimer: NodeJS.Timeout | undefined;
-  private dispatching = false;
-  private readingFeedback = false;
-  private maintenanceAt = 0;
+  private feedbackCheckedAt: Date | null = null;
+  private readonly receiving = new AbortController();
+  private readonly deliveries = new Set<Promise<void>>();
   private checkAccountAt = 0;
+  private modeRefresh: Promise<SesSendingMode> | undefined;
   private sendingMode: SesSendingMode = 'disabled';
   private readonly internalOrderRecipients: string[];
   private stopping = false;
@@ -63,24 +71,42 @@ export class EmailWorker {
     this.started = true;
     if (!this.isConfigured() && !this.hasFirebaseFallback()) {
       this.logger.warn('No email transport is configured on the worker; messages remain queued');
+    } else {
+      this.stopListener = listenForEmail(
+        this.config.DATABASE_URL,
+        this.logger,
+        () => this.wakeDispatch(),
+        (connected) => {
+          this.listening = connected;
+          this.wakeDispatch();
+        }
+      );
+      this.wakeDispatch();
     }
-    this.timer = setInterval(() => this.scheduleDispatch(), 1200);
-    this.feedbackTimer = setInterval(() => this.scheduleFeedback(), 5000);
-    this.timer.unref();
-    this.feedbackTimer.unref();
-    this.scheduleDispatch();
+    this.maintenanceTimer = setInterval(() => this.scheduleMaintenance(), 60_000).unref();
+    this.scheduleMaintenance();
     this.scheduleFeedback();
     this.logger.info('Email delivery and SES feedback worker started');
   }
 
   async close(): Promise<void> {
     this.stopping = true;
-    if (this.timer) clearInterval(this.timer);
-    if (this.feedbackTimer) clearInterval(this.feedbackTimer);
+    clearTimeout(this.timer);
+    clearInterval(this.maintenanceTimer);
+    clearTimeout(this.feedbackTimer);
+    this.receiving.abort();
+    const listenerClosed = this.stopListener?.();
     // Let accepted deliveries finish before closing database connections.
     const deadline = setTimeout(() => this.abort.abort(), 20_000);
     try {
-      await Promise.allSettled([this.dispatchTask, this.feedbackTask]);
+      await Promise.allSettled([
+        listenerClosed,
+        this.maintenanceTask,
+        this.dispatchTask,
+        this.feedbackTask
+      ]);
+      // A claim already in progress at shutdown may have just started its send.
+      await Promise.allSettled([...this.deliveries, this.modeRefresh]);
     } finally {
       clearTimeout(deadline);
       this.abort.abort();
@@ -89,17 +115,54 @@ export class EmailWorker {
     }
   }
 
-  private scheduleDispatch(): void {
-    if (this.stopping || this.dispatchTask) return;
-    this.dispatchTask = this.dispatch().finally(() => {
-      this.dispatchTask = undefined;
-    });
+  private wakeDispatch(delay = 0): void {
+    if (this.stopping || (!this.isConfigured() && !this.hasFirebaseFallback())) return;
+    const at = Date.now() + delay;
+    if (at >= this.wakeAt) return;
+    this.wakeAt = at;
+    if (!this.dispatchTask) this.armDispatch();
+  }
+
+  private armDispatch(): void {
+    if (this.stopping || !Number.isFinite(this.wakeAt)) return;
+    clearTimeout(this.timer);
+    const delay = Math.max(this.wakeAt, this.permitAt) - Date.now();
+    this.timer = setTimeout(
+      () => {
+        this.wakeAt = Infinity;
+        this.dispatchTask = this.dispatch()
+          .catch((err: unknown) => {
+            this.logger.error({ err }, 'Email queue processing failed');
+            this.wakeDispatch(2000);
+          })
+          .finally(() => {
+            if (!this.listening) this.wakeDispatch(2000);
+            this.dispatchTask = undefined;
+            this.armDispatch();
+          });
+      },
+      Math.max(0, Math.min(delay, 2_147_483_647))
+    ).unref();
+  }
+
+  private scheduleMaintenance(): void {
+    if (this.stopping || this.maintenanceTask) return;
+    this.maintenanceTask = this.maintain()
+      .catch((err: unknown) => {
+        this.logger.error({ err }, 'Email queue maintenance failed');
+        this.wakeDispatch();
+      })
+      .finally(() => {
+        this.maintenanceTask = undefined;
+      });
   }
 
   private scheduleFeedback(): void {
-    if (this.stopping || this.feedbackTask || !this.isConfigured()) return;
-    this.feedbackTask = this.readFeedback().finally(() => {
+    if (this.stopping || !this.isConfigured() || !this.config.SES_FEEDBACK_QUEUE_NAME) return;
+    this.feedbackTask = this.readFeedback().then((delay) => {
       this.feedbackTask = undefined;
+      if (!this.stopping)
+        this.feedbackTimer = setTimeout(() => this.scheduleFeedback(), delay).unref();
     });
   }
 
@@ -161,117 +224,148 @@ export class EmailWorker {
   }
 
   private async refreshSendingMode(): Promise<SesSendingMode> {
-    if (Date.now() < this.checkAccountAt) return this.sendingMode;
-    this.checkAccountAt = Date.now() + 60_000;
-    this.sendingMode = 'disabled';
     try {
       const account = await this.sesClient().send(new GetAccountCommand({}), {
         abortSignal: this.requestSignal()
       });
-      if (account.SendingEnabled === true) {
-        this.sendingMode = account.ProductionAccessEnabled === true ? 'production' : 'sandbox';
-      }
+      this.sendingMode =
+        account.SendingEnabled !== true
+          ? 'disabled'
+          : account.ProductionAccessEnabled === true
+            ? 'production'
+            : 'sandbox';
+      this.checkAccountAt = Date.now() + 60_000;
     } catch (error) {
+      this.sendingMode = 'disabled';
+      this.checkAccountAt = Date.now() + 2000;
       this.logger.warn({ errorName: (error as Error).name }, 'Could not read SES account status');
     }
     return this.sendingMode;
   }
 
-  private async dispatch(): Promise<void> {
-    if (this.dispatching) return;
-    this.dispatching = true;
+  private async modeForDispatch(fallback: boolean): Promise<SesSendingMode> {
+    if (!this.isConfigured()) return 'disabled';
+    if (Date.now() < this.checkAccountAt) return this.sendingMode;
+    const refresh = (this.modeRefresh ??= this.refreshSendingMode().finally(() => {
+      this.modeRefresh = undefined;
+    }));
+    if (!fallback) return refresh;
+    // A slow GetAccount must neither hold up a login code nor discard a valid later response.
+    let deadline: NodeJS.Timeout | undefined;
     try {
-      if (Date.now() >= this.maintenanceAt) {
-        await this.database.pool.query(`UPDATE email_deliveries d SET status = 'expired',
+      return await Promise.race([
+        refresh,
+        new Promise<SesSendingMode>((resolve) => {
+          deadline = setTimeout(() => {
+            void refresh.then(() => this.wakeDispatch());
+            resolve('disabled');
+          }, 1500);
+        })
+      ]);
+    } finally {
+      clearTimeout(deadline);
+    }
+  }
+
+  private async maintain(): Promise<void> {
+    await this.database.pool.query(`UPDATE email_deliveries d SET status = 'expired',
           last_error = 'Link already used, superseded, or too close to expiry'
           WHERE (d.status IN ('pending','failed') OR (d.status = 'sending' AND d.locked_until < now()))
             AND d.payload->>'linkTokenHash' IS NOT NULL AND NOT EXISTS (
               SELECT 1 FROM email_active_links l WHERE l.token_hash = d.payload->>'linkTokenHash' AND l.tag = d.tag
                 AND l.expires_at > now() + d.minimum_validity_seconds * interval '1 second')`);
-        await this.database.pool
-          .query(`UPDATE email_deliveries SET status = 'expired', last_error = 'Message expired before delivery'
+    await this.database.pool
+      .query(`UPDATE email_deliveries SET status = 'expired', last_error = 'Message expired before delivery'
         WHERE expires_at <= now() + minimum_validity_seconds * interval '1 second'
           AND (status = 'pending' OR (status = 'sending' AND locked_until < now()))`);
-        await this.database.pool.query(`UPDATE email_deliveries d SET status = 'suppressed',
+    await this.database.pool.query(`UPDATE email_deliveries d SET status = 'suppressed',
         last_error = s.reason FROM email_suppressions s WHERE d.recipient = s.email AND (d.status = 'pending' OR (d.status = 'sending' AND d.locked_until < now()))`);
-        await this.database.pool.query(`UPDATE email_deliveries d SET status = 'suppressed',
+    await this.database.pool.query(`UPDATE email_deliveries d SET status = 'suppressed',
         last_error = 'Consent revoked or subscription removed'
         WHERE (d.status = 'pending' OR (d.status = 'sending' AND d.locked_until < now())) AND (
           (d.payload->>'newsletterSubscriberId' IS NOT NULL AND NOT EXISTS (
             SELECT 1 FROM newsletter_subscribers s WHERE s.id::text = d.payload->>'newsletterSubscriberId' AND s.active))
           OR (d.payload->>'productAlertSubscriptionId' IS NOT NULL AND NOT EXISTS (
             SELECT 1 FROM product_alert_subscriptions s WHERE s.id::text = d.payload->>'productAlertSubscriptionId' AND s.revoked_at IS NULL)))`);
-        await this.database.pool
-          .query(`UPDATE policy_notification_deliveries p SET status = 'failed', last_error = d.last_error
+    await this.database.pool
+      .query(`UPDATE policy_notification_deliveries p SET status = 'failed', last_error = d.last_error
         FROM email_deliveries d WHERE d.status IN ('failed','expired','suppressed')
           AND d.payload->>'policyDeliveryId' = p.id::text AND p.status <> 'sent'`);
-        await this.database.pool.query(`UPDATE email_deliveries SET payload = '{}'::jsonb
+    await this.database.pool.query(`UPDATE email_deliveries SET payload = '{}'::jsonb
         WHERE (status IN ('expired','suppressed') OR (status = 'failed' AND (NOT retryable OR expires_at <= now())))
           AND payload <> '{}'::jsonb`);
-        await this.database.pool
-          .query(`DELETE FROM email_deliveries WHERE status IN ('sent','failed','suppressed','expired')
+    await this.database.pool
+      .query(`DELETE FROM email_deliveries WHERE status IN ('sent','failed','suppressed','expired')
         AND created_at < now() - interval '30 days'`);
-        await this.database.pool.query(
-          `INSERT INTO email_worker_health
-          (region, heartbeat_at, sender_configured, feedback_configured, product_alerts_configured) VALUES ($1, now(), $2, $3, $4)
-          ON CONFLICT (region) DO UPDATE SET heartbeat_at = now(), sender_configured = $2, feedback_configured = $3, product_alerts_configured = $4`,
-          [
-            this.config.SES_REGION,
-            this.isConfigured() || this.hasFirebaseFallback(),
-            Boolean(this.isConfigured() && this.config.SES_FEEDBACK_QUEUE_NAME),
-            Boolean(this.config.PRIVACY_TOKEN_SECRET || this.config.JWT_ACCESS_SECRET)
-          ]
-        );
-        const backlog = await this.database.pool.query<{
-          pending: number;
-          oldest_seconds: number;
-          oldest_security_seconds: number;
-        }>(`SELECT
+    await this.database.pool.query(
+      `INSERT INTO email_worker_health
+          (region, heartbeat_at, sender_configured, feedback_configured, product_alerts_configured, feedback_checked_at)
+          VALUES ($1, now(), $2, $3, $4, $5)
+          ON CONFLICT (region) DO UPDATE SET heartbeat_at = now(), sender_configured = $2, feedback_configured = $3,
+            product_alerts_configured = $4, feedback_checked_at = GREATEST(email_worker_health.feedback_checked_at, EXCLUDED.feedback_checked_at)`,
+      [
+        this.config.SES_REGION,
+        this.isConfigured() || this.hasFirebaseFallback(),
+        Boolean(this.isConfigured() && this.config.SES_FEEDBACK_QUEUE_NAME),
+        Boolean(this.config.PRIVACY_TOKEN_SECRET || this.config.JWT_ACCESS_SECRET),
+        this.feedbackCheckedAt
+      ]
+    );
+    const backlog = await this.database.pool.query<{
+      pending: number;
+      oldest_seconds: number;
+      oldest_security_seconds: number;
+    }>(`SELECT
           count(*)::int AS pending, COALESCE(EXTRACT(epoch FROM now() - min(created_at)), 0)::int AS oldest_seconds,
           COALESCE(EXTRACT(epoch FROM now() - min(created_at) FILTER (WHERE priority = 0)), 0)::int AS oldest_security_seconds
           FROM email_deliveries WHERE status IN ('pending','sending')`);
-        const health = backlog.rows[0];
-        if (health && (health.oldest_seconds > 900 || health.oldest_security_seconds > 60)) {
-          this.logger.warn(
-            { ...health, senderConfigured: this.isConfigured() || this.hasFirebaseFallback() },
-            'Email queue requires operator attention'
-          );
-        }
-        await this.database.pool.query(
-          `DELETE FROM product_alert_confirmations WHERE expires_at < now() - interval '1 day'`
-        );
-        await this.database.pool.query(
-          `DELETE FROM email_feedback_events WHERE created_at < now() - interval '90 days'`
-        );
-        await this.database.pool
-          .query(`UPDATE newsletter_subscribers SET signup_first_name=NULL, signup_last_name=NULL,
+    const health = backlog.rows[0];
+    if (health?.pending) this.wakeDispatch();
+    if (health && (health.oldest_seconds > 900 || health.oldest_security_seconds > 60)) {
+      this.logger.warn(
+        { ...health, senderConfigured: this.isConfigured() || this.hasFirebaseFallback() },
+        'Email queue requires operator attention'
+      );
+    }
+    await this.database.pool.query(
+      `DELETE FROM product_alert_confirmations WHERE expires_at < now() - interval '1 day'`
+    );
+    await this.database.pool.query(
+      `DELETE FROM email_feedback_events WHERE created_at < now() - interval '90 days'`
+    );
+    await this.database.pool
+      .query(`UPDATE newsletter_subscribers SET signup_first_name=NULL, signup_last_name=NULL,
           signup_browser_hash=NULL, signup_customer_id=NULL, confirmation_token_hash=NULL, confirmation_expires_at=NULL
           WHERE signup_first_name IS NOT NULL AND confirmation_expires_at <= now()`);
-        await this.database.pool.query(
-          'DELETE FROM customer_email_login_codes WHERE expires_at <= now()'
-        );
-        this.maintenanceAt = Date.now() + 60_000;
-      }
-      const fallback = this.hasFirebaseFallback();
-      if (this.stopping || (!this.isConfigured() && !fallback)) return;
-      const mode = this.isConfigured() ? await this.refreshSendingMode() : 'disabled';
-      if (this.stopping || (mode === 'disabled' && !fallback)) return;
-      // Keep the existing shared limit across worker replicas.
-      const permit = await this.database.pool.query(
-        `INSERT INTO email_sender_limits (region, next_attempt_at)
-        VALUES ($1, now() + interval '1100 milliseconds') ON CONFLICT (region) DO UPDATE
-        SET next_attempt_at = EXCLUDED.next_attempt_at WHERE email_sender_limits.next_attempt_at <= now() RETURNING region`,
-        [this.config.SES_REGION]
-      );
-      if (!permit.rowCount) return;
-      const claimed = await this.database.pool.query<DeliveryRow>(
-        `WITH candidate AS (
+    await this.database.pool.query(
+      'DELETE FROM customer_email_login_codes WHERE expires_at <= now()'
+    );
+  }
+
+  private async dispatch(): Promise<void> {
+    // A slow delivery can occupy the first slot; the second is reserved for login codes.
+    if (this.deliveries.size >= 2) return;
+    const fallback = this.hasFirebaseFallback();
+    if (this.stopping || (!this.isConfigured() && !fallback)) return;
+    const mode = await this.modeForDispatch(fallback);
+    if (this.stopping) return;
+    if (mode === 'disabled' && !fallback) {
+      this.wakeDispatch(Math.max(0, this.checkAccountAt - Date.now()));
+      return;
+    }
+    const claimed = await this.database.pool.query<{
+      delivery: DeliveryRow | null;
+      has_candidate: boolean;
+      next_delay_ms: number | null;
+    }>(
+      `WITH candidate AS (
         SELECT queued.id, queued.ses_timeout_at IS NOT NULL OR (queued.payload->>'firebaseFallback' = 'true') IS TRUE OR NOT
           ($1::text = 'production' OR ($1 = 'sandbox' AND queued.tag IN ('new-order-notification', 'studio-health-alert')
             AND lower(queued.recipient) = ANY($2::text[]))) AS firebase_fallback
         FROM email_deliveries queued
         WHERE expires_at > now() + minimum_validity_seconds * interval '1 second' AND available_at <= now()
           AND (status = 'pending' OR (status = 'sending' AND locked_until < now()))
+          AND (NOT $6::boolean OR queued.tag = 'customer-login-code')
           AND (CASE WHEN queued.ses_timeout_at IS NOT NULL OR queued.payload->>'firebaseFallback' = 'true' THEN $3::boolean
             ELSE $1 = 'production' OR ($1 = 'sandbox' AND queued.tag IN ('new-order-notification', 'studio-health-alert')
               AND lower(queued.recipient) = ANY($2::text[]))
@@ -284,19 +378,54 @@ export class EmailWorker {
             SELECT 1 FROM newsletter_subscribers s WHERE s.id::text = queued.payload->>'newsletterSubscriberId' AND s.active))
           AND (queued.payload->>'productAlertSubscriptionId' IS NULL OR EXISTS (
             SELECT 1 FROM product_alert_subscriptions s WHERE s.id::text = queued.payload->>'productAlertSubscriptionId' AND s.revoked_at IS NULL))
-        ORDER BY priority, created_at FOR UPDATE SKIP LOCKED LIMIT 1
-      ) UPDATE email_deliveries d SET status = 'sending', attempts = attempts + 1,
+        ORDER BY priority, (queued.tag IS NOT DISTINCT FROM 'customer-login-code') DESC, created_at
+        FOR UPDATE OF queued SKIP LOCKED LIMIT 1
+      ), permit AS (
+        INSERT INTO email_sender_limits (region, next_attempt_at)
+        SELECT $5, clock_timestamp() + interval '1100 milliseconds' FROM candidate
+        ON CONFLICT (region) DO UPDATE SET next_attempt_at = clock_timestamp() + interval '1100 milliseconds'
+          WHERE email_sender_limits.next_attempt_at <= clock_timestamp() RETURNING region
+      ), claimed AS (
+        UPDATE email_deliveries d SET status = 'sending', attempts = attempts + 1,
           payload = CASE WHEN candidate.firebase_fallback THEN d.payload || '{"firebaseFallback":true}'::jsonb ELSE d.payload END,
           locked_until = now() + interval '5 minutes'
-        FROM candidate WHERE d.id = candidate.id RETURNING d.id, d.recipient, d.payload, d.attempts, candidate.firebase_fallback`,
-        [mode, this.internalOrderRecipients, fallback, firebaseEmailTags]
-      );
-      const row = claimed.rows[0];
-      if (row) await this.deliver(row);
-    } catch (error) {
-      this.logger.error({ err: error }, 'Email queue processing failed');
-    } finally {
-      this.dispatching = false;
+        FROM candidate, permit WHERE d.id = candidate.id RETURNING d.id, d.recipient, d.payload, d.attempts, d.created_at, candidate.firebase_fallback
+      )
+      SELECT (SELECT row_to_json(claimed) FROM claimed) AS delivery,
+        EXISTS (SELECT 1 FROM candidate) AS has_candidate,
+        CASE WHEN NOT EXISTS (SELECT 1 FROM candidate) THEN (
+          SELECT ceil(1000 * extract(epoch FROM
+            min(CASE WHEN status='sending' THEN GREATEST(locked_until, available_at) ELSE available_at END) - now()))::double precision
+          FROM email_deliveries WHERE (status='pending' AND available_at > now())
+             OR (status='sending' AND locked_until IS NOT NULL AND GREATEST(locked_until, available_at) > now())
+        ) END AS next_delay_ms`,
+      [
+        mode,
+        this.internalOrderRecipients,
+        fallback,
+        firebaseEmailTags,
+        this.config.SES_REGION,
+        this.deliveries.size > 0
+      ]
+    );
+    const result = claimed.rows[0];
+    if (!result) return;
+    if (result.has_candidate) {
+      this.permitAt = Date.now() + 1100;
+      this.wakeDispatch(1100);
+    } else if (result.next_delay_ms !== null) {
+      this.wakeDispatch(result.next_delay_ms);
+    }
+    if (result.delivery) {
+      const send = this.deliver(result.delivery)
+        .catch((err: unknown) => {
+          this.logger.error({ err }, 'Email delivery failed; the queue retains its lease');
+        })
+        .finally(() => {
+          this.deliveries.delete(send);
+          this.wakeDispatch();
+        });
+      this.deliveries.add(send);
     }
   }
 
@@ -361,6 +490,13 @@ export class EmailWorker {
   }
 
   private async deliver(row: DeliveryRow): Promise<void> {
+    if (row.payload.tag === 'customer-login-code') {
+      const queueMs = Date.now() - Date.parse(row.created_at);
+      this.logger.info(
+        { deliveryId: row.id, queueMs, attempt: row.attempts },
+        'Dispatching login code'
+      );
+    }
     if (row.firebase_fallback) {
       await this.deliverViaFirebase(row);
       return;
@@ -499,9 +635,7 @@ export class EmailWorker {
     }
   }
 
-  private async readFeedback(): Promise<void> {
-    if (this.readingFeedback || !this.config.SES_FEEDBACK_QUEUE_NAME) return;
-    this.readingFeedback = true;
+  private async readFeedback(): Promise<number> {
     try {
       this.sqs ??= new SQSClient({
         region: this.config.SES_REGION,
@@ -513,15 +647,15 @@ export class EmailWorker {
           { abortSignal: this.requestSignal() }
         )
       ).QueueUrl;
-      if (!this.queueUrl) return;
+      if (!this.queueUrl) throw new Error('SES feedback queue has no URL');
       const messages = await this.sqs.send(
         new ReceiveMessageCommand({
           QueueUrl: this.queueUrl,
           MaxNumberOfMessages: 10,
           VisibilityTimeout: 60,
-          WaitTimeSeconds: 0
+          WaitTimeSeconds: 20
         }),
-        { abortSignal: this.requestSignal() }
+        { abortSignal: AbortSignal.any([this.receiving.signal, AbortSignal.timeout(30_000)]) }
       );
       for (const message of messages.Messages ?? []) {
         if (this.stopping) break;
@@ -622,17 +756,11 @@ export class EmailWorker {
           );
         }
       }
-      await this.database.pool.query(
-        'UPDATE email_worker_health SET feedback_checked_at = now() WHERE region = $1',
-        [this.config.SES_REGION]
-      );
+      this.feedbackCheckedAt = new Date();
+      return 0;
     } catch (error) {
-      this.logger.error(
-        { errorName: error instanceof Error ? error.name : 'UnknownError' },
-        'SES feedback processing failed'
-      );
-    } finally {
-      this.readingFeedback = false;
+      if (!this.stopping) this.logger.error({ err: error }, 'SES feedback processing failed');
+      return 5000;
     }
   }
 }
