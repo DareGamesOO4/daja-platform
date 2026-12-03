@@ -38,7 +38,7 @@
     "preflight:production": "tsx scripts/preflight-production.ts",
     "backup:restore:drill": "tsx scripts/backup-restore-drill.ts",
     "check:no-demo": "tsx scripts/check-no-demo.ts",
-    "security:deps": "npm audit --audit-level=low"
+    "security:deps": "npm audit --package-lock-only --audit-level=low"
   },
   "dependencies": {
     "@aws-sdk/client-s3": "^3.1108.0",

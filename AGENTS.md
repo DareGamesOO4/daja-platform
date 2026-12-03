@@ -7,6 +7,8 @@
 
 Pre commita formatiraj izmenjene fajlove koje podržava Prettier i pokreni ESLint za izmenjene TypeScript i JavaScript fajlove. Kada menjaš HTTP rute ili njihove šeme, pokreni `npm run openapi:generate` i uključi ažurirani ugovor u isti commit.
 
+Pre svakog push-a iz korena ovog projekta pokreni `npm run security:deps`, čak i kada menjaš samo SQL ili dokumentaciju. CI proverava verzije iz `package-lock.json` prema aktuelnim bezbednosnim prijavama. Ako audit prijavi ranjiv paket, ciljano ažuriraj taj paket ili zavisnost koja ga uvodi, ponovi audit i uključi ispravku u commit. Ako nema kompatibilne zakrpe, prijavi prepreku korisniku i zadrži postojeći CI prag.
+
 ## Jezici i valute web prodavnice
 
 Prodavnica `dajashopweb` podržava srpski/engleski i prikaz RSD/EUR/USD/BAM/MKD/CHF. Kada dodaješ novu poruku namenjenu kupcima, u istom zadatku dopuni njen engleski prevod u web projektu (`src/localization/en.json`). Ne menjaj interne identifikatore ili vrednosti API parametara zbog jezika prikaza. Cene i porudžbine ostaju u osnovnoj valuti RSD; javni endpoint `GET /api/v1/public/catalog/exchange-rates` služi informativnom preračunu prikaza. `rates` sadrži jedinice strane valute za 1 RSD; `eurRsdRate` se zadržava za postojeći prikaz dobavljačkih cena.
