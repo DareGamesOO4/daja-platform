@@ -1396,7 +1396,56 @@
       "put": {
         "operationId": "CustomerController_putCart",
         "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "items": {
+                    "maxItems": 200,
+                    "type": "array",
+                    "items": { "type": "object", "additionalProperties": {} }
+                  }
+                },
+                "required": ["items"]
+              }
+            }
+          }
+        },
         "responses": { "200": { "description": "" } },
+        "tags": ["Customer"]
+      }
+    },
+    "/api/v1/customers/me/cart/merge": {
+      "post": {
+        "operationId": "CustomerController_mergeCart",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "items": {
+                    "maxItems": 200,
+                    "type": "array",
+                    "items": { "type": "object", "additionalProperties": {} }
+                  },
+                  "mergeId": {
+                    "type": "string",
+                    "format": "uuid",
+                    "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                  }
+                },
+                "required": ["items", "mergeId"]
+              }
+            }
+          }
+        },
+        "responses": { "201": { "description": "" } },
         "tags": ["Customer"]
       }
     },
@@ -1422,6 +1471,48 @@
         ],
         "responses": { "200": { "description": "" } },
         "tags": ["Customer"]
+      }
+    },
+    "/api/v1/orders/cart-prices": {
+      "post": {
+        "operationId": "StorefrontOrdersController_cartPrices",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "items": {
+                    "minItems": 1,
+                    "maxItems": 200,
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "productId": {
+                          "type": "string",
+                          "format": "uuid",
+                          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                        },
+                        "variantId": {
+                          "type": "string",
+                          "format": "uuid",
+                          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                        }
+                      },
+                      "required": ["productId"]
+                    }
+                  }
+                },
+                "required": ["items"]
+              }
+            }
+          }
+        },
+        "responses": { "201": { "description": "" } },
+        "tags": ["StorefrontOrders"]
       }
     },
     "/api/v1/orders": {

@@ -76,6 +76,7 @@ export interface OAuthCustomerRecord {
 }
 
 export interface StorefrontItemSnapshot {
+  lineId?: string;
   id?: string;
   productId?: string;
   variantId?: string;
@@ -835,15 +836,78 @@ export class StorefrontRepository {
     }
   }
 
-  async replaceCart(input: {
+  // Called inside one transaction for both a full save and a guest-cart merge.
+  async writeCart(input: {
     organizationId: string;
     customerId: string;
     items: Array<StorefrontItemSnapshot & { qty?: number; quantity?: number }>;
+    mergeId?: string;
   }) {
     await this.client.query(
-      `DELETE FROM customer_cart_items WHERE organization_id = $1 AND customer_id = $2`,
+      'SELECT id FROM customers WHERE organization_id = $1 AND id = $2 FOR NO KEY UPDATE',
       [input.organizationId, input.customerId]
     );
+    if (input.mergeId) {
+      const receipt = await this.client.query(
+        `INSERT INTO customer_cart_merges (organization_id, customer_id, merge_id)
+         VALUES ($1, $2, $3) ON CONFLICT DO NOTHING`,
+        [input.organizationId, input.customerId, input.mergeId]
+      );
+      const current = await this.getCart(input);
+      if (!receipt.rowCount) return current;
+      const legacyIds = [
+        ...new Set(
+          [...current, ...input.items]
+            .filter((item) => !item.variantId)
+            .map(productIdFromItem)
+            .filter((id) => id !== null)
+        )
+      ];
+      const defaults = new Map<string, string>();
+      if (legacyIds.length) {
+        const rows = await this.client.query<{ product_id: string; id: string }>(
+          `SELECT DISTINCT ON (product_id) product_id, id FROM product_variants
+           WHERE organization_id = $1 AND product_id = ANY($2::uuid[]) AND active AND published AND deleted_at IS NULL
+           ORDER BY product_id, current_price_amount, id`,
+          [input.organizationId, legacyIds]
+        );
+        for (const row of rows.rows) defaults.set(row.product_id, row.id);
+      }
+      const byLine = new Map(current.map((item) => [cartMergeLine(item, defaults), item]));
+      const updated = new Set<string>();
+      for (const guest of input.items) {
+        const key = cartMergeLine(guest, defaults);
+        const existing = byLine.get(key);
+        const qty = Number(guest.qty ?? guest.quantity ?? 1);
+        if (!productIdFromItem(guest) || !Number.isSafeInteger(qty) || qty < 1) {
+          throw new ValidationFailedError('Korpa sadrži neispravan proizvod ili količinu.');
+        }
+        const lineId = existing?.lineId ?? (existing && productIdFromItem(existing)) ?? key;
+        const variantId =
+          existing?.variantId ?? guest.variantId ?? defaults.get(productIdFromItem(guest) ?? '');
+        byLine.set(key, {
+          ...guest,
+          ...existing,
+          ...(variantId && { variantId }),
+          lineId,
+          qty: (existing?.qty ?? 0) + qty
+        });
+        updated.add(key);
+      }
+      if (byLine.size > 200)
+        throw new ValidationFailedError('Korpa može da sadrži najviše 200 stavki.');
+      input = { ...input, items: [...updated].map((key) => byLine.get(key)!) };
+    } else {
+      await this.client.query(
+        `DELETE FROM customer_cart_items WHERE organization_id = $1 AND customer_id = $2`,
+        [input.organizationId, input.customerId]
+      );
+    }
+    const onExistingLine = input.mergeId
+      ? `ON CONFLICT (organization_id, customer_id, line_id) DO UPDATE SET
+           quantity = EXCLUDED.quantity, item_snapshot = EXCLUDED.item_snapshot,
+           variant_id = EXCLUDED.variant_id, updated_at = now()`
+      : '';
     for (const item of input.items) {
       const productId = productIdFromItem(item);
       if (!productId) {
@@ -853,7 +917,7 @@ export class StorefrontRepository {
         `INSERT INTO customer_cart_items (
            organization_id, customer_id, product_id, variant_id, quantity, item_snapshot, line_id
          )
-         VALUES ($1, $2, $3, $4, $5, $6::jsonb, $7)`,
+         VALUES ($1, $2, $3, $4, $5, $6::jsonb, $7) ${onExistingLine}`,
         [
           input.organizationId,
           input.customerId,
@@ -875,7 +939,11 @@ export class StorefrontRepository {
        ORDER BY updated_at DESC`,
       [input.organizationId, input.customerId]
     );
-    return result.rows.map((row) => ({ ...row.item_snapshot, qty: row.quantity }));
+    return result.rows.map((row) => ({
+      ...row.item_snapshot,
+      lineId: row.line_id,
+      qty: row.quantity
+    }));
   }
 
   async listWishlist(input: { organizationId: string; customerId: string }) {
@@ -978,20 +1046,21 @@ export class StorefrontRepository {
     organizationId: string;
     productId: string;
   }): Promise<void> {
-    const snapshotResult = await this.client.query<CustomerListProductSnapshotRow>(
-      `SELECT p.id AS product_id, p.name, p.slug, b.name AS brand,
-              variant.id AS variant_id,
-              COALESCE(active_sale.amount_minor, variant.current_price_amount)::double precision / 100 AS price,
-              primary_asset.public_url AS image, COALESCE(thumb.public_url, primary_asset.public_url) AS thumb
-       FROM products p
-       LEFT JOIN LATERAL (
-         SELECT pv.id, pv.current_price_amount
+    await this.client.query(
+      `WITH variants AS (
+         SELECT pv.id, pv.current_price_amount,
+                row_number() OVER (ORDER BY pv.current_price_amount, pv.id) = 1 AS is_default
          FROM product_variants pv
-         WHERE pv.organization_id = p.organization_id
-           AND pv.product_id = p.id AND pv.deleted_at IS NULL
-         ORDER BY pv.current_price_amount, pv.id
-         LIMIT 1
-       ) variant ON true
+         WHERE pv.organization_id = $1 AND pv.product_id = $2 AND pv.deleted_at IS NULL
+           AND pv.active AND pv.published
+       ), snapshots AS (
+       SELECT variant.id AS variant_id, variant.is_default,
+              jsonb_build_object('id', p.id, 'productId', p.id, 'name', p.name, 'slug', p.slug,
+              'brand', b.name, 'variantId', variant.id, 'price',
+              COALESCE(active_sale.amount_minor, variant.current_price_amount)::numeric / 100,
+              'image', primary_asset.public_url, 'thumb', COALESCE(thumb.public_url, primary_asset.public_url)) AS snapshot
+       FROM products p
+       CROSS JOIN variants variant
        LEFT JOIN LATERAL (
          SELECT vp.amount_minor
          FROM variant_prices vp
@@ -1008,6 +1077,7 @@ export class StorefrontRepository {
          FROM product_media pm
          JOIN media_assets ma ON ma.id = pm.media_asset_id AND ma.status = 'ready'
          WHERE pm.organization_id = p.organization_id AND pm.product_id = p.id
+           AND (pm.variant_id IS NULL OR pm.variant_id = variant.id)
          ORDER BY pm.is_primary DESC, pm.position ASC, pm.id
          LIMIT 1
        ) primary_asset ON true
@@ -1016,37 +1086,22 @@ export class StorefrontRepository {
          FROM product_media pm
          JOIN media_derivatives md ON md.media_asset_id = pm.media_asset_id
          WHERE pm.organization_id = p.organization_id AND pm.product_id = p.id
+           AND (pm.variant_id IS NULL OR pm.variant_id = variant.id)
          ORDER BY pm.is_primary DESC, pm.position ASC, (md.mime_type = 'image/webp') DESC, md.width ASC
          LIMIT 1
        ) thumb ON true
-       WHERE p.organization_id = $1 AND p.id = $2 AND p.deleted_at IS NULL`,
+       WHERE p.organization_id = $1 AND p.id = $2 AND p.deleted_at IS NULL
+       ), updated_cart AS (
+         UPDATE customer_cart_items c
+         SET variant_id = s.variant_id, item_snapshot = c.item_snapshot || s.snapshot, updated_at = now()
+         FROM snapshots s WHERE c.organization_id = $1 AND c.product_id = $2
+           AND (c.variant_id = s.variant_id OR (c.variant_id IS NULL AND s.is_default))
+       )
+       UPDATE customer_wishlist_items w SET item_snapshot = w.item_snapshot || s.snapshot
+       FROM snapshots s WHERE w.organization_id = $1 AND w.product_id = $2
+         AND (w.item_snapshot->>'variantId' = s.variant_id::text
+              OR (w.item_snapshot->>'variantId' IS NULL AND s.is_default))`,
       [input.organizationId, input.productId]
-    );
-    const snapshot = snapshotResult.rows[0];
-    if (!snapshot) return;
-
-    const itemSnapshot = JSON.stringify({
-      id: snapshot.product_id,
-      productId: snapshot.product_id,
-      variantId: snapshot.variant_id,
-      name: snapshot.name,
-      brand: snapshot.brand,
-      slug: snapshot.slug,
-      image: snapshot.image,
-      thumb: snapshot.thumb,
-      price: snapshot.price
-    });
-    await this.client.query(
-      `UPDATE customer_cart_items
-       SET variant_id = $3, item_snapshot = item_snapshot || $4::jsonb, updated_at = now()
-       WHERE organization_id = $1 AND product_id = $2`,
-      [input.organizationId, input.productId, snapshot.variant_id, itemSnapshot]
-    );
-    await this.client.query(
-      `UPDATE customer_wishlist_items
-       SET item_snapshot = item_snapshot || $3::jsonb
-       WHERE organization_id = $1 AND product_id = $2`,
-      [input.organizationId, input.productId, itemSnapshot]
     );
   }
 
@@ -1932,23 +1987,13 @@ interface AddressRow {
 }
 
 interface CartItemRow {
+  line_id: string;
   quantity: number;
   item_snapshot: StorefrontItemSnapshot;
 }
 
 interface WishlistItemRow {
   item_snapshot: StorefrontItemSnapshot;
-}
-
-interface CustomerListProductSnapshotRow {
-  product_id: string;
-  variant_id: string | null;
-  name: string;
-  slug: string;
-  brand: string | null;
-  price: number | null;
-  image: string | null;
-  thumb: string | null;
 }
 
 interface OrderRow {
@@ -2217,6 +2262,18 @@ function uuidOrNull(value: unknown): string | null {
     /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(value)
     ? value
     : null;
+}
+
+function cartMergeLine(item: StorefrontItemSnapshot, defaults: Map<string, string>): string {
+  const productId = productIdFromItem(item);
+  if (
+    typeof item.lineId === 'string' &&
+    item.lineId !== productId &&
+    item.lineId !== item.variantId
+  ) {
+    return item.lineId;
+  }
+  return item.variantId ?? defaults.get(productId ?? '') ?? productId ?? '';
 }
 
 function productIdFromItem(item: StorefrontItemSnapshot): string | null {

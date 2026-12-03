@@ -155,6 +155,14 @@ const cartSchema = z.object({
   items: z.array(z.record(z.string(), z.unknown())).max(200)
 });
 
+const cartMergeSchema = cartSchema.extend({ mergeId: uuidSchema });
+const cartPricesSchema = z.object({
+  items: z
+    .array(z.object({ productId: uuidSchema, variantId: uuidSchema.optional() }))
+    .min(1)
+    .max(200)
+});
+
 const wishlistSchema = z.object({
   item: z.record(z.string(), z.unknown())
 });
@@ -839,14 +847,31 @@ export class CustomerController {
   }
 
   @Put('cart')
+  @contractBody(cartSchema)
   async putCart(@Req() request: Request, @Body() body: unknown) {
     const customer = await this.auth.requireCustomer(bearerToken(request));
     const input = parseWithSchema(cartSchema, body);
-    return new StorefrontRepository(this.database.pool).replaceCart({
-      organizationId: customer.organizationId,
-      customerId: customer.customerId,
-      items: input.items
-    });
+    return new TransactionManager(this.database.pool, this.logger).run((client) =>
+      new StorefrontRepository(client).writeCart({
+        ...input,
+        organizationId: customer.organizationId,
+        customerId: customer.customerId
+      })
+    );
+  }
+
+  @Post('cart/merge')
+  @contractBody(cartMergeSchema)
+  async mergeCart(@Req() request: Request, @Body() body: unknown) {
+    const customer = await this.auth.requireCustomer(bearerToken(request));
+    const input = parseWithSchema(cartMergeSchema, body);
+    return new TransactionManager(this.database.pool, this.logger).run((client) =>
+      new StorefrontRepository(client).writeCart({
+        ...input,
+        organizationId: customer.organizationId,
+        customerId: customer.customerId
+      })
+    );
   }
 
   @Get('wishlist')
@@ -885,6 +910,14 @@ export class StorefrontOrdersController {
     private readonly promotions: PromotionsService,
     @Inject(EngravingService) private readonly engraving: EngravingService
   ) {}
+
+  @Post('orders/cart-prices')
+  @contractBody(cartPricesSchema)
+  async cartPrices(@Body() body: unknown) {
+    const { items } = parseWithSchema(cartPricesSchema, body);
+    const cart = await this.promotions.priceCart(publicOrganizationId(this.config), items);
+    return { prices: cart.items.map((item) => item.price) };
+  }
 
   @Post('orders')
   @Throttle(storefrontOrderThrottle)
