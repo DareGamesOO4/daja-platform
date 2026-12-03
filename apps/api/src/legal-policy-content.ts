@@ -1,5 +1,6 @@
 /** Customer notices, source version shared with the storefront. Business facts confirmed 2026-11-23. */
-export const LEGAL_POLICY_VERSION = '2026-11-29-search-performance-v3';
+export const LEGAL_POLICY_VERSION = '2026-12-03-web-analytics-v4';
+export const PURCHASE_TERMS_VERSION = '2026-11-29-search-performance-v3';
 export type LegalDocumentKind = 'privacy' | 'cookies' | 'terms' | 'withdrawal';
 export interface LegalDocument {
   kind: LegalDocumentKind;
@@ -12,7 +13,7 @@ export const LEGAL_DOCUMENTS: LegalDocument[] = [
   {
     kind: 'privacy',
     title: 'Politika privatnosti',
-    updatedAt: '2026-11-29',
+    updatedAt: '2026-12-03',
     ready: true,
     sections: [
       {
@@ -63,6 +64,7 @@ export const LEGAL_DOCUMENTS: LegalDocument[] = [
         title: 'Kolačići, keš i dobrovoljne usluge',
         body: [
           'Neophodno tehničko čuvanje omogućava prijavu, sigurnost i funkcije koje tražite, poput korpe. Dodatno lokalno pamćenje i IndexedDB keš kataloga uključuju se uz zasebnu dozvolu. Google mapa, predlozi adrese i ocena prodavnice imaju zaseban izbor, a Cloudflare Web Analytics zaseban analitički izbor. Svi su podrazumevano isključeni. Izbor menjate preko „Podešavanja privatnosti” u podnožju sajta ili u nalogu.',
+          'Uz vaš pristanak koristimo Cloudflare Web Analytics da vidimo koje javne stranice kupci otvaraju i gde čekaju da se sadržaj prikaže ili reaguje. Cloudflare prima putanju, dostupni izvor posete i tehničke podatke jednog učitavanja. DAJA zasebno prima vrstu prikazanog rezultata pretrage i trajanje u milisekundama. Ova merenja ne koristimo za oglašavanje. Detalji o IP adresi, obradi u drugim državama i rokovima dostupni su u Politici kolačića. Dozvolu možete povući u „Podešavanjima privatnosti”.',
           'Serverski i Cloudflare keš javnog kataloga ubrzavaju prikaz istih javnih informacija posetiocima. Nalog, privatni podaci kupca, korpa i porudžbine ne smeju ulaziti u zajednički javni keš. Javne recenzije mogu biti deo javne stranice, ali se detalj proizvoda sa recenzijama ne upisuje u naš opcioni IndexedDB keš. Politika kolačića navodi nazive zapisa, svrhe i rokove.'
         ]
       },
@@ -107,7 +109,7 @@ export const LEGAL_DOCUMENTS: LegalDocument[] = [
   {
     kind: 'cookies',
     title: 'Politika kolačića i lokalne memorije',
-    updatedAt: '2026-11-29',
+    updatedAt: '2026-12-03',
     ready: true,
     sections: [
       {
@@ -131,6 +133,7 @@ export const LEGAL_DOCUMENTS: LegalDocument[] = [
           'dajashop_privacy_receipt u localStorage čuva nasumičnu oznaku dokaza, verziju politike, vaš izbor i datum isteka. Izbor važi 180 dana, pa se traži novi; nova važna verzija može zahtevati raniji ponovni izbor. Zapis nije identifikator za oglašavanje. Ako pregledač blokira čuvanje, pitanje se može ponovo pojaviti pri sledećem otvaranju.',
           'cart, daja_wishlist i zapisi sačuvanih artikala omogućavaju korpu, listu želja i „sačuvaj za kasnije”. daja_active_promo, daja_welcome_promo_removed_for i daja_kod_dobrodoslice_na_cekanju pamte korišćenje ili uklanjanje kupona. dajashop_product_alert_state pamti potvrđen pristup upravljanju obaveštenjima. Ovi zapisi se menjaju ili brišu korišćenjem odgovarajuće funkcije i trenutno nemaju poseban automatski rok u pregledaču. Možete ih ukloniti brisanjem podataka sajta. Važenje kupona i pristupa dodatno proverava server.',
           'Zapis daja_welcome_request u localStorage povezuje zahtev za kupon sa potvrdom na istom uređaju. Važi do 24 sata i briše se po potvrdi. Pravo na popust proverava se na prijavljenom nalogu.',
+          'Za ponudu jezika iz primljenog linka, daja:visit-language:* u sessionStorage pamti oznaku kartice, jezik ponude i vaš odgovor tokom te posete. Ako prihvatite ponuđeni jezik, koristi se u toj kartici i posle pauze.',
           'dajashop_language i dajashop_currency pamte prikaz jezika i izabranu informativnu valutu bez posebnog automatskog isteka u localStorage. daja_oauth_browser_state u sessionStorage važi 10 minuta i troši se pri obradi povratka sa prijave. daja:checkout-attempt:* sprečava dupliranje iste porudžbine i uklanja se posle potvrđenog ishoda ili zatvaranjem sesije kartice. daja-chunk-reload-at sprečava petlju osvežavanja, a daja:prelaunch-notice-dismissed pamti zatvaranje obaveštenja, tokom sesije kartice.',
           'Kratkotrajne oznake zaključavanja osvežavanja prijave u localStorage sprečavaju sudar između otvorenih kartica. Brava važi najviše 60 sekundi i normalno se uklanja odmah po završetku. Ako se kartica naglo zatvori, nevažeći zapis može fizički ostati do naredne upotrebe ili brisanja podataka sajta.'
         ]
@@ -156,7 +159,15 @@ export const LEGAL_DOCUMENTS: LegalDocument[] = [
         body: [
           'Google Maps i Places učitavamo tek kada dozvolite Google usluge. Google tada može primiti IP adresu, podatke uređaja i adresu koju unosite, a zapisi na njegovim domenima zavise od usluge i prijavljenosti na Google nalog. Ručno unošenje adrese ostaje dostupno. Google prijava i Firebase SMS/reCAPTCHA pokreću se zasebno, na vaš zahtev za taj način prijave. Firebase prijava na našem sajtu koristi memoriju trenutne stranice, bez trajnog Firebase naloga u localStorage.',
           'Google može postaviti bezbednosni kolačić _GRECAPTCHA kada pokrenete reCAPTCHA proveru. Njegov rok zavisi od odgovora usluge i može se videti u pregledaču; ne određujemo ga mi. Google za NID navodi 6 meseci od poslednjeg korišćenja, za _Secure-ENID 13 meseci, a za bezbednosne SID i HSID 2 godine. To su primeri Google zapisa, a ne tvrdnja da se svi postavljaju svakom posetiocu. Ove servise ne pokrećemo samim otvaranjem kataloga. Izvor i objašnjenja su policies.google.com/technologies/cookies i policies.google.com/privacy.',
-          'Cloudflare može postaviti zaštitni cf_clearance pri bezbednosnoj proveri. Za našu zonu vreme prolaska izazova podešeno je na 30 minuta; Cloudflare može obnavljati vrednost u okviru svoje zaštite. Ako je primenjena bot zaštita koja koristi __cf_bm, on ističe nakon 30 minuta neaktivnosti. To su uslovni zaštitni zapisi, a ne tvrdnja da ih svaki posetilac dobija. Automatsko ubacivanje Cloudflare Web Analytics skripte je isključeno; naša skripta se uključuje tek uz analitički pristanak i ne koristi klasične analitičke kolačiće. Isti analitički izbor uključuje DAJA merenje brzine pretrage. Za ovo merenje se ne postavlja dodatni kolačić.'
+          'Cloudflare može postaviti zaštitni kolačić cf_clearance kada pregledač prođe bezbednosnu proveru. Na našem sajtu potvrda prolaska važi 30 minuta i Cloudflare je može obnoviti. Ako zaštita od automatizovanog saobraćaja koristi __cf_bm, taj kolačić ističe posle 30 minuta neaktivnosti. Ovi kolačići služe zaštiti sajta i mogu se pojaviti i ako odbijete analitiku.'
+        ]
+      },
+      {
+        title: 'Analitika poseta i brzine sajta',
+        body: [
+          'Ako dozvolite analitiku, Cloudflare Web Analytics meri učitavanja izabranih javnih stranica, poput kataloga i stranica satova. Cloudflare prima putanju stranice, izvor posete kada je dostupan, nasumičnu oznaku tog učitavanja i tehnička merenja. Iz njih vidimo, na primer, koliko kupac čeka da se pojavi najveća slika, da li se sadržaj pomera i koliko brzo stranica reaguje na dodir. Izveštaji se mogu pregledati prema zemlji, uređaju i pregledaču.',
+          'Ova skripta ne čita i ne upisuje kolačiće ni lokalnu memoriju pregledača. Cloudflare navodi da pri prijemu merenja odbacuje IP adresu u mrežnom centru koji obrađuje zahtev i da je ne čuva u osnovnim bazama i dnevnicima ove usluge. Obrada može biti u drugoj zemlji. Cloudflare ne beleži parametre iza znaka pitanja u adresi. Puna merenja čuva sedam dana, zatim ih objedinjuje. U panelu možemo pregledati prethodnih šest meseci.',
+          'Istim izborom dozvoljavate da DAJA izmeri vreme do prikaza prvog predloga ili artikla dok kucate u pretrazi. Naš server za ovo merenje prima vrstu prikaza i trajanje u milisekundama i računa zbirnu statistiku. Tekst koji kucate ide pretrazi da bi vam prikazala rezultate. On nije deo merenja brzine. Analitiku možete odbiti ili isključiti u „Podešavanjima privatnosti” i nastaviti kupovinu.'
         ]
       },
       {

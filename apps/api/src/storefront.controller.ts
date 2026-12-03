@@ -56,7 +56,7 @@ import { EngravingService } from './engraving.service.js';
 import { AuthService } from './auth.service.js';
 import { DesktopGoogleOAuthService } from './desktop-google-oauth.service.js';
 import { OrderEmailService } from './order-email.service.js';
-import { LEGAL_POLICY_VERSION, legalDocument } from './legal-policy-content.js';
+import { PURCHASE_TERMS_VERSION, legalDocument } from './legal-policy-content.js';
 import {
   checkoutCredentials,
   checkoutRequestHash,
@@ -1067,7 +1067,7 @@ export class StorefrontOrdersController {
     customer: CustomerPrincipal | null,
     input: z.infer<typeof orderSchema>
   ) {
-    if (input.termsVersion && input.termsVersion !== LEGAL_POLICY_VERSION) {
+    if (input.termsVersion && input.termsVersion !== PURCHASE_TERMS_VERSION) {
       throw new AppError(
         'CHECKOUT_TERMS_CHANGED',
         'Uslovi kupovine su ažurirani. Osvežite stranicu i pročitajte važeće uslove pre slanja porudžbine.',
@@ -1148,7 +1148,7 @@ export class StorefrontOrdersController {
     }
     const created = await new StorefrontRepository(client).createOrder(organizationId, {
       legalSnapshot: {
-        version: LEGAL_POLICY_VERSION,
+        version: PURCHASE_TERMS_VERSION,
         presentedVersion: input.termsVersion ?? null,
         recordedAt: new Date().toISOString(),
         documents: [legalDocument('terms'), legalDocument('withdrawal')]

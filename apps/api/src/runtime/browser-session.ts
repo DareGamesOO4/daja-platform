@@ -117,12 +117,12 @@ export function browserSessionMiddleware(config: AppConfig): RequestHandler {
     // Cookies are authoritative in browser mode. Never combine them with an
     // arbitrary bearer token supplied by the browser's JavaScript.
     delete request.headers.authorization;
-    // Public filter plans use the storefront organization and no account identity.
+    // Public filter plans and numeric search timings use no account identity.
     // Keep the browser Origin and CSRF checks above for this POST.
     if (
       config.PUBLIC_ORGANIZATION_ID &&
       request.method === 'POST' &&
-      /^\/api\/v1\/public\/catalog\/prepare\/?$/i.test(request.path)
+      /^\/api\/v1\/public\/catalog\/(?:prepare|search-timings)\/?$/i.test(request.path)
     ) {
       return next();
     }

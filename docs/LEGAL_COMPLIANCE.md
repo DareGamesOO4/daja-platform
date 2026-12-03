@@ -1,14 +1,26 @@
 # DAJA Shop — privatnost i prava kupaca
 
 Pregled izvornog koda i dostupne cloud konfiguracije: 23–24.11.2026.
-Verzija tekstova: `2026-11-29-search-performance-v3`. Poslovne podatke potvrdio je vlasnik.
+Politika privatnosti i kolačića ažurirana je 03.12.2026. Verzija je `2026-12-03-web-analytics-v4`. Poslovne podatke potvrdio je vlasnik.
 Ovo je evidencija implementacije i otvorenih obaveza, a ne potvrda potpune pravne usklađenosti.
+
+## Cloudflare Web Analytics i odluka kupca
+
+Dana 03.12.2026. glavni zapis za dajashop.rs prikazao je ručnu instalaciju i 76 prikaza tokom 37 poseta u prethodna 24 sata. Noviji Pages zapis za dajashopweb.pages.dev i dajashop.rs prikazao je ručnu instalaciju i nula prikaza. Javni HTML naslovne strane zatečen pre izmene nije sadržao analitičku skriptu. Javni paket koristio je identifikator glavnog zapisa. To je snimak konfiguracije pre izmene.
+
+U Cloudflare nalogu zadržati ručnu instalaciju. Sajt učitava jednu skriptu po dokumentu tek uz dozvolu za analitiku, uz isključeno automatsko praćenje promena stranice unutar aplikacije. Odbijanje ili odsustvo izbora ostavlja merenja isključena. Zaštita saobraćaja i osnovne mrežne statistike Cloudflare-a rade prilikom isporuke sajta. Zbir prikaza u panelu Web Analytics zato ne obuhvata svaku posetu sajtu.
+
+Cloudflare obrađuje putanju i ulaznu stranicu, dostupan izvor posete, oznaku pojedinačnog učitavanja i tehnička merenja. Ona obuhvataju čekanje prvog odgovora servera, prikaz sadržaja, pomeranje rasporeda i odziv na interakciju. Gde je podržano, skripta može očitati i veličinu JavaScript memorije. Podaci se mogu grupisati prema zemlji, tipu uređaja, operativnom sistemu i pregledaču. Pojedinačno učitavanje ima sopstvenu oznaku. Skripta ne upisuje i ne čita kolačiće ni lokalnu memoriju. Cloudflare navodi da odbacuje izvornu IP adresu na mrežnom centru i ne čuva je u osnovnim bazama i dnevnicima ove analitičke usluge. Puna merenja čuva sedam dana i zatim ih objedinjuje. Izveštaji su dostupni za prethodnih šest meseci. [Podaci koje skripta obrađuje](https://developers.cloudflare.com/speed/observatory/rum-beacon/), [grupisanje izveštaja](https://developers.cloudflare.com/web-analytics/data-metrics/dimensions/), [rokovi i ograničenja](https://developers.cloudflare.com/web-analytics/faq/).
+
+U Srbiji se na upis ili pristup podacima u uređaju primenjuje član 160 st. 4–5 ZEK-a. Izuzeci obuhvataju prenos komunikacije i ono što je neophodno za izričito zatraženu uslugu. Kada se obrađuju podaci o ličnosti, primenjuju se i načela, pravni osnov, uslovi pristanka, obaveštavanje, odnos sa obrađivačem i pravila prenosa iz ZZPL-a, naročito čl. 5, 12, 15, 23, 45 i 63–69. [ZEK](https://www.parlament.gov.rs/upload/archive/files/lat/pdf/zakoni/13_saziv/302-23%20lat..pdf#page=107), [ZZPL](https://reg.pravno-informacioni-sistem.rs/api/viewdoc?doctype=reg&regactid=427034).
+
+U EU član 5(3) Direktive o privatnosti u elektronskim komunikacijama obuhvata i druge tehnologije pristupa uređaju. Nacionalni izuzeci za ograničenu statistiku poseta imaju posebne uslove. DAJA traži prethodni izbor za obe analitičke svrhe u svim zemljama. Kada je obrada u teritorijalnom obuhvatu GDPR-a prema članu 3 i uključuje podatke o ličnosti, primenjuju se i čl. 5–7, 12–13, 28 i 44 i sledeći. Vlasnik treba da evidentira ugovor o obradi sa Cloudflare-om i primenljiv osnov eventualnog prenosa iz Srbije i, gde je relevantno, iz EEP. Cloudflare RUM može obraditi zahtev van zemlje posetioca. Prihvatljivost konkretnog prenosa zavisi od odredišta, ugovora i mera zaštite. [Direktiva, čl. 5(3)](https://eur-lex.europa.eu/legal-content/EN/TXT/?uri=CELEX%3A02002L0058-20091219), [smernice EDPB](https://www.edpb.europa.eu/our-work-tools/our-documents/guidelines/guidelines-22023-technical-scope-art-53-eprivacy-directive_en), [GDPR](https://eur-lex.europa.eu/eli/reg/2016/679/oj/eng), [Cloudflare ugovor o obradi](https://www.cloudflare.com/cloudflare-customer-dpa/).
 
 ## Nedavne pretrage na uređaju
 
 Funkcionalni zapisi, izbor „Lokalno pamćenje“ (`preferences`). Novi izbor za verziju politike od 29.11.2026. je uslov za korišćenje `dajashop_recent_searches_v1`. Najviše pet potvrđenih upita, rok po unosu 30 dana. Opoziv ili brisanje liste uklanja zapis. Stari ključ se uklanja i ne migrira. Server obrađuje tekući upit i u dokazu pristanka beleži verziju i izbor. Lista ostaje u pregledaču. Osnov za opciono čitanje i upis na uređaj je pristanak (ZEK član 160 st. 4–5, ePrivacy član 5(3)).
 
-Uz analitički pristanak za verziju v3 web šalje DAJA API-ju trajanje do prvog vidljivog predloga i artikla. Poruka sadrži samo vrstu merenja i trajanje u milisekundama. API objedinjuje trajanja u histograme. Merenje nema poseban kolačić.
+Uz analitički pristanak za važeću verziju web šalje DAJA API-ju trajanje do prvog vidljivog predloga i artikla. Poruka sadrži samo vrstu merenja i trajanje u milisekundama. API objedinjuje trajanja u histograme. Merenje nema poseban kolačić.
 
 ## Objavljeni tekstovi u izvoru
 

@@ -11,6 +11,7 @@ import { consumeLoginAttempt } from './login-attempts.js';
 import {
   LEGAL_DOCUMENTS,
   LEGAL_POLICY_VERSION,
+  PURCHASE_TERMS_VERSION,
   type LegalDocumentKind
 } from './legal-policy-content.js';
 
@@ -65,8 +66,8 @@ export class PrivacyService {
       material: publication?.material ?? true,
       changeSummary:
         publication?.change_summary ??
-        'Ako dozvolite lokalno pamćenje, na ovom uređaju čuvamo do pet nedavnih pretraga najduže 30 dana. Možete ih obrisati u pretrazi.',
-      effectiveAt: publication?.effective_at?.toISOString() ?? '2026-11-29T00:00:00.000Z',
+        'Dopunili smo opis analitike poseta i brzine sajta. U podešavanjima možete ponovo izabrati koje usluge želite.',
+      effectiveAt: publication?.effective_at?.toISOString() ?? '2026-12-03T00:00:00.000Z',
       ready: LEGAL_DOCUMENTS.every((document) => document.ready),
       documents: LEGAL_DOCUMENTS
     };
@@ -76,7 +77,9 @@ export class PrivacyService {
     const policy = await this.currentPolicy(organizationId);
     const document = LEGAL_DOCUMENTS.find((candidate) => candidate.kind === kind);
     if (!document) throw new ValidationFailedError('Pravni dokument nije pronađen.');
-    return { ...document, version: policy.version, policyReady: policy.ready };
+    const version =
+      kind === 'terms' || kind === 'withdrawal' ? PURCHASE_TERMS_VERSION : policy.version;
+    return { ...document, version, policyReady: policy.ready };
   }
 
   async recordConsent(input: {
