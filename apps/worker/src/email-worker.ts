@@ -250,7 +250,7 @@ export class EmailWorker {
       const rate = account.SendQuota?.MaxSendRate;
       this.sendIntervalMs =
         this.sendingMode === 'production' && rate && Number.isFinite(rate) && rate > 0
-          ? Math.ceil(1000 / Math.min(8, rate * 0.8))
+          ? Math.ceil(1000 / Math.min(20, rate * 0.9))
           : 1100;
       this.checkAccountAt = Date.now() + 60_000;
     } catch (error) {
