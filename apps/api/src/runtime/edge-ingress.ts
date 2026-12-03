@@ -26,11 +26,12 @@ export function edgeIngress(config: AppConfig): RequestHandler {
   return (request, response, next) => {
     const trusted = trustedEdge(request, config.EDGE_SHARED_SECRET);
     // Google's registered callback is on dajashop.rs and passes through Pages.
-    // Health probes and the independently authenticated Meta callback bypass the gateway.
+    // SNS authenticates email feedback with a regional signing certificate and an exact topic ARN.
     // Meta cannot supply our edge key. The exact callback verifies Meta's HMAC
     // over raw bytes (GET uses a separate secret); no other WhatsApp route bypasses the edge.
     const exempt =
       /^\/health\/(live|ready)\/?$/.test(request.path) ||
+      (request.method === 'POST' && /^\/api\/v1\/email\/ses-feedback\/?$/.test(request.path)) ||
       (['GET', 'POST'].includes(request.method) &&
         /^\/api\/v1\/whatsapp\/webhook\/?$/.test(request.path));
     if (config.EDGE_ENFORCEMENT === 'enforce' && !trusted && !exempt) {

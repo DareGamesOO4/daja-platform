@@ -1,5 +1,9 @@
 # DAJA — mapa infrastrukture i veza
 
+## AWS potvrde o mejlovima, 03.12.2026.
+
+SNS tema `dajashop-email-feedback` u regionu `eu-north-1` koristi potpisani HTTPS prijem na `/api/v1/email/ses-feedback`. Šablon pretplate i reda za neuspele isporuke je `daja-platform/infra/ses-feedback-webhook.json`. Worker čita postojeći SQS red do potvrđene obrade prve webhook poruke i pražnjenja reda. Stanje prelaza čuva tabela `ses_feedback_webhooks`.
+
 ## Dopuna: pravni tekstovi, 24.11.2026.
 
 - Izvor opštih pravnih tekstova je `daja-platform/apps/api/src/legal-policy-content.ts`,

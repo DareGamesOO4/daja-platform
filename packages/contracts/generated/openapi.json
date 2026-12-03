@@ -71,6 +71,97 @@
         "tags": ["WhatsApp"]
       }
     },
+    "/api/v1/email/ses-feedback": {
+      "post": {
+        "operationId": "SesFeedbackController_receive",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "text/plain": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "Type": {
+                    "type": "string",
+                    "enum": ["Notification", "SubscriptionConfirmation", "UnsubscribeConfirmation"]
+                  },
+                  "MessageId": {
+                    "type": "string",
+                    "format": "uuid",
+                    "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                  },
+                  "TopicArn": { "type": "string" },
+                  "Message": { "type": "string" },
+                  "Timestamp": {
+                    "type": "string",
+                    "format": "date-time",
+                    "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+                  },
+                  "Subject": { "type": "string" },
+                  "SignatureVersion": { "type": "string", "enum": ["1", "2"] },
+                  "Signature": { "type": "string", "minLength": 1, "maxLength": 2048 },
+                  "SigningCertURL": { "type": "string" },
+                  "Token": { "type": "string" },
+                  "SubscribeURL": { "type": "string" }
+                },
+                "required": [
+                  "Type",
+                  "MessageId",
+                  "TopicArn",
+                  "Message",
+                  "Timestamp",
+                  "SignatureVersion",
+                  "Signature",
+                  "SigningCertURL"
+                ]
+              }
+            },
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "Type": {
+                    "type": "string",
+                    "enum": ["Notification", "SubscriptionConfirmation", "UnsubscribeConfirmation"]
+                  },
+                  "MessageId": {
+                    "type": "string",
+                    "format": "uuid",
+                    "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                  },
+                  "TopicArn": { "type": "string" },
+                  "Message": { "type": "string" },
+                  "Timestamp": {
+                    "type": "string",
+                    "format": "date-time",
+                    "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+                  },
+                  "Subject": { "type": "string" },
+                  "SignatureVersion": { "type": "string", "enum": ["1", "2"] },
+                  "Signature": { "type": "string", "minLength": 1, "maxLength": 2048 },
+                  "SigningCertURL": { "type": "string" },
+                  "Token": { "type": "string" },
+                  "SubscribeURL": { "type": "string" }
+                },
+                "required": [
+                  "Type",
+                  "MessageId",
+                  "TopicArn",
+                  "Message",
+                  "Timestamp",
+                  "SignatureVersion",
+                  "Signature",
+                  "SigningCertURL"
+                ]
+              }
+            }
+          }
+        },
+        "responses": { "204": { "description": "" } },
+        "tags": ["SesFeedback"]
+      }
+    },
     "/api/v1/admin/media-processing/worker": {
       "get": {
         "operationId": "MediaProcessingController_worker",

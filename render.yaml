@@ -46,6 +46,8 @@ services:
         value: DajaShop <porudzbine@dajashop.rs>
       - key: SES_CONFIGURATION_SET
         value: my-first-configuration-set
+      - key: SES_FEEDBACK_TOPIC_ARN
+        value: arn:aws:sns:eu-north-1:877348951940:dajashop-email-feedback
       - key: SES_FEEDBACK_QUEUE_NAME
         value: dajashop-email-feedback
       - key: SES_REGION
@@ -114,6 +116,8 @@ services:
         value: DajaShop <porudzbine@dajashop.rs>
       - key: SES_CONFIGURATION_SET
         value: my-first-configuration-set
+      - key: SES_FEEDBACK_TOPIC_ARN
+        value: arn:aws:sns:eu-north-1:877348951940:dajashop-email-feedback
       - key: SES_FEEDBACK_QUEUE_NAME
         value: dajashop-email-feedback
       - key: SES_REGION

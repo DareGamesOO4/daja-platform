@@ -98,6 +98,10 @@ export function configureApiApp(app: INestApplication, config: AppConfig, logger
   app.use(admissionMiddleware(app.get(SharedRateStorage)));
   // Meta signs the original bytes. Parse only this exact callback as a Buffer.
   app.use('/api/v1/whatsapp/webhook', raw({ type: 'application/json', limit: '1mb' }));
+  app.use(
+    '/api/v1/email/ses-feedback',
+    json({ type: ['application/json', 'text/plain'], limit: '320kb' })
+  );
   app.use('/api/v1/admin/catalog/jobs', json({ limit: '8mb' }));
   app.use(json({ limit: '1mb' }));
   app.use(urlencoded({ extended: false, limit: '1mb' }));

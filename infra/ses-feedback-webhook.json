@@ -1,0 +1,72 @@
+{
+  "AWSTemplateFormatVersion": "2010-09-09",
+  "Description": "DajaShop signed SES feedback subscription",
+  "Resources": {
+    "FailedFeedback": {
+      "Type": "AWS::SQS::Queue",
+      "DeletionPolicy": "Retain",
+      "UpdateReplacePolicy": "Retain",
+      "Properties": {
+        "QueueName": "dajashop-ses-webhook-dlq",
+        "MessageRetentionPeriod": 1209600,
+        "SqsManagedSseEnabled": true
+      }
+    },
+    "AllowFeedbackRedrive": {
+      "Type": "AWS::SQS::QueuePolicy",
+      "Properties": {
+        "Queues": [
+          {
+            "Ref": "FailedFeedback"
+          }
+        ],
+        "PolicyDocument": {
+          "Version": "2012-10-17",
+          "Statement": [
+            {
+              "Effect": "Allow",
+              "Principal": {
+                "Service": "sns.amazonaws.com"
+              },
+              "Action": "sqs:SendMessage",
+              "Resource": {
+                "Fn::GetAtt": ["FailedFeedback", "Arn"]
+              },
+              "Condition": {
+                "ArnEquals": {
+                  "aws:SourceArn": "arn:aws:sns:eu-north-1:877348951940:dajashop-email-feedback"
+                }
+              }
+            }
+          ]
+        }
+      }
+    },
+    "SignedFeedback": {
+      "Type": "AWS::SNS::Subscription",
+      "DependsOn": "AllowFeedbackRedrive",
+      "Properties": {
+        "TopicArn": "arn:aws:sns:eu-north-1:877348951940:dajashop-email-feedback",
+        "Protocol": "https",
+        "Endpoint": "https://daja-platform-api.onrender.com/api/v1/email/ses-feedback",
+        "RawMessageDelivery": false,
+        "RedrivePolicy": {
+          "deadLetterTargetArn": {
+            "Fn::GetAtt": ["FailedFeedback", "Arn"]
+          }
+        },
+        "DeliveryPolicy": {
+          "healthyRetryPolicy": {
+            "minDelayTarget": 5,
+            "maxDelayTarget": 60,
+            "numRetries": 45,
+            "numNoDelayRetries": 2,
+            "numMinDelayRetries": 2,
+            "numMaxDelayRetries": 30,
+            "backoffFunction": "exponential"
+          }
+        }
+      }
+    }
+  }
+}

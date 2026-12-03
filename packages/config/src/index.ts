@@ -69,6 +69,12 @@ const envSchema = z.object({
   SES_ORDER_FROM_EMAIL: optionalPreparedSecret,
   SES_REPLY_TO_EMAIL: optionalPreparedSecret,
   SES_CONFIGURATION_SET: z.string().default('my-first-configuration-set'),
+  SES_FEEDBACK_TOPIC_ARN: z
+    .union([
+      z.literal(''),
+      z.string().regex(/^arn:aws:sns:[a-z0-9-]+:\d{12}:[A-Za-z0-9_-]{1,256}$/)
+    ])
+    .default('arn:aws:sns:eu-north-1:877348951940:dajashop-email-feedback'),
   SES_FEEDBACK_QUEUE_NAME: z.string().default('dajashop-email-feedback'),
   FIREBASE_EMAIL_URL: z.union([z.literal(''), z.string().url().startsWith('https://')]).default(''),
   FIREBASE_EMAIL_SECRET: optionalPreparedSecret,

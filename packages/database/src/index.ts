@@ -18,6 +18,7 @@ export * from './sync.js';
 export * from './auth.js';
 export * from './storefront.js';
 export * from './email.js';
+export * from './ses-feedback.js';
 export * from './email-wake.js';
 export * from './product-alert-dispatcher.js';
 export * from './catalog-public.js';

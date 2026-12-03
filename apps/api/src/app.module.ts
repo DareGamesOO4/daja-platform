@@ -6,6 +6,7 @@ import { MiddlewareConsumer, Module, type NestModule } from '@nestjs/common';
 import { ThrottlerModule } from '@nestjs/throttler';
 import { ApiRateGuard } from './runtime/api-rate.guard.js';
 import { SharedRateStorage } from './runtime/shared-rate-storage.js';
+import { SesFeedbackController } from './ses-feedback.controller.js';
 import { CatalogBulkController } from './catalog-bulk.controller.js';
 import { CatalogBulkService } from './catalog-bulk.service.js';
 import { CatalogDeliveryService } from './catalog-delivery.service.js';
@@ -109,6 +110,7 @@ const rateStorage = new SharedRateStorage(config);
   ],
   controllers: [
     WhatsAppController,
+    SesFeedbackController,
     MediaProcessingController,
     LocalMediaWorkerController,
     CatalogBulkController,

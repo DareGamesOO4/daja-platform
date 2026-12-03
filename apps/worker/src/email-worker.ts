@@ -1,4 +1,3 @@
-import { createHash } from 'node:crypto';
 import { GetAccountCommand, SESv2Client, SendEmailCommand } from '@aws-sdk/client-sesv2';
 import {
   SQSClient,
@@ -7,7 +6,7 @@ import {
   DeleteMessageCommand
 } from '@aws-sdk/client-sqs';
 import { orderNotificationRecipients, type AppConfig } from '@daja/config';
-import { listenForEmail, type Database, type QueuedEmail } from '@daja/database';
+import { recordSesFeedback, listenForEmail, type Database, type QueuedEmail } from '@daja/database';
 import type { Logger } from '@daja/observability';
 
 interface DeliveryRow {
@@ -38,6 +37,10 @@ export class EmailWorker {
   private timer: NodeJS.Timeout | undefined;
   private wakeAt = Infinity;
   private permitAt = 0;
+  private sendIntervalMs = 1100;
+  private ordinaryInFlight = false;
+  private feedbackDrained = false;
+  private webhookReady = false;
   private listening = false;
   private stopListener?: ReturnType<typeof listenForEmail>;
   private maintenanceTimer?: NodeJS.Timeout;
@@ -85,7 +88,6 @@ export class EmailWorker {
     }
     this.maintenanceTimer = setInterval(() => this.scheduleMaintenance(), 60_000).unref();
     this.scheduleMaintenance();
-    this.scheduleFeedback();
     this.logger.info('Email delivery and SES feedback worker started');
   }
 
@@ -158,11 +160,22 @@ export class EmailWorker {
   }
 
   private scheduleFeedback(): void {
-    if (this.stopping || !this.isConfigured() || !this.config.SES_FEEDBACK_QUEUE_NAME) return;
+    if (
+      this.stopping ||
+      this.feedbackDrained ||
+      this.feedbackTask ||
+      this.feedbackTimer ||
+      !this.isConfigured() ||
+      !this.config.SES_FEEDBACK_QUEUE_NAME
+    )
+      return;
     this.feedbackTask = this.readFeedback().then((delay) => {
       this.feedbackTask = undefined;
-      if (!this.stopping)
-        this.feedbackTimer = setTimeout(() => this.scheduleFeedback(), delay).unref();
+      if (!this.stopping && !this.feedbackDrained)
+        this.feedbackTimer = setTimeout(() => {
+          this.feedbackTimer = undefined;
+          this.scheduleFeedback();
+        }, delay).unref();
     });
   }
 
@@ -234,6 +247,11 @@ export class EmailWorker {
           : account.ProductionAccessEnabled === true
             ? 'production'
             : 'sandbox';
+      const rate = account.SendQuota?.MaxSendRate;
+      this.sendIntervalMs =
+        this.sendingMode === 'production' && rate && Number.isFinite(rate) && rate > 0
+          ? Math.ceil(1000 / Math.min(8, rate * 0.8))
+          : 1100;
       this.checkAccountAt = Date.now() + 60_000;
     } catch (error) {
       this.sendingMode = 'disabled';
@@ -268,6 +286,38 @@ export class EmailWorker {
   }
 
   private async maintain(): Promise<void> {
+    const backlog = await this.database.pool.query<{
+      webhook_ready: boolean;
+      sqs_drained: boolean;
+      pending: number;
+      oldest_seconds: number;
+      oldest_security_seconds: number;
+    }>(
+      `SELECT
+          EXISTS(SELECT 1 FROM ses_feedback_webhooks WHERE topic_arn=$1 AND subscribed
+            AND active_since < now() - interval '2 minutes') AS webhook_ready,
+          EXISTS(SELECT 1 FROM ses_feedback_webhooks WHERE topic_arn=$1 AND subscribed
+            AND sqs_drained_at IS NOT NULL) AS sqs_drained,
+          count(*)::int AS pending, COALESCE(EXTRACT(epoch FROM now() - min(created_at)), 0)::int AS oldest_seconds,
+          COALESCE(EXTRACT(epoch FROM now() - min(created_at) FILTER (WHERE priority = 0)), 0)::int AS oldest_security_seconds
+          FROM email_deliveries WHERE status IN ('pending','sending')`,
+      [
+        this.config.SES_FEEDBACK_TOPIC_ARN.split(':')[3] === this.config.SES_REGION
+          ? this.config.SES_FEEDBACK_TOPIC_ARN
+          : ''
+      ]
+    );
+    const health = backlog.rows[0];
+    this.webhookReady = health?.webhook_ready === true;
+    this.feedbackDrained = health?.sqs_drained === true;
+    this.scheduleFeedback();
+    if (health?.pending) this.wakeDispatch();
+    if (health && (health.oldest_seconds > 900 || health.oldest_security_seconds > 60)) {
+      this.logger.warn(
+        { ...health, senderConfigured: this.isConfigured() || this.hasFirebaseFallback() },
+        'Email queue requires operator attention'
+      );
+    }
     await this.database.pool.query(`UPDATE email_deliveries d SET status = 'expired',
           last_error = 'Link already used, superseded, or too close to expiry'
           WHERE (d.status IN ('pending','failed') OR (d.status = 'sending' AND d.locked_until < now()))
@@ -306,27 +356,11 @@ export class EmailWorker {
       [
         this.config.SES_REGION,
         this.isConfigured() || this.hasFirebaseFallback(),
-        Boolean(this.isConfigured() && this.config.SES_FEEDBACK_QUEUE_NAME),
+        Boolean(this.webhookReady || (this.isConfigured() && this.config.SES_FEEDBACK_QUEUE_NAME)),
         Boolean(this.config.PRIVACY_TOKEN_SECRET || this.config.JWT_ACCESS_SECRET),
         this.feedbackCheckedAt
       ]
     );
-    const backlog = await this.database.pool.query<{
-      pending: number;
-      oldest_seconds: number;
-      oldest_security_seconds: number;
-    }>(`SELECT
-          count(*)::int AS pending, COALESCE(EXTRACT(epoch FROM now() - min(created_at)), 0)::int AS oldest_seconds,
-          COALESCE(EXTRACT(epoch FROM now() - min(created_at) FILTER (WHERE priority = 0)), 0)::int AS oldest_security_seconds
-          FROM email_deliveries WHERE status IN ('pending','sending')`);
-    const health = backlog.rows[0];
-    if (health?.pending) this.wakeDispatch();
-    if (health && (health.oldest_seconds > 900 || health.oldest_security_seconds > 60)) {
-      this.logger.warn(
-        { ...health, senderConfigured: this.isConfigured() || this.hasFirebaseFallback() },
-        'Email queue requires operator attention'
-      );
-    }
     await this.database.pool.query(
       `DELETE FROM product_alert_confirmations WHERE expires_at < now() - interval '1 day'`
     );
@@ -343,14 +377,17 @@ export class EmailWorker {
   }
 
   private async dispatch(): Promise<void> {
-    // A slow delivery can occupy the first slot; the second is reserved for login codes.
-    if (this.deliveries.size >= 2) return;
+    // Allow slow network requests to overlap. Keep at most one ordinary send in flight per worker.
+    if (this.deliveries.size >= 8) return;
     const fallback = this.hasFirebaseFallback();
     if (this.stopping || (!this.isConfigured() && !fallback)) return;
     const mode = await this.modeForDispatch(fallback);
     if (this.stopping) return;
     if (mode === 'disabled' && !fallback) {
-      this.wakeDispatch(Math.max(0, this.checkAccountAt - Date.now()));
+      const pending = await this.database.pool.query(
+        "SELECT 1 FROM email_deliveries WHERE status='pending' AND expires_at > now() LIMIT 1"
+      );
+      if (pending.rowCount) this.wakeDispatch(Math.max(0, this.checkAccountAt - Date.now()));
       return;
     }
     const claimed = await this.database.pool.query<{
@@ -359,7 +396,7 @@ export class EmailWorker {
       next_delay_ms: number | null;
     }>(
       `WITH candidate AS (
-        SELECT queued.id, queued.ses_timeout_at IS NOT NULL OR (queued.payload->>'firebaseFallback' = 'true') IS TRUE OR NOT
+        SELECT queued.id, queued.tag IS NOT DISTINCT FROM 'customer-login-code' AS login, queued.ses_timeout_at IS NOT NULL OR (queued.payload->>'firebaseFallback' = 'true') IS TRUE OR NOT
           ($1::text = 'production' OR ($1 = 'sandbox' AND queued.tag IN ('new-order-notification', 'studio-health-alert')
             AND lower(queued.recipient) = ANY($2::text[]))) AS firebase_fallback
         FROM email_deliveries queued
@@ -378,12 +415,17 @@ export class EmailWorker {
             SELECT 1 FROM newsletter_subscribers s WHERE s.id::text = queued.payload->>'newsletterSubscriberId' AND s.active))
           AND (queued.payload->>'productAlertSubscriptionId' IS NULL OR EXISTS (
             SELECT 1 FROM product_alert_subscriptions s WHERE s.id::text = queued.payload->>'productAlertSubscriptionId' AND s.revoked_at IS NULL))
-        ORDER BY priority, (queued.tag IS NOT DISTINCT FROM 'customer-login-code') DESC, created_at
+        ORDER BY (queued.tag IS DISTINCT FROM 'customer-login-code' AND created_at < now() - interval '5 seconds'
+          AND COALESCE((SELECT consecutive_logins FROM email_sender_limits WHERE region=$5),0) >= 7) DESC,
+          priority, (queued.tag IS NOT DISTINCT FROM 'customer-login-code') DESC, created_at, queued.id
         FOR UPDATE OF queued SKIP LOCKED LIMIT 1
       ), permit AS (
-        INSERT INTO email_sender_limits (region, next_attempt_at)
-        SELECT $5, clock_timestamp() + interval '1100 milliseconds' FROM candidate
-        ON CONFLICT (region) DO UPDATE SET next_attempt_at = clock_timestamp() + interval '1100 milliseconds'
+        INSERT INTO email_sender_limits (region, next_attempt_at, consecutive_logins)
+        SELECT $5, clock_timestamp() + (CASE WHEN firebase_fallback THEN 1100 ELSE $7::integer END) * interval '1 millisecond',
+          login::int FROM candidate
+        ON CONFLICT (region) DO UPDATE SET next_attempt_at = clock_timestamp() +
+          (SELECT CASE WHEN firebase_fallback THEN 1100 ELSE $7::integer END FROM candidate) * interval '1 millisecond',
+          consecutive_logins = CASE WHEN excluded.consecutive_logins=1 THEN least(7,email_sender_limits.consecutive_logins+1) ELSE 0 END
           WHERE email_sender_limits.next_attempt_at <= clock_timestamp() RETURNING region
       ), claimed AS (
         UPDATE email_deliveries d SET status = 'sending', attempts = attempts + 1,
@@ -405,24 +447,30 @@ export class EmailWorker {
         fallback,
         firebaseEmailTags,
         this.config.SES_REGION,
-        this.deliveries.size > 0
+        this.ordinaryInFlight,
+        this.sendIntervalMs
       ]
     );
     const result = claimed.rows[0];
     if (!result) return;
     if (result.has_candidate) {
-      this.permitAt = Date.now() + 1100;
-      this.wakeDispatch(1100);
+      const interval =
+        result.delivery?.firebase_fallback || mode !== 'production' ? 1100 : this.sendIntervalMs;
+      this.permitAt = Date.now() + interval;
+      this.wakeDispatch(interval);
     } else if (result.next_delay_ms !== null) {
       this.wakeDispatch(result.next_delay_ms);
     }
     if (result.delivery) {
+      const ordinary = result.delivery.payload.tag !== 'customer-login-code';
+      if (ordinary) this.ordinaryInFlight = true;
       const send = this.deliver(result.delivery)
         .catch((err: unknown) => {
           this.logger.error({ err }, 'Email delivery failed; the queue retains its lease');
         })
         .finally(() => {
           this.deliveries.delete(send);
+          if (ordinary) this.ordinaryInFlight = false;
           this.wakeDispatch();
         });
       this.deliveries.add(send);
@@ -661,75 +709,7 @@ export class EmailWorker {
         if (this.stopping) break;
         if (!message.Body || !message.ReceiptHandle || !message.MessageId) continue;
         try {
-          const event = parseSesFeedback(message.Body);
-          const kind = event.kind;
-          const recipients = event.suppressedRecipients;
-          const fingerprint = 'ses:' + createHash('sha256').update(message.Body).digest('hex');
-          const client = await this.database.pool.connect();
-          try {
-            await client.query('BEGIN');
-            const inserted = await client.query(
-              `INSERT INTO email_feedback_events (event_id, event_type, ses_message_id)
-              SELECT $1,$2,$3 WHERE NOT EXISTS (SELECT 1 FROM email_feedback_events WHERE event_id = $4)
-              ON CONFLICT DO NOTHING RETURNING event_id`,
-              [fingerprint, kind, event.messageId, message.MessageId]
-            );
-            if (inserted.rowCount) {
-              if (event.deliveryId && ['Send', 'Delivery', 'DeliveryDelay'].includes(kind)) {
-                await client.query(
-                  `WITH previous AS (
-                    SELECT id, (payload->>'policyDeliveryId')::uuid AS policy_id FROM email_deliveries
-                    WHERE id = $1 AND attempts > 0 AND status IN ('pending', 'sending', 'sent') FOR UPDATE
-                  ), accepted AS (
-                    UPDATE email_deliveries d SET status = 'sent', sent_at = COALESCE(sent_at, now()),
-                      ses_message_id = COALESCE(ses_message_id, $2),
-                      ses_delivered_at = CASE WHEN $3 = 'Delivery' THEN COALESCE(ses_delivered_at, now()) ELSE ses_delivered_at END,
-                      locked_until = NULL, last_error = NULL, payload = '{}'::jsonb
-                    FROM previous WHERE d.id = previous.id RETURNING previous.policy_id
-                  ) UPDATE policy_notification_deliveries SET status = 'sent', sent_at = COALESCE(sent_at, now()), last_error = NULL
-                  WHERE id = (SELECT policy_id FROM accepted)`,
-                  [event.deliveryId, event.messageId, kind]
-                );
-              }
-              for (const recipient of recipients ?? []) {
-                const email = recipient;
-                await client.query(
-                  `INSERT INTO email_suppressions (email, reason) VALUES ($1,$2)
-                  ON CONFLICT (email) DO UPDATE SET reason = EXCLUDED.reason`,
-                  [email, kind === 'Complaint' ? 'COMPLAINT' : 'BOUNCE']
-                );
-                const emailHash = createHash('sha256').update(email).digest('hex');
-                await client.query(
-                  `WITH revoked AS (
-                  UPDATE newsletter_subscribers SET active = false, revoked_at = now(),
-                    confirmation_token_hash = NULL, confirmation_expires_at = NULL, last_confirmation_hash = NULL,
-                    signup_first_name = NULL, signup_last_name = NULL, signup_browser_hash = NULL, signup_customer_id = NULL, updated_at = now()
-                  WHERE normalized_email = $1 AND (active OR confirmation_token_hash IS NOT NULL)
-                  RETURNING id, organization_id
-                ) INSERT INTO marketing_consent_events (organization_id, subject_email_hash,
-                    newsletter_subscriber_id, purpose, action, source, retain_until)
-                  SELECT organization_id, $2, id, 'newsletter', 'revoked', 'ses_feedback', now() + interval '3 years' FROM revoked`,
-                  [email, emailHash]
-                );
-                await client.query(
-                  `WITH revoked AS (
-                  UPDATE product_alert_subscriptions SET active = false, revoked_at = now(), updated_at = now()
-                  WHERE lower(email) = $1 AND revoked_at IS NULL RETURNING id, organization_id, customer_id
-                ) INSERT INTO marketing_consent_events (organization_id, subject_email_hash, customer_id,
-                    product_alert_subscription_id, purpose, action, source, retain_until)
-                  SELECT organization_id, $2, customer_id, id, 'product_alert', 'revoked', 'ses_feedback',
-                    now() + interval '3 years' FROM revoked`,
-                  [email, emailHash]
-                );
-              }
-            }
-            await client.query('COMMIT');
-          } catch (error) {
-            await client.query('ROLLBACK');
-            throw error;
-          } finally {
-            client.release();
-          }
+          await recordSesFeedback(this.database.pool, message.Body, message.MessageId);
           await this.sqs.send(
             new DeleteMessageCommand({
               QueueUrl: this.queueUrl,
@@ -756,6 +736,14 @@ export class EmailWorker {
           );
         }
       }
+      if (this.webhookReady && !messages.Messages?.length) {
+        const drained = await this.database.pool.query(
+          `UPDATE ses_feedback_webhooks SET sqs_drained_at=COALESCE(sqs_drained_at,now())
+          WHERE topic_arn=$1 AND subscribed AND active_since < now() - interval '2 minutes'`,
+          [this.config.SES_FEEDBACK_TOPIC_ARN]
+        );
+        this.feedbackDrained = Boolean(drained.rowCount);
+      }
       this.feedbackCheckedAt = new Date();
       return 0;
     } catch (error) {
@@ -763,91 +751,4 @@ export class EmailWorker {
       return 5000;
     }
   }
-}
-
-interface SesFeedback {
-  kind: string;
-  messageId: string;
-  suppressedRecipients: string[];
-  deliveryId?: string;
-}
-
-function parseSesFeedback(body: string): SesFeedback {
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(body);
-  } catch {
-    throw new Error('Invalid SES JSON');
-  }
-  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed))
-    throw new Error('Invalid SES event');
-  const event = parsed as {
-    eventType?: unknown;
-    notificationType?: unknown;
-    mail?: { messageId?: unknown; tags?: Record<string, unknown> };
-    bounce?: { bounceType?: unknown; bouncedRecipients?: unknown };
-    complaint?: { complainedRecipients?: unknown };
-  };
-  const kind = event.notificationType || event.eventType;
-  if (
-    typeof kind !== 'string' ||
-    ![
-      'Bounce',
-      'Complaint',
-      'Delivery',
-      'DeliveryDelay',
-      'Reject',
-      'Rendering Failure',
-      'RenderingFailure',
-      'Send',
-      'Open',
-      'Click',
-      'Subscription'
-    ].includes(kind) ||
-    typeof event.mail?.messageId !== 'string' ||
-    !event.mail.messageId.trim()
-  ) {
-    throw new Error('Invalid SES feedback envelope');
-  }
-  if (
-    kind === 'Bounce' &&
-    !['Permanent', 'Transient', 'Undetermined'].includes(String(event.bounce?.bounceType))
-  ) {
-    throw new Error('Invalid SES bounce type');
-  }
-  const affected =
-    kind === 'Complaint'
-      ? event.complaint?.complainedRecipients
-      : kind === 'Bounce'
-        ? event.bounce?.bouncedRecipients
-        : [];
-  if (!Array.isArray(affected) || (['Bounce', 'Complaint'].includes(kind) && !affected.length)) {
-    throw new Error('Invalid SES feedback recipients');
-  }
-  const recipients = affected.map((value: unknown) => {
-    const address =
-      value && typeof value === 'object'
-        ? (value as { emailAddress?: unknown }).emailAddress
-        : null;
-    if (typeof address !== 'string' || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(address.trim())) {
-      throw new Error('Invalid SES feedback address');
-    }
-    return address.trim().toLowerCase();
-  });
-  const deliveryTags = event.mail.tags?.daja_delivery_id;
-  const deliveryId =
-    Array.isArray(deliveryTags) &&
-    typeof deliveryTags[0] === 'string' &&
-    /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(deliveryTags[0])
-      ? deliveryTags[0]
-      : undefined;
-  return {
-    kind,
-    messageId: event.mail.messageId,
-    ...(deliveryId ? { deliveryId } : {}),
-    suppressedRecipients:
-      kind === 'Complaint' || (kind === 'Bounce' && event.bounce?.bounceType === 'Permanent')
-        ? [...new Set(recipients)]
-        : []
-  };
 }

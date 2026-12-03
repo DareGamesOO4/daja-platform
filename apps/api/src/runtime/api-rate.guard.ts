@@ -14,10 +14,18 @@ export class ApiRateGuard extends ThrottlerGuard {
     const path = request.path.replace(/^\/api\/v1/, '');
     const network = clientNetwork(request.ip ?? request.socket.remoteAddress ?? 'unknown');
     const storage = this.storageService as SharedRateStorage;
-    if (/^\/public\/catalog(?:\/|$)/.test(path)) {
-      const bucket = await storage.tokenBucket(`public-catalog:${network}`, 200, 30);
-      response.setHeader('X-RateLimit-Limit', '200');
-      response.setHeader('X-RateLimit-Burst', '30');
+    const catalog = /^\/public\/catalog(?:\/|$)/.test(path);
+    const login =
+      request.method === 'POST'
+        ? /^\/customer-auth\/email-code\/(request|verify)\/?$/.exec(path)
+        : null;
+    if (catalog || login) {
+      const perMinute = catalog ? 200 : props.limit;
+      const capacity = catalog ? 30 : 20;
+      const group = login ? 'login-code-' + login[1] : 'public-catalog';
+      const bucket = await storage.tokenBucket(`${group}:${network}`, perMinute, capacity);
+      response.setHeader('X-RateLimit-Limit', perMinute);
+      response.setHeader('X-RateLimit-Burst', capacity);
       response.setHeader('X-RateLimit-Remaining', bucket.remaining);
       response.setHeader('X-RateLimit-Reset', bucket.resetSeconds);
       if (!bucket.allowed) {
