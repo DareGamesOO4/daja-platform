@@ -193,6 +193,15 @@ export class RealtimeGateway {
   }
 
   private async authenticateConnection(socket: Socket): Promise<void> {
+    // Public subscriptions stay in the storefront room even if the browser also has a session.
+    if (socket.handshake.auth.publicCatalog === true) {
+      const org = this.config.PUBLIC_ORGANIZATION_ID;
+      if (!org) return deny(socket);
+      socket.data.publicCatalog = true;
+      await socket.join(publicCatalogRoom(org));
+      socket.emit('catalog.ready', { live: catalogListingListeners.has(org) });
+      return;
+    }
     const token = browserRequest(socket.request)
       ? socket.handshake.auth.sessionKind === 'staff'
         ? browserStaffToken(socket.request.headers.cookie, this.config)
@@ -272,15 +281,6 @@ export class RealtimeGateway {
           return;
         }
       }
-    }
-
-    // The storefront catalog is public, so visitors without an account may
-    // subscribe only to its safe product-change channel. They are deliberately
-    // put in a separate room and can never receive staff/order events.
-    if (socket.handshake.auth.publicCatalog === true && this.config.PUBLIC_ORGANIZATION_ID) {
-      socket.data.publicCatalog = true;
-      void socket.join(publicCatalogRoom(this.config.PUBLIC_ORGANIZATION_ID));
-      return;
     }
 
     if (

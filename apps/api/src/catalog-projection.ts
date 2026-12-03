@@ -10,7 +10,7 @@ import { compactCatalogCard, productsSnapshot, type Product } from './catalog-pr
 
 type Detail = Record<string, unknown>;
 type Card = ReturnType<typeof compactCatalogCard>;
-import { catalogChangeKey } from './public-catalog-cache.js';
+import { catalogChangeKey, catalogEntry } from './public-catalog-cache.js';
 import type { CatalogGeneration } from './catalog-generation.js';
 export { catalogGeneration, type CatalogGeneration } from './catalog-generation.js';
 const batchSize = 16;
@@ -169,6 +169,21 @@ export async function projectedDetail(
   };
 }
 
+export async function projectedProductEntry(
+  pool: Pool,
+  g: CatalogGeneration,
+  slug: string,
+  variant?: string
+) {
+  const [product, group] = await Promise.all([
+    projectedDetail(pool, g, slug, variant),
+    projectedGroup(pool, g, slug, true)
+  ]);
+  return product
+    ? catalogEntry({ ...product, variantGroup: group ?? { items: [], groupId: null } }, Date.now())
+    : null;
+}
+
 // A move or deletion can affect both the previous and current department.
 function workInDepartment(param: string) {
   return `(${param}::text IS NULL OR EXISTS (SELECT 1 FROM public_catalog_records prior
@@ -179,18 +194,44 @@ function workInDepartment(param: string) {
 export async function projectionStatus(pool: Pool, org: string, department?: string) {
   const { rows } = await pool.query<{
     active: string | null;
-    building: string | null;
     settings: string;
     pending: boolean;
     plan_settings: Record<string, string>;
-    dirty_lists: boolean;
-    rebuild_due: boolean;
   }>(
     `
-    SELECT active,building,settings,plan_settings,EXISTS(SELECT 1 FROM public_catalog_list_state l WHERE l.organization_id=s.organization_id AND l.generation=s.active AND l.dirty AND (l.lease_until IS NULL OR l.lease_until<=now())) AS dirty_lists,completed_day IS DISTINCT FROM ((now() AT TIME ZONE 'Europe/Belgrade')-interval '5 hours')::date AS rebuild_due,EXISTS(SELECT 1 FROM public_catalog_work w
+    SELECT active,settings,plan_settings,EXISTS(SELECT 1 FROM public_catalog_work w
       WHERE w.organization_id=s.organization_id AND w.generation=s.active AND w.due_at<=now() AND ${workInDepartment('$2')}) AS pending
     FROM public_catalog_store s WHERE organization_id=$1`,
     [org, department ?? null]
+  );
+  return rows[0];
+}
+
+export async function projectionSchedule(pool: Pool, org: string) {
+  const { rows } = await pool.query<{
+    active: string | null;
+    building: string | null;
+    settings: string;
+    plan_settings: Record<string, string>;
+    pending: boolean;
+    dirty_lists: boolean;
+    rebuild_due: boolean;
+    delay_ms: number;
+  }>(
+    `SELECT s.active,s.building,s.settings,s.plan_settings,
+      coalesce(work_at<=now(),false) AS pending,coalesce(list_at<=now(),false) AS dirty_lists,
+      completed_day IS DISTINCT FROM shop_day AS rebuild_due,
+      ceil(extract(epoch FROM least(CASE WHEN work_at>now() THEN work_at END,
+        CASE WHEN list_at>now() THEN list_at END,
+        ((shop_day+1)+time '05:00') AT TIME ZONE 'Europe/Belgrade')-now())*1000)::float8 AS delay_ms
+    FROM public_catalog_store s
+    CROSS JOIN LATERAL (SELECT min(due_at) AS work_at FROM public_catalog_work
+      WHERE organization_id=s.organization_id AND generation=s.active) w
+    CROSS JOIN LATERAL (SELECT min(coalesce(lease_until,now())) AS list_at FROM public_catalog_list_state
+      WHERE organization_id=s.organization_id AND generation=s.active AND dirty) l
+    CROSS JOIN (SELECT ((now() AT TIME ZONE 'Europe/Belgrade')-interval '5 hours')::date AS shop_day) d
+    WHERE s.organization_id=$1`,
+    [org]
   );
   return rows[0];
 }
@@ -363,7 +404,8 @@ export async function applyProjectionBatch(
   pool: Pool,
   org: string,
   gen: string,
-  department?: string
+  department?: string,
+  onApplied?: (count: number, oldestDueAt: Date) => void
 ) {
   const client = await pool.connect();
   try {
@@ -379,8 +421,8 @@ export async function applyProjectionBatch(
       await client.query('COMMIT');
       return 0;
     }
-    const jobs = await client.query<{ product_id: string }>(
-      `SELECT w.product_id FROM public_catalog_work w
+    const jobs = await client.query<{ product_id: string; due_at: Date }>(
+      `SELECT w.product_id,w.due_at FROM public_catalog_work w
       WHERE w.organization_id=$1 AND w.generation=$2 AND w.due_at<=now() AND ${workInDepartment('$4')}
       ORDER BY w.product_id LIMIT $3 FOR UPDATE OF w`,
       [org, gen, batchSize, department ?? null]
@@ -388,6 +430,8 @@ export async function applyProjectionBatch(
     const ids = jobs.rows.map((job) => job.product_id);
     if (ids.length) await prepareRecords(client, org, gen, ids, valid.rows[0]!.live);
     await client.query('COMMIT');
+    if (valid.rows[0]!.live && jobs.rows.length && onApplied)
+      onApplied(ids.length, new Date(Math.min(...jobs.rows.map((row) => row.due_at.getTime()))));
     return ids.length;
   } catch (e) {
     await client.query('ROLLBACK');
@@ -443,6 +487,7 @@ export async function maintainProjection(pool: Pool, org: string) {
       );
       if (swap.rowCount) {
         state.building = null;
+        await client.query("SELECT pg_notify('public_catalog_changed',$1)", [org]);
       }
     }
     await client.query('COMMIT');

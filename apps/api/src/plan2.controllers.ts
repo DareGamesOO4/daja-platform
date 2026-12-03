@@ -1,11 +1,12 @@
 import { supplierPanelVersions } from './supplier-wake.js';
 import { ApiQuery } from '@nestjs/swagger';
 import { CatalogProjectionService } from './catalog-projection.service.js';
+import { batchCatalogReads } from './catalog-read-batch.js';
 import {
   catalogGeneration,
   projectedGroup,
   projectedRelated,
-  projectedDetail,
+  projectedProductEntry,
   projectedProducts
 } from './catalog-projection.js';
 import { contractBody } from './runtime/api-contract.js';
@@ -423,6 +424,8 @@ function merchantCondition(value: unknown): string {
 
 @Controller('public/catalog')
 export class PublicCatalogController {
+  private readonly productReads =
+    batchCatalogReads<Awaited<ReturnType<typeof projectedProductEntry>>>();
   constructor(
     @Inject(CONFIG) private readonly config: AppConfig,
     @Inject(DATABASE) private readonly database: Database,
@@ -911,11 +914,11 @@ export class PublicCatalogController {
     if (generation) {
       const projectedAt = performance.now();
       const selected = variant ? parseWithSchema(uuidSchema, variant) : undefined;
-      const [product, group] = await Promise.all([
-        projectedDetail(this.database.pool, generation, normalizedSlug, selected),
-        projectedGroup(this.database.pool, generation, normalizedSlug, true)
-      ]);
-      if (!product) {
+      const entry = await this.productReads(
+        JSON.stringify([generation.org, generation.id, normalizedSlug, selected]),
+        () => projectedProductEntry(this.database.pool, generation, normalizedSlug, selected)
+      );
+      if (!entry) {
         if (!selected) {
           const redirect = await repository.getPublicProductRedirect(ctx, normalizedSlug);
           if (redirect) return { redirectTo: '/product/' + encodeURIComponent(redirect) };
@@ -923,10 +926,6 @@ export class PublicCatalogController {
         }
         throw new NotFoundException('Product not found');
       }
-      const entry = catalogEntry(
-        { ...product, variantGroup: group ?? { items: [], groupId: null } },
-        Date.now()
-      );
       return replyCatalog(request, response, entry, 'projection', projectedAt);
     }
     const loadGroup = async () => {

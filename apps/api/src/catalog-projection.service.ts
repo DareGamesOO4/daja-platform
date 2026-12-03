@@ -18,73 +18,156 @@ import {
   applyProjectionBatch,
   catalogGeneration,
   maintainProjection,
+  projectionSchedule,
   projectionStatus
 } from './catalog-projection.js';
 import { apiUnderLoad } from './runtime/abuse-protection.js';
+import { batchCatalogReads } from './catalog-read-batch.js';
+import { PublicBrandCacheService } from './public-brand-cache.service.js';
 
 @Injectable()
-export class CatalogProjectionService implements OnModuleInit, OnModuleDestroy, NestInterceptor {
+export class CatalogProjectionUpdates implements OnModuleInit, OnModuleDestroy {
   private timer?: NodeJS.Timeout;
+  private scheduledAt = Infinity;
+  private running: Promise<void> | undefined;
+  private maintenance: Promise<void> | undefined;
+  private stopWatching?: () => void;
   private stopped = false;
   private draining = new Map<string, Promise<void>>();
+  private readonly readBatch = batchCatalogReads<Awaited<ReturnType<typeof projectionStatus>>>();
+  private reportAt = Date.now() + 60_000;
+  private counts = {
+    backgroundReads: 0,
+    idleReads: 0,
+    visitorReads: 0,
+    projectedProducts: 0,
+    maxDueToCommitMs: 0
+  };
   constructor(
     @Inject(CONFIG) private readonly config: AppConfig,
     @Inject(DATABASE) private readonly db: Database,
     @Inject(REDIS) private readonly redis: RedisConnection,
+    @Inject(PublicBrandCacheService) private readonly changes: PublicBrandCacheService,
     @Inject(LOGGER) private readonly logger: Logger
   ) {}
   onModuleInit() {
-    if (this.config.PUBLIC_ORGANIZATION_ID) this.schedule(0);
+    if (!this.config.PUBLIC_ORGANIZATION_ID) return;
+    this.stopWatching = this.changes.watchProjection(() => this.schedule(0));
+    this.schedule(0);
   }
-  onModuleDestroy() {
+  async onModuleDestroy() {
     this.stopped = true;
+    this.stopWatching?.();
     clearTimeout(this.timer);
+    await this.running;
+    await this.maintenance;
   }
   private schedule(delay: number) {
-    if (!this.stopped) this.timer = setTimeout(() => void this.tick(), delay).unref();
+    const at = Date.now() + Math.max(0, delay);
+    if (this.stopped || at >= this.scheduledAt) return;
+    this.scheduledAt = at;
+    if (!this.running) this.arm();
+  }
+  private arm() {
+    if (this.stopped || !Number.isFinite(this.scheduledAt)) return;
+    clearTimeout(this.timer);
+    this.timer = setTimeout(
+      () => {
+        this.scheduledAt = Infinity;
+        this.running = this.tick().finally(() => {
+          this.running = undefined;
+          this.arm();
+        });
+      },
+      Math.max(0, this.scheduledAt - Date.now())
+    ).unref();
   }
   private async tick() {
     const org = this.config.PUBLIC_ORGANIZATION_ID;
-    let delay = 1000;
+    let delay = this.changes.notificationsConnected ? 60_000 : 2000;
     try {
-      const status = await projectionStatus(this.db.pool, org);
-      if (status?.active && status.pending) await this.drain(org, status.active);
-      if (status?.active && status.dirty_lists && !apiUnderLoad())
-        await warmPublicLists(this.db.pool, {
-          org,
-          id: status.active,
-          settings: status.settings,
-          planSettings: status.plan_settings,
-          redis: this.redis
-        });
-      const build =
-        status?.building || status?.rebuild_due
-          ? await maintainProjection(this.db.pool, org)
-          : null;
-      if (build && !apiUnderLoad()) {
-        const count = await applyProjectionBatch(this.db.pool, org, build);
-        if (!count && status)
-          await warmPublicLists(this.db.pool, {
-            org,
-            id: build,
-            settings: status.settings,
-            planSettings: status.plan_settings,
-            redis: this.redis
-          });
-        delay = count ? 100 : 250;
+      this.counts.backgroundReads++;
+      const status = await projectionSchedule(this.db.pool, org);
+      if (!status) return;
+      this.changes.setProjectionActive(Boolean(status.active));
+      if (status.delay_ms > 0) delay = Math.min(delay, status.delay_ms);
+      if (!status.pending && !status.dirty_lists && !status.building && !status.rebuild_due)
+        this.counts.idleReads++;
+      if (status.active && status.pending) {
+        await this.drain(org, status.active);
+        delay = 0;
+      }
+      if (
+        !this.maintenance &&
+        !this.stopped &&
+        (status.dirty_lists || status.building || status.rebuild_due)
+      ) {
+        if (apiUnderLoad()) delay = Math.min(delay, 1000);
+        else {
+          // List warming and the daily build must not block the next live product wake.
+          this.maintenance = this.maintain(org, status)
+            .then((next) => this.schedule(next))
+            .catch((err: unknown) => {
+              this.logger.warn({ err }, 'Catalog maintenance deferred');
+              this.schedule(5000);
+            })
+            .finally(() => {
+              this.maintenance = undefined;
+            });
+        }
       }
     } catch (err) {
       this.logger.warn({ err }, 'Catalog projection update deferred');
       delay = 5000;
     } finally {
+      if (Date.now() >= this.reportAt) {
+        this.logger.info({ ...this.counts }, 'Public catalog projection activity');
+        this.counts = {
+          backgroundReads: 0,
+          idleReads: 0,
+          visitorReads: 0,
+          projectedProducts: 0,
+          maxDueToCommitMs: 0
+        };
+        this.reportAt = Date.now() + 60_000;
+      }
       this.schedule(delay);
     }
+  }
+  private async maintain(
+    org: string,
+    state: NonNullable<Awaited<ReturnType<typeof projectionSchedule>>>
+  ) {
+    const warm = (id: string) =>
+      warmPublicLists(this.db.pool, {
+        org,
+        id,
+        settings: state.settings,
+        planSettings: state.plan_settings,
+        redis: this.redis
+      });
+    if (state.active && state.dirty_lists) await warm(state.active);
+    if (state.building || state.rebuild_due) {
+      const build = await maintainProjection(this.db.pool, org);
+      if (build && !apiUnderLoad()) {
+        if (await applyProjectionBatch(this.db.pool, org, build)) return 100;
+        await warm(build);
+      }
+      return 250;
+    }
+    return 100;
   }
   private drain(org: string, id: string, department?: string) {
     const key = [org, id, department].join(':');
     const existing = this.draining.get(key);
     if (existing) return existing;
-    const work = applyProjectionBatch(this.db.pool, org, id, department)
+    const work = applyProjectionBatch(this.db.pool, org, id, department, (count, due) => {
+      this.counts.projectedProducts += count;
+      this.counts.maxDueToCommitMs = Math.max(
+        this.counts.maxDueToCommitMs,
+        Date.now() - due.getTime()
+      );
+    })
       .then((count) => {
         if (count)
           this.logger.debug(
@@ -96,47 +179,56 @@ export class CatalogProjectionService implements OnModuleInit, OnModuleDestroy, 
     this.draining.set(key, work);
     return work;
   }
+  async generation(department?: string) {
+    const org = this.config.PUBLIC_ORGANIZATION_ID;
+    if (!org) return;
+    const status = () =>
+      this.readBatch(JSON.stringify([org, department]), () => {
+        this.counts.visitorReads++;
+        return projectionStatus(this.db.pool, org, department);
+      });
+    let state;
+    try {
+      state = await status();
+    } catch (err) {
+      if ((err as { code?: string }).code === '42P01') return;
+      throw err;
+    }
+    while (state?.active && state.pending) {
+      await this.drain(org, state.active, department);
+      state = await status();
+    }
+    if (state?.active)
+      return {
+        org,
+        id: state.active,
+        settings: state.settings,
+        planSettings: state.plan_settings,
+        redis: this.redis
+      };
+  }
+}
+
+@Injectable()
+export class CatalogProjectionService implements NestInterceptor {
+  constructor(
+    @Inject(CatalogProjectionUpdates) private readonly updates: CatalogProjectionUpdates
+  ) {}
   intercept(context: ExecutionContext, next: CallHandler<unknown>) {
     return defer(async () => {
-      const org = this.config.PUBLIC_ORGANIZATION_ID;
-      if (org) {
-        const handler = context.getHandler().name;
-        const request = context.switchToHttp().getRequest<Request>();
-        const rawDepartment =
-          handler === 'catalogPage'
-            ? (request.query.department ?? 'satovi')
-            : handler === 'published'
-              ? request.params.department
-              : handler === 'collections'
-                ? 'satovi'
-                : undefined;
-        const department = typeof rawDepartment === 'string' ? rawDepartment : undefined;
-        let state;
-        try {
-          state = await projectionStatus(this.db.pool, org, department);
-        } catch (err) {
-          // Allow a rolling upgrade to serve the established catalog before migration 160 lands.
-          if ((err as { code?: string }).code === '42P01') return lastValueFrom(next.handle());
-          throw err;
-        }
-        // NOTIFY wakes connected clients. The committed queue also covers missed events,
-        // other API replicas and the very first request after an acknowledged write.
-        while (state?.active && state.pending) {
-          await this.drain(org, state.active, department);
-          state = await projectionStatus(this.db.pool, org, department);
-        }
-        if (state?.active)
-          return catalogGeneration.run(
-            {
-              org,
-              id: state.active,
-              settings: state.settings,
-              planSettings: state.plan_settings,
-              redis: this.redis
-            },
-            () => lastValueFrom(next.handle())
-          );
-      }
+      const handler = context.getHandler().name;
+      const request = context.switchToHttp().getRequest<Request>();
+      const rawDepartment =
+        handler === 'catalogPage'
+          ? (request.query.department ?? 'satovi')
+          : handler === 'published'
+            ? request.params.department
+            : handler === 'collections'
+              ? 'satovi'
+              : undefined;
+      const department = typeof rawDepartment === 'string' ? rawDepartment : undefined;
+      const state = await this.updates.generation(department);
+      if (state) return catalogGeneration.run(state, () => lastValueFrom(next.handle()));
       return lastValueFrom(next.handle());
     });
   }

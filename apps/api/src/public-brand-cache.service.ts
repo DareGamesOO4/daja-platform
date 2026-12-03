@@ -1,4 +1,3 @@
-import { projectionStatus } from './catalog-projection.js';
 import { Inject, Injectable, type OnModuleDestroy, type OnModuleInit } from '@nestjs/common';
 import type { AppConfig } from '@daja/config';
 import { databaseConnectionOptions, type Database } from '@daja/database';
@@ -66,6 +65,8 @@ export class PublicBrandCacheService implements OnModuleInit, OnModuleDestroy {
   private listening = false;
   private stopped = false;
   private projectionActive = false;
+  private wakeProjection?: () => void;
+  private lastListingNotice = 0;
   private pendingCardKeys = new Set<string>();
   private staffTimer: NodeJS.Timeout | undefined;
   private staffChanges = new Map<string, Set<string> | null>();
@@ -80,6 +81,26 @@ export class PublicBrandCacheService implements OnModuleInit, OnModuleDestroy {
 
   onModuleInit() {
     if (this.config.PUBLIC_ORGANIZATION_ID) void this.listen();
+  }
+
+  get notificationsConnected() {
+    return this.listening;
+  }
+  watchProjection(wake: () => void) {
+    this.wakeProjection = wake;
+    return () => {
+      delete this.wakeProjection;
+    };
+  }
+  setProjectionActive(active: boolean) {
+    if (active === this.projectionActive) return;
+    this.projectionActive = active;
+    if (active) {
+      clearTimeout(this.refreshTimer);
+      this.warming?.abort();
+      this.defaults.clear();
+      this.cache = undefined;
+    } else this.schedule(0);
   }
 
   async onModuleDestroy() {
@@ -194,7 +215,8 @@ export class PublicBrandCacheService implements OnModuleInit, OnModuleDestroy {
           cardChanged: boolean;
         };
         if (notice.organizationId === org) {
-          this.projectionActive = true;
+          this.setProjectionActive(true);
+          this.wakeProjection?.();
           if (notice.departments.length) {
             for (const department of notice.departments)
               this.notifyListings({ department }, notice.productId);
@@ -227,6 +249,7 @@ export class PublicBrandCacheService implements OnModuleInit, OnModuleDestroy {
         return;
       }
       if (notice?.organizationId !== org) return;
+      this.wakeProjection?.();
       if (
         typeof notice.department !== 'string' ||
         (notice.brand !== null && typeof notice.brand !== 'string')
@@ -362,33 +385,41 @@ export class PublicBrandCacheService implements OnModuleInit, OnModuleDestroy {
     else if (!productId) this.fullListingChange = true;
     if (productId && this.pendingProducts) {
       this.pendingProducts.add(catalogChangeKey(this.config.PUBLIC_ORGANIZATION_ID, productId));
-      if (this.pendingProducts.size > 128) this.pendingProducts = undefined;
+      if (this.pendingProducts.size > 128) {
+        this.pendingProducts = undefined;
+        this.fullListingChange = true;
+      }
     } else this.pendingProducts = undefined;
     if (this.listingTimer || this.stopped) return;
-    this.listingTimer = setTimeout(() => {
-      this.listingTimer = undefined;
-      const changes = Array.from(this.pendingListings, ([department, paths]) =>
-        paths ? { department, brandPaths: [...paths] } : { department }
-      );
-      this.realtime.publish({
-        organizationId: this.config.PUBLIC_ORGANIZATION_ID,
-        event: 'catalog.listings.updated',
-        payload: this.fullListingChange
-          ? {}
-          : {
-              changes,
-              ...(this.pendingCardKeys.size && { cardKeys: [...this.pendingCardKeys] }),
-              ...(this.pendingProducts && { productKeys: [...this.pendingProducts] })
-            }
-      });
-      this.pendingListings.clear();
-      this.pendingCardKeys.clear();
-      this.pendingProducts = new Set();
-      this.fullListingChange = false;
-    }, CHANGE_DELAY).unref();
+    this.listingTimer = setTimeout(
+      () => {
+        this.listingTimer = undefined;
+        this.lastListingNotice = Date.now();
+        const changes = Array.from(this.pendingListings, ([department, paths]) =>
+          paths ? { department, brandPaths: [...paths] } : { department }
+        );
+        this.realtime.publish({
+          organizationId: this.config.PUBLIC_ORGANIZATION_ID,
+          event: 'catalog.listings.updated',
+          payload: this.fullListingChange
+            ? { live: this.listening }
+            : {
+                changes,
+                ...(this.pendingCardKeys.size && { cardKeys: [...this.pendingCardKeys] }),
+                ...(this.pendingProducts && { productKeys: [...this.pendingProducts] })
+              }
+        });
+        this.pendingListings.clear();
+        this.pendingCardKeys.clear();
+        this.pendingProducts = new Set();
+        this.fullListingChange = false;
+      },
+      Math.max(0, this.lastListingNotice + 75 - Date.now())
+    ).unref();
   }
 
   private invalidate() {
+    this.wakeProjection?.();
     this.notifyListings();
     if (this.config.PUBLIC_ORGANIZATION_ID)
       invalidateCatalogPages(this.config.PUBLIC_ORGANIZATION_ID);
@@ -401,7 +432,7 @@ export class PublicBrandCacheService implements OnModuleInit, OnModuleDestroy {
 
   private schedule(delay: number) {
     clearTimeout(this.refreshTimer);
-    if (this.listening && !this.stopped) {
+    if (this.listening && !this.stopped && !this.projectionActive) {
       this.refreshTimer = setTimeout(() => {
         void this.refresh();
       }, delay).unref();
@@ -410,18 +441,9 @@ export class PublicBrandCacheService implements OnModuleInit, OnModuleDestroy {
 
   private async refresh() {
     const organizationId = this.config.PUBLIC_ORGANIZATION_ID;
-    if (!organizationId || !this.listening || this.stopped) return;
+    if (!organizationId || !this.listening || this.stopped || this.projectionActive) return;
     if (this.warming || apiUnderLoad()) {
       this.schedule(1000);
-      return;
-    }
-    // The durable generation serves every public page; prewarm legacy pages only during bootstrap.
-    const state = await projectionStatus(this.database.pool, organizationId).catch(() => undefined);
-    if (state?.active) {
-      this.projectionActive = true;
-      this.defaults.clear();
-      this.cache = undefined;
-      this.schedule(REFRESH_INTERVAL);
       return;
     }
     const controller = new AbortController();
