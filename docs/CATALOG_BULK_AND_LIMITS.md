@@ -63,6 +63,12 @@ Primer tela zahteva (ID-jeve i verzije uzeti iz stvarnog kataloga):
 }
 ```
 
+Bez termina obrada kreće čim se zahtev sačuva. Opciono polje `scheduledAt`
+prima datum i vreme sa zonom, na primer `2026-12-08T08:00:00+01:00`.
+Do tog termina posao ima status `scheduled` i može da se otkaže. Organizacija
+u međuvremenu može da pokrene trenutnu izmenu. Ako je u zakazano vreme već
+aktivan drugi posao iste organizacije, zakazani posao sačeka da se on završi.
+
 `GET /products`, `/products/:id` i administratorski prikazi proizvoda vraćaju
 `version` i `variantVersion` za prvu varijantu; `/products/:id/variants` vraća
 verzije svih varijanti (pretvoriti u broj pri sastavljanju JSON-a).
@@ -90,6 +96,12 @@ API proces pokreće ugrađene potrošače poslova i sinhronizacije; nije potreba
 Render servis. Potrebna je migracija `096_catalog_bulk_jobs.sql` pre novog API-ja.
 Poslovi, ulazi, rezultati i red za isporuku nalaze se u PostgreSQL-u, ne u Redis
 redu koji može da izgubi podatke pri restartu.
+
+Migracija `164_catalog_bulk_wakeup.sql` dodaje zakazivanje i obaveštenja o promeni
+reda. API proverava red pri pokretanju i nakon ponovnog povezivanja na PostgreSQL
+obaveštenja. Prazan red miruje do nove izmene ili do dnevne provere u 05:00 po
+beogradskom vremenu. Za zakazane poslove i nastavak obrade koristi sačuvani
+`next_run_at`. Posle restarta obrađuje prvu preostalu stavku dospelog posla.
 
 Artikli su organizovani u logičke grupe od 25. Svaki artikal ima svoju transakciju.
 Početno ograničenje je najviše približno dva artikla u sekundi po poslu, sa pauzom

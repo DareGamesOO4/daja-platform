@@ -12,6 +12,7 @@ import { createLogger } from '@daja/observability';
 import { EmailWorker } from '@daja/worker/email-worker';
 import { DATABASE } from './tokens.js';
 import { listenSupplierChanges } from './supplier-wake.js';
+import { CatalogBulkService } from './catalog-bulk.service.js';
 import { RealtimeGateway } from './realtime.gateway.js';
 import { startSupplierChecks } from './supplier-checks.js';
 import { startMilanoWorkbookImport } from './milano-workbook-import.js';
@@ -51,6 +52,7 @@ const stopSearchIndexer = startSearchIndexer(
   logger
 );
 const realtime = app.get(RealtimeGateway);
+const catalogBulk = app.get(CatalogBulkService);
 const stopSupplierListener = listenSupplierChanges(
   config.DATABASE_URL,
   logger,
@@ -58,7 +60,8 @@ const stopSupplierListener = listenSupplierChanges(
     const organizationId = org === '*' ? config.PUBLIC_ORGANIZATION_ID : org;
     if (organizationId)
       realtime.publish({ organizationId, event, payload: collection ? { collection } : {} });
-  }
+  },
+  () => catalogBulk.wake()
 );
 const stopSupplierChecks = startSupplierChecks(database, logger);
 if (config.NODE_ENV === 'production') {

@@ -117,7 +117,8 @@ export function listenSupplierChanges(
       | 'admin.lookup.updated'
       | 'admin.media.updated',
     collection?: string
-  ) => void
+  ) => void,
+  onCatalogBulkWake: () => void
 ) {
   let stopped = false;
   let client: pg.Client | undefined;
@@ -143,6 +144,7 @@ export function listenSupplierChanges(
     connection.on('error', disconnected);
     connection.on('end', disconnected);
     connection.on('notification', ({ channel, payload }) => {
+      if (channel === 'daja_catalog_bulk_wake') return onCatalogBulkWake();
       if (!payload) return;
       if (channel === 'daja_admin_media') {
         markRead(payload + ':media');
@@ -191,12 +193,13 @@ export function listenSupplierChanges(
     try {
       await connection.connect();
       await connection.query(
-        'LISTEN daja_supplier_wake; LISTEN daja_supplier_revision; LISTEN daja_admin_catalog; LISTEN daja_admin_orders; LISTEN daja_order_details; LISTEN daja_lookup_changed; LISTEN daja_supplier_stats; LISTEN daja_admin_media'
+        'LISTEN daja_supplier_wake; LISTEN daja_supplier_revision; LISTEN daja_admin_catalog; LISTEN daja_admin_orders; LISTEN daja_order_details; LISTEN daja_lookup_changed; LISTEN daja_supplier_stats; LISTEN daja_admin_media; LISTEN daja_catalog_bulk_wake'
       );
       if (!stopped && client === connection) {
         connectionId = randomUUID();
         readVersions.clear();
         listening = true;
+        onCatalogBulkWake();
         notify('*');
         onRevision('*', 'supplier.state.updated');
         onRevision('*', 'admin.catalog.updated');

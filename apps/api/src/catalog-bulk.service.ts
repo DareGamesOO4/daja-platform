@@ -93,7 +93,11 @@ export const bulkItemSchema = z
       ctx.addIssue({ code: 'custom', message: 'Choose a price or a percentage, not both' });
   });
 export const bulkRequestSchema = z
-  .object({ requestId: uuidSchema, items: z.array(bulkItemSchema).min(1).max(1000) })
+  .object({
+    requestId: uuidSchema,
+    scheduledAt: z.iso.datetime({ offset: true }).optional(),
+    items: z.array(bulkItemSchema).min(1).max(1000)
+  })
   .strict()
   .refine(
     (value) => new Set(value.items.map((item) => item.productId)).size === value.items.length,
@@ -112,38 +116,55 @@ type Job = {
   succeeded: number;
   failed: number;
   status: string;
+  next_run_at: Date;
 };
+
+// A future reservation doesn't occupy its organization's one active job slot.
+const eligibleJob = `(j.status IN ('queued','running') OR (j.status='scheduled' AND NOT EXISTS (
+  SELECT 1 FROM catalog_bulk_jobs active WHERE active.organization_id=j.organization_id
+  AND active.status IN ('queued','running')
+)))`;
 
 @Injectable()
 export class CatalogBulkService implements OnModuleInit, OnModuleDestroy {
   private timer: ReturnType<typeof setTimeout> | undefined;
   private stopped = false;
+  private running = false;
+  private wakeRequested = false;
   constructor(
     @Inject(DATABASE) private readonly database: Database,
     @Inject(LOGGER) private readonly logger: Logger
   ) {}
   onModuleInit() {
-    this.schedule();
+    this.wake();
   }
   onModuleDestroy() {
     this.stopped = true;
     if (this.timer) clearTimeout(this.timer);
   }
-  private schedule() {
-    if (!this.stopped) {
-      this.timer = setTimeout(() => {
-        void this.tick();
-      }, 500);
-      this.timer.unref();
-    }
+  wake() {
+    if (this.running) this.wakeRequested = true;
+    else this.schedule(0);
+  }
+
+  private schedule(delay: number) {
+    if (this.stopped) return;
+    clearTimeout(this.timer);
+    this.timer = setTimeout(() => void this.tick(), delay);
+    this.timer.unref();
   }
 
   async create(ctx: RequestContext, input: BulkRequest) {
     requirePermission(ctx, 'catalog.write');
     if (!ctx.deviceId) throw new ValidationFailedError('A verified staff device is required');
-    const hash = createHash('sha256').update(JSON.stringify(input.items)).digest('hex');
-    return new TransactionManager(this.database.pool, this.logger).run(async (client) => {
-      // Serializes only job creation for this tenant, including idempotent replays.
+    const scheduledAt = input.scheduledAt ? new Date(input.scheduledAt).toISOString() : null;
+    // Preserve the hash of requests created before scheduling was supported.
+    const hash = createHash('sha256')
+      .update(JSON.stringify(scheduledAt ? { scheduledAt, items: input.items } : input.items))
+      .digest('hex');
+    const transaction = new TransactionManager(this.database.pool, this.logger);
+    const { row, created } = await transaction.run(async (client) => {
+      // Use the same organization lock for submissions and for starting a scheduled job.
       await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', [
         `catalog-bulk:${ctx.organizationId}`
       ]);
@@ -156,11 +177,12 @@ export class CatalogBulkService implements OnModuleInit, OnModuleDestroy {
       if (old) {
         if (old.payload_hash !== hash || old.requested_by !== ctx.userId)
           throw new ResourceConflictError('Request ID was already used for different changes');
-        return this.summary(old);
+        return { row: old, created: false };
       }
       const active = await client.query(
-        `SELECT 1 FROM catalog_bulk_jobs WHERE organization_id=$1 AND status IN ('queued','running')`,
-        [ctx.organizationId]
+        `SELECT 1 FROM catalog_bulk_jobs WHERE organization_id=$1 AND status IN ('queued','running')
+         AND COALESCE($2::timestamptz, now()) <= now()`,
+        [ctx.organizationId, scheduledAt]
       );
       if (active.rowCount)
         throw new ResourceConflictError('An organization can have only one active catalog job');
@@ -191,14 +213,17 @@ export class CatalogBulkService implements OnModuleInit, OnModuleDestroy {
       const row = (
         await client.query<Job>(
           `INSERT INTO catalog_bulk_jobs
-        (organization_id, requested_by, request_id, payload_hash, context, total) VALUES ($1,$2,$3,$4,$5::jsonb,$6) RETURNING *`,
+        (organization_id, requested_by, request_id, payload_hash, context, total, status, next_run_at)
+        VALUES ($1,$2,$3,$4,$5::jsonb,$6,CASE WHEN $7::timestamptz > now() THEN 'scheduled' ELSE 'queued' END,
+          GREATEST(now(), $7::timestamptz)) RETURNING *`,
           [
             ctx.organizationId,
             ctx.userId,
             input.requestId,
             hash,
             JSON.stringify(ctx),
-            input.items.length
+            input.items.length,
+            scheduledAt
           ]
         )
       ).rows[0]!;
@@ -214,8 +239,11 @@ export class CatalogBulkService implements OnModuleInit, OnModuleDestroy {
         operation: 'create',
         afterPayload: { count: input.items.length, requestId: input.requestId }
       });
-      return this.summary(row);
+      return { row, created: true };
     });
+    // Also wake locally after commit if the shared notification connection is reconnecting.
+    if (created) this.wake();
+    return this.summary(row);
   }
 
   async get(ctx: RequestContext, id: string, after: number) {
@@ -259,11 +287,12 @@ export class CatalogBulkService implements OnModuleInit, OnModuleDestroy {
       await this.database.pool.query<Job>(
         `UPDATE catalog_bulk_jobs SET status='cancelled', updated_at=now()
       WHERE organization_id=$1 AND id=$2 AND (requested_by=$3 OR $4::boolean)
-      AND status IN ('queued','running') RETURNING *`,
+      AND status IN ('scheduled','queued','running') RETURNING *`,
         [ctx.organizationId, id, ctx.userId, ctx.isOwner === true]
       )
     ).rows[0];
     if (!row) throw new ResourceConflictError('Job is missing or has already finished');
+    this.wake();
     return this.summary(row);
   }
 
@@ -271,6 +300,7 @@ export class CatalogBulkService implements OnModuleInit, OnModuleDestroy {
     return {
       id: row.id,
       status: row.status,
+      ...(row.status === 'scheduled' && { scheduledAt: row.next_run_at.toISOString() }),
       total: row.total,
       processed: row.processed,
       succeeded: row.succeeded,
@@ -403,82 +433,117 @@ export class CatalogBulkService implements OnModuleInit, OnModuleDestroy {
   }
 
   private async tick() {
+    this.running = true;
+    let delay = 5000;
     try {
-      if (apiUnderLoad()) return;
-      await new TransactionManager(this.database.pool, this.logger).run(async (client) => {
-        await client.query(`SET LOCAL statement_timeout = '10s'`);
-        // A transaction lock and next_run_at prevent overlapping replicas from accelerating one job.
-        const job = (
-          await client.query<Job>(`SELECT * FROM catalog_bulk_jobs WHERE status IN ('queued','running') AND next_run_at<=now()
-          ORDER BY next_run_at, id LIMIT 1 FOR UPDATE SKIP LOCKED`)
-        ).rows[0];
-        if (!job) return;
-        const queued = (
-          await client.query<{ position: number; input: BulkItem; attempts: number }>(
-            `SELECT position,input,attempts FROM catalog_bulk_items
-          WHERE job_id=$1 AND status='pending' ORDER BY position LIMIT 1 FOR UPDATE`,
-            [job.id]
-          )
-        ).rows[0];
-        if (!queued) return;
-        const saved = job.context;
-        await client.query('SAVEPOINT catalog_item');
-        let status = 'succeeded';
-        let result: unknown;
-        try {
-          const principal = await new AuthRepository(client).buildPrincipal({
-            organizationId: job.organization_id,
-            userId: job.requested_by,
-            deviceId: saved.deviceId!,
-            sessionFamilyId: ''
-          });
-          const ctx: RequestContext = { ...saved, ...principal, correlationId: job.id };
-          requirePermission(ctx, 'catalog.write');
-          result = await this.apply(client, ctx, queued.input);
-        } catch (error) {
-          await client.query('ROLLBACK TO SAVEPOINT catalog_item');
-          // Infrastructure faults roll back the entire item and retry; no partial price change can commit.
-          if (!(error instanceof AppError) || error.statusCode >= 500) {
-            if (queued.attempts < 4) {
-              await client.query(
-                'UPDATE catalog_bulk_items SET attempts=attempts+1 WHERE job_id=$1 AND position=$2',
-                [job.id, queued.position]
-              );
-              await client.query(
-                `UPDATE catalog_bulk_jobs SET next_run_at=now()+($2 * interval '1 second') WHERE id=$1`,
-                [job.id, 2 ** (queued.attempts + 1)]
-              );
-              return;
-            }
-            status = 'failed';
-            result = {
-              code: 'PROCESSING_FAILED',
-              message: 'Item could not be processed after five attempts'
-            };
-            this.logger.warn(
-              { jobId: job.id, position: queued.position, err: error },
-              'Catalog bulk item failed'
-            );
-          } else {
-            status = error.statusCode === 409 ? 'conflict' : 'failed';
-            result = { code: error.code, message: error.message };
-          }
-        }
-        await client.query(
-          'UPDATE catalog_bulk_items SET status=$3,result=$4::jsonb WHERE job_id=$1 AND position=$2',
-          [job.id, queued.position, status, JSON.stringify(result)]
+      // Read the persisted deadline on startup, on notification and after each item.
+      // Derive the daily check from local calendar time, including DST transitions.
+      const { rows } = await this.database.pool.query<{ delay_ms: number }>(
+        `SELECT ceil(extract(epoch FROM (LEAST(
+          (SELECT j.next_run_at FROM catalog_bulk_jobs j WHERE ${eligibleJob} ORDER BY j.next_run_at LIMIT 1),
+          ((((now() AT TIME ZONE 'Europe/Belgrade') - interval '5 hours')::date + 1 + time '05:00')
+              AT TIME ZONE 'Europe/Belgrade')
+        ) - now())) * 1000)::double precision AS delay_ms`
+      );
+      delay = rows[0]!.delay_ms;
+      if (delay <= 0) {
+        // A due row can be busy on another replica. Only retry while there is actual work.
+        delay = 1000;
+        if (!apiUnderLoad()) delay = (await this.processDueJob()) ? 0 : 500;
+      }
+    } catch (error) {
+      delay = 5000;
+      this.logger.warn({ err: error }, 'Catalog bulk queue will retry');
+    } finally {
+      this.running = false;
+      this.schedule(this.wakeRequested ? 0 : delay);
+      this.wakeRequested = false;
+    }
+  }
+
+  private async processDueJob() {
+    return new TransactionManager(this.database.pool, this.logger).run(async (client) => {
+      await client.query(`SET LOCAL statement_timeout = '10s'`);
+      // A transaction lock and next_run_at prevent overlapping replicas from accelerating one job.
+      const job = (
+        await client.query<Job>(`SELECT j.* FROM catalog_bulk_jobs j WHERE ${eligibleJob} AND j.next_run_at<=now()
+          ORDER BY j.next_run_at, j.id LIMIT 1 FOR UPDATE OF j SKIP LOCKED`)
+      ).rows[0];
+      if (!job) return false;
+      if (job.status === 'scheduled') {
+        // Serialize promotion with immediate submissions and other due reservations.
+        await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', [
+          `catalog-bulk:${job.organization_id}`
+        ]);
+        const promoted = await client.query(
+          `UPDATE catalog_bulk_jobs j SET status='running', updated_at=now()
+             WHERE j.id=$1 AND ${eligibleJob}`,
+          [job.id]
         );
-        await client.query(
-          `UPDATE catalog_bulk_jobs SET processed=processed+1, succeeded=succeeded+$2, failed=failed+$3,
+        if (!promoted.rowCount) return false;
+      }
+      const queued = (
+        await client.query<{ position: number; input: BulkItem; attempts: number }>(
+          `SELECT position,input,attempts FROM catalog_bulk_items
+          WHERE job_id=$1 AND status='pending' ORDER BY position LIMIT 1 FOR UPDATE`,
+          [job.id]
+        )
+      ).rows[0];
+      if (!queued) return false;
+      const saved = job.context;
+      await client.query('SAVEPOINT catalog_item');
+      let status = 'succeeded';
+      let result: unknown;
+      try {
+        const principal = await new AuthRepository(client).buildPrincipal({
+          organizationId: job.organization_id,
+          userId: job.requested_by,
+          deviceId: saved.deviceId!,
+          sessionFamilyId: ''
+        });
+        const ctx: RequestContext = { ...saved, ...principal, correlationId: job.id };
+        requirePermission(ctx, 'catalog.write');
+        result = await this.apply(client, ctx, queued.input);
+      } catch (error) {
+        await client.query('ROLLBACK TO SAVEPOINT catalog_item');
+        // Infrastructure faults roll back the entire item and retry; no partial price change can commit.
+        if (!(error instanceof AppError) || error.statusCode >= 500) {
+          if (queued.attempts < 4) {
+            await client.query(
+              'UPDATE catalog_bulk_items SET attempts=attempts+1 WHERE job_id=$1 AND position=$2',
+              [job.id, queued.position]
+            );
+            await client.query(
+              `UPDATE catalog_bulk_jobs SET next_run_at=now()+($2 * interval '1 second') WHERE id=$1`,
+              [job.id, 2 ** (queued.attempts + 1)]
+            );
+            return true;
+          }
+          status = 'failed';
+          result = {
+            code: 'PROCESSING_FAILED',
+            message: 'Item could not be processed after five attempts'
+          };
+          this.logger.warn(
+            { jobId: job.id, position: queued.position, err: error },
+            'Catalog bulk item failed'
+          );
+        } else {
+          status = error.statusCode === 409 ? 'conflict' : 'failed';
+          result = { code: error.code, message: error.message };
+        }
+      }
+      await client.query(
+        'UPDATE catalog_bulk_items SET status=$3,result=$4::jsonb WHERE job_id=$1 AND position=$2',
+        [job.id, queued.position, status, JSON.stringify(result)]
+      );
+      await client.query(
+        `UPDATE catalog_bulk_jobs SET processed=processed+1, succeeded=succeeded+$2, failed=failed+$3,
           status=CASE WHEN processed+1=total THEN CASE WHEN failed+$3>0 THEN 'completed_with_errors' ELSE 'completed' END ELSE 'running' END,
           next_run_at=clock_timestamp()+interval '500 milliseconds', updated_at=now() WHERE id=$1`,
-          [job.id, status === 'succeeded' ? 1 : 0, status === 'succeeded' ? 0 : 1]
-        );
-      });
-    } catch (error) {
-      this.logger.warn({ err: error }, 'Catalog bulk item will retry');
-    } finally {
-      this.schedule();
-    }
+        [job.id, status === 'succeeded' ? 1 : 0, status === 'succeeded' ? 0 : 1]
+      );
+      return true;
+    });
   }
 }
