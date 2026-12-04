@@ -1511,8 +1511,59 @@
             }
           }
         },
-        "responses": { "201": { "description": "" } },
-        "tags": ["StorefrontOrders"]
+        "responses": {
+          "201": {
+            "description": "Look up current prices for saved cart items",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": ["data", "meta", "requestId"],
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "required": ["prices"],
+                      "properties": {
+                        "prices": {
+                          "type": "array",
+                          "items": { "type": "number", "minimum": 0, "nullable": true },
+                          "description": "Unit prices in RSD in request order. Null means the selected item is unavailable."
+                        }
+                      }
+                    },
+                    "meta": { "type": "object", "additionalProperties": true },
+                    "requestId": { "type": "string" }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid cart input",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": ["error"],
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "required": ["code", "message", "details"],
+                      "properties": {
+                        "code": { "type": "string" },
+                        "message": { "type": "string" },
+                        "details": { "type": "object", "additionalProperties": true },
+                        "requestId": { "type": "string" }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "tags": ["StorefrontOrders"],
+        "summary": "Look up current prices for saved cart items"
       }
     },
     "/api/v1/orders": {

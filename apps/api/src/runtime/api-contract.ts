@@ -234,6 +234,25 @@ export function createApiDocument(app: INestApplication): OpenAPIObject {
   );
   document.paths['/api/v1/customer-auth/email/verify']!.get!.deprecated = true;
   annotate(
+    '/orders/cart-prices',
+    'post',
+    201,
+    {
+      type: 'object',
+      required: ['prices'],
+      properties: {
+        prices: {
+          type: 'array',
+          items: { type: 'number', minimum: 0, nullable: true },
+          description:
+            'Unit prices in RSD in request order. Null means the selected item is unavailable.'
+        }
+      }
+    },
+    'Look up current prices for saved cart items',
+    { 400: 'Invalid cart input' }
+  );
+  annotate(
     '/orders/attempt',
     'post',
     201,

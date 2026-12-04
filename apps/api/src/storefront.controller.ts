@@ -915,8 +915,8 @@ export class StorefrontOrdersController {
   @contractBody(cartPricesSchema)
   async cartPrices(@Body() body: unknown) {
     const { items } = parseWithSchema(cartPricesSchema, body);
-    const cart = await this.promotions.priceCart(publicOrganizationId(this.config), items);
-    return { prices: cart.items.map((item) => item.price) };
+    const prices = await this.promotions.cartUnitPrices(publicOrganizationId(this.config), items);
+    return { prices };
   }
 
   @Post('orders')

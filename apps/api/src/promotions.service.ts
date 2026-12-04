@@ -355,24 +355,26 @@ export class PromotionsService {
     });
   }
 
+  async cartUnitPrices(organizationId: string, items: Array<Record<string, unknown>>) {
+    const lines = await canonicalCartLines(
+      this.database.pool,
+      organizationId,
+      items,
+      'allowUnavailable'
+    );
+    return matchCartItems(items, lines).map((line) => (line ? line.priceMinor / 100 : null));
+  }
+
   async priceCart(
     organizationId: string,
     items: Array<Record<string, unknown>>,
     client: Queryable = this.database.pool
   ) {
     const lines = await canonicalCartLines(client, organizationId, items);
-    const variants = new Map(
-      lines.filter((line) => !line.legacyProductId).map((line) => [line.variantId, line])
-    );
-    const products = new Map(
-      lines.filter((line) => line.legacyProductId).map((line) => [line.legacyProductId, line])
-    );
-    const pricedItems = items.map((item) => {
-      const variantId = typeof item.variantId === 'string' ? item.variantId.toLowerCase() : null;
-      const rawProductId = item.productId ?? item.id;
-      const productId = typeof rawProductId === 'string' ? rawProductId.toLowerCase() : '';
-      const line = variantId ? variants.get(variantId) : products.get(productId);
-      if (!line || (productId && productId !== line.productId)) {
+    const matched = matchCartItems(items, lines);
+    const pricedItems = items.map((item, index) => {
+      const line = matched[index];
+      if (!line) {
         throw new ValidationFailedError('Proizvod i varijanta iz korpe se ne podudaraju.');
       }
       const quantity = Number(item.qty ?? item.quantity ?? 1);
@@ -926,10 +928,27 @@ function promotionValuesWithoutOrganization(
   ];
 }
 
+function matchCartItems(items: Array<Record<string, unknown>>, lines: CanonicalCartLine[]) {
+  const variants = new Map(
+    lines.filter((line) => !line.legacyProductId).map((line) => [line.variantId, line])
+  );
+  const products = new Map(
+    lines.filter((line) => line.legacyProductId).map((line) => [line.legacyProductId, line])
+  );
+  return items.map((item) => {
+    const variantId = typeof item.variantId === 'string' ? item.variantId.toLowerCase() : null;
+    const rawProductId = item.productId ?? item.id;
+    const productId = typeof rawProductId === 'string' ? rawProductId.toLowerCase() : '';
+    const line = variantId ? variants.get(variantId) : products.get(productId);
+    return !productId || productId === line?.productId ? line : undefined;
+  });
+}
+
 async function canonicalCartLines(
   client: Queryable,
   organizationId: string,
-  items: Array<Record<string, unknown>>
+  items: Array<Record<string, unknown>>,
+  availability: 'requireAll' | 'allowUnavailable' = 'requireAll'
 ): Promise<CanonicalCartLine[]> {
   const variantQuantities = new Map<string, number>();
   const legacyProductQuantities = new Map<string, number>();
@@ -1071,7 +1090,10 @@ async function canonicalCartLines(
        AND p.deleted_at IS NULL AND p.active AND p.published`,
     [organizationId, variantIds, legacyProductIds]
   );
-  if (result.rows.length !== variantIds.length + legacyProductIds.length) {
+  if (
+    availability === 'requireAll' &&
+    result.rows.length !== variantIds.length + legacyProductIds.length
+  ) {
     throw new ValidationFailedError('Jedan ili više proizvoda iz korpe više nisu dostupni.');
   }
   return result.rows.map((row) => {
