@@ -3284,6 +3284,34 @@
         "tags": ["StaffCatalog"]
       }
     },
+    "/api/v1/admin/catalog/seo-duplicate": {
+      "post": {
+        "operationId": "StaffCatalogController_checkSeoDuplicate",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "productId": {
+                    "type": "string",
+                    "format": "uuid",
+                    "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                  },
+                  "title": { "type": "string", "maxLength": 20000 },
+                  "description": { "type": "string", "maxLength": 160 }
+                },
+                "required": ["title", "description"]
+              }
+            }
+          }
+        },
+        "responses": { "200": { "description": "" } },
+        "tags": ["StaffCatalog"]
+      }
+    },
     "/api/v1/admin/catalog/batches": {
       "get": {
         "operationId": "StaffCatalogController_adminCatalogBatch",

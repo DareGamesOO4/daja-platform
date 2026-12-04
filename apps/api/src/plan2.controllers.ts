@@ -227,6 +227,12 @@ const catalogXidSchema = z
   .regex(/^\d{1,20}$/)
   .refine((value) => value.length < 20 || value <= '18446744073709551615');
 
+const seoDuplicateSchema = z.object({
+  productId: uuidSchema.optional(),
+  title: z.string().trim().max(20_000),
+  description: z.string().trim().max(160)
+});
+
 const productCreateSchema = z.object({
   linkelUrl: z.string().trim().max(2048).url().nullable().optional(),
   milanoUrl: z.string().trim().max(2048).url().nullable().optional(),
@@ -2257,6 +2263,33 @@ export class StaffCatalogController {
       undefined,
       this.isCatalogContributor(ctx) ? ctx.userId : undefined
     );
+  }
+
+  @Post('admin/catalog/seo-duplicate')
+  @HttpCode(200)
+  @contractBody(seoDuplicateSchema)
+  async checkSeoDuplicate(@Req() request: Request, @Body() body: unknown) {
+    const ctx = resolveRequestContext(request);
+    requirePermission(ctx, 'catalog.read');
+    const { productId, title, description } = parseWithSchema(seoDuplicateSchema, body);
+    const { rows } = await this.database.pool.query<{ duplicate: boolean }>(
+      `SELECT EXISTS (
+         SELECT 1 FROM products p
+         LEFT JOIN brands b ON b.organization_id = p.organization_id AND b.id = p.brand_id
+         WHERE p.organization_id = $1 AND p.deleted_at IS NULL AND p.id IS DISTINCT FROM $2::uuid
+           AND ($3::uuid IS NULL OR p.created_by_user_id = $3)
+           AND (($4 <> '' AND lower(COALESCE(NULLIF(trim(p.seo->>'metaTitle'), ''), trim(concat_ws(' ', b.name, p.name)))) = lower($4))
+             OR ($5 <> '' AND lower(trim(COALESCE(NULLIF(p.seo->>'metaDescription', ''), p.description))) = lower($5)))
+       ) AS duplicate`,
+      [
+        ctx.organizationId,
+        productId ?? null,
+        this.isCatalogContributor(ctx) ? ctx.userId : null,
+        title,
+        description
+      ]
+    );
+    return rows[0];
   }
 
   @Get('admin/catalog/batches')
