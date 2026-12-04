@@ -5187,6 +5187,93 @@
         "tags": ["Sync"]
       }
     },
+    "/api/v1/sync/brand-labels": {
+      "get": {
+        "operationId": "BrandLabelTemplatesController_list",
+        "parameters": [],
+        "responses": { "200": { "description": "" } },
+        "tags": ["BrandLabelTemplates"]
+      }
+    },
+    "/api/v1/sync/brand-labels/{brandId}": {
+      "get": {
+        "operationId": "BrandLabelTemplatesController_get",
+        "parameters": [
+          { "name": "brandId", "required": true, "in": "path", "schema": { "type": "string" } },
+          { "name": "revision", "required": true, "in": "query", "schema": { "type": "string" } }
+        ],
+        "responses": { "200": { "description": "" } },
+        "tags": ["BrandLabelTemplates"]
+      },
+      "post": {
+        "operationId": "BrandLabelTemplatesController_save",
+        "parameters": [
+          { "name": "brandId", "required": true, "in": "path", "schema": { "type": "string" } }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "revision": { "type": "integer", "minimum": 0, "maximum": 9007199254740991 },
+                  "document": {
+                    "type": "object",
+                    "properties": {
+                      "width_mm": {
+                        "anyOf": [
+                          { "type": "number", "enum": [30] },
+                          { "type": "number", "enum": [40] },
+                          { "type": "number", "enum": [109] }
+                        ]
+                      },
+                      "height_mm": { "type": "number" },
+                      "flag_tag": { "type": "boolean" },
+                      "paper": { "type": "string", "enum": ["Gap"] },
+                      "elements": {
+                        "maxItems": 250,
+                        "type": "array",
+                        "items": {
+                          "type": "object",
+                          "properties": {
+                            "x_mm": { "type": "number" },
+                            "y_mm": { "type": "number" },
+                            "kind": {
+                              "type": "object",
+                              "properties": {
+                                "typ": {
+                                  "type": "string",
+                                  "enum": ["Text", "Qr", "Barcode", "Image"]
+                                }
+                              },
+                              "required": ["typ"],
+                              "additionalProperties": {}
+                            },
+                            "daja_field": {
+                              "nullable": true,
+                              "type": "string",
+                              "enum": ["price", "sku", "name", "brand", "model", "barcode"]
+                            }
+                          },
+                          "required": ["x_mm", "y_mm", "kind"],
+                          "additionalProperties": {}
+                        }
+                      }
+                    },
+                    "required": ["width_mm", "height_mm", "paper", "elements"],
+                    "additionalProperties": {}
+                  }
+                },
+                "required": ["revision", "document"]
+              }
+            }
+          }
+        },
+        "responses": { "201": { "description": "" } },
+        "tags": ["BrandLabelTemplates"]
+      }
+    },
     "/api/v1/reports/internal-sales": {
       "get": {
         "operationId": "InternalSalesReportController_report",

@@ -39,6 +39,7 @@ import {
 import { RealtimeGateway } from './realtime.gateway.js';
 import { ReaderStationController } from './reader-station.controller.js';
 import { ReaderStationService } from './reader-station.service.js';
+import { BrandLabelTemplatesController } from './brand-label-templates.controller.js';
 import { DeviceController, SyncController } from './sync.controller.js';
 import { InternalSalesReportController } from './internal-sales-report.controller.js';
 import { AuthController } from './auth.controller.js';
@@ -136,6 +137,7 @@ const rateStorage = new SharedRateStorage(config);
     ImportsController,
     DeviceController,
     SyncController,
+    BrandLabelTemplatesController,
     InternalSalesReportController,
     OfflineInventoryController,
     DevicePluginsController,

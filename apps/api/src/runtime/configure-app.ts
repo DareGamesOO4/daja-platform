@@ -103,6 +103,7 @@ export function configureApiApp(app: INestApplication, config: AppConfig, logger
     json({ type: ['application/json', 'text/plain'], limit: '320kb' })
   );
   app.use('/api/v1/admin/catalog/jobs', json({ limit: '8mb' }));
+  app.use('/api/v1/sync/brand-labels', json({ limit: '5mb' }));
   app.use(json({ limit: '1mb' }));
   app.use(urlencoded({ extended: false, limit: '1mb' }));
   app.use(browserSessionMiddleware(config));
