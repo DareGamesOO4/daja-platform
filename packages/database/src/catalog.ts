@@ -44,6 +44,8 @@ export interface VariantRecord {
   barcode: string | null;
   mpn: string | null;
   name: string | null;
+  posName: string | null;
+  labelSku: string | null;
   gender: string | null;
   currentPriceAmount: number;
   currency: string;
@@ -455,7 +457,7 @@ export class CatalogRepository {
        LEFT JOIN LATERAL (
          SELECT jsonb_agg(
            jsonb_set(
-             to_jsonb(pv),
+             to_jsonb(pv) - 'pos_name' - 'label_sku',
              '{attributes}',
              COALESCE(pv.attributes, '{}'::jsonb) - $3::text[]
            )
@@ -786,6 +788,8 @@ export class CatalogRepository {
       barcode?: string | null | undefined;
       mpn?: string | null | undefined;
       name?: string | null | undefined;
+      posName?: string | null | undefined;
+      labelSku?: string | null | undefined;
       gender?: string | null | undefined;
       currentPriceAmount: number;
       currency: string;
@@ -798,8 +802,8 @@ export class CatalogRepository {
     const variantName = input.name?.trim() || null;
     try {
       const result = await this.client.query<VariantRow>(
-        `INSERT INTO product_variants (organization_id, product_id, sku, barcode, mpn, name, gender, current_price_amount, currency, attributes, active, published)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10::jsonb, $11, $12)
+        `INSERT INTO product_variants (organization_id, product_id, sku, barcode, mpn, name, gender, current_price_amount, currency, attributes, active, published, pos_name, label_sku)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10::jsonb, $11, $12, $13, $14)
          RETURNING *`,
         [
           ctx.organizationId,
@@ -813,7 +817,9 @@ export class CatalogRepository {
           input.currency,
           JSON.stringify(input.attributes ?? {}),
           input.active ?? true,
-          input.published ?? false
+          input.published ?? false,
+          input.posName?.trim() || null,
+          input.labelSku?.trim() || null
         ]
       );
       const variant = mapVariant(requireRow(result));
@@ -837,6 +843,8 @@ export class CatalogRepository {
       barcode: string | null | undefined;
       mpn: string | null | undefined;
       name: string | null | undefined;
+      posName: string | null | undefined;
+      labelSku: string | null | undefined;
       gender: string | null | undefined;
       currentPriceAmount: number | undefined;
       currency: string | undefined;
@@ -857,7 +865,7 @@ export class CatalogRepository {
       const result = await this.client.query<VariantRow>(
         `UPDATE product_variants
          SET sku = $3, barcode = $4, mpn = $5, name = $6, gender = $7, current_price_amount = $8,
-             currency = $9, attributes = $10::jsonb, active = $11, published = $12,
+             currency = $9, attributes = $10::jsonb, active = $11, published = $12, pos_name = $14, label_sku = $15,
              version = version + 1, updated_at = now()
          WHERE organization_id = $1 AND id = $2 AND deleted_at IS NULL AND version = $13
          RETURNING *`,
@@ -874,7 +882,9 @@ export class CatalogRepository {
           JSON.stringify(next.attributes),
           next.active,
           next.published,
-          before.version
+          before.version,
+          next.posName?.trim() || null,
+          next.labelSku?.trim() || null
         ]
       );
       if (result.rowCount !== 1) throw new VersionConflictError();
@@ -1051,6 +1061,8 @@ interface VariantRow {
   barcode: string | null;
   mpn: string | null;
   name: string | null;
+  pos_name: string | null;
+  label_sku: string | null;
   gender: string | null;
   current_price_amount: number;
   currency: string;
@@ -1103,6 +1115,8 @@ function mapVariant(row: VariantRow): VariantRecord {
     barcode: row.barcode,
     mpn: row.mpn,
     name: row.name,
+    posName: row.pos_name,
+    labelSku: row.label_sku,
     gender: row.gender,
     currentPriceAmount: row.current_price_amount,
     currency: row.currency,

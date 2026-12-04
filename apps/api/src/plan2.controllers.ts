@@ -306,6 +306,8 @@ const optionalSkuSchema = z
   .transform((value) => value || null);
 
 const variantCreateSchema = z.object({
+  posName: z.string().trim().min(1).max(240).nullable().optional(),
+  labelSku: z.string().trim().min(1).max(120).nullable().optional(),
   sku: optionalSkuSchema,
   barcode: z.string().trim().min(1).max(120).nullable().optional(),
   mpn: z.string().trim().min(1).max(120).nullable().optional(),
@@ -4569,7 +4571,7 @@ export class StaffCatalogController {
                 AND a.aggregate_type='product' AND a.aggregate_id=p.id AND a.operation='quality_changes_requested') AS "lastReturnedAt",
               p.compensation_amount_minor AS "compensationAmountMinor", p.compensation_approved_at AS "compensationApprovedAt", p.created_at AS "createdAt", p.updated_at AS "updatedAt", p.deleted_at AS "deletedAt",
               d.slug AS department, b.name AS brand, c.name AS category,
-              v.id AS "variantId", v.version::float8 AS "variantVersion", v.sku, v.barcode, v.mpn, v.name AS "variantName", v.current_price_amount AS "currentPriceAmount", v.currency,
+              v.id AS "variantId", v.version::float8 AS "variantVersion", v.sku, v.barcode, v.mpn, v.name AS "variantName", v.pos_name AS "posName", v.label_sku AS "labelSku", v.current_price_amount AS "currentPriceAmount", v.currency,
               v.gender, v.attributes AS specs, v.active AS "variantActive", v.published AS "variantPublished",
               COALESCE(inventory.quantity, 0) AS quantity, inventory.location_id AS "locationId",
               inventory.zone_id AS "zoneId", inventory.bin_id AS "binId",
