@@ -240,6 +240,7 @@ interface Watch {
 }
 export function watchSeries(product: Watch): string[] {
   const brand = norm(product.brand);
+  if (brand !== 'orient' && brand !== 'casio') return [];
   const declared = Object.entries(product.attributes)
     .filter(([key]) => /^(serija|series|kolekcija|collection)$/.test(norm(key)))
     .flatMap(([, value]) => (Array.isArray(value) ? value.map(String) : [String(value)]));
@@ -272,10 +273,26 @@ export function watchSeries(product: Watch): string[] {
   }
   return [...result];
 }
+// Snapshot products are immutable. A one-product edit reuses the other objects.
+const enrichedSeries = new WeakMap<Watch, string[]>();
+const landingMatches = new WeakMap<Watch, Map<Landing, boolean>>();
 export function matchesLanding(product: Watch, page: Landing): boolean {
+  let matches = landingMatches.get(product);
+  if (!matches) {
+    matches = new Map();
+    landingMatches.set(product, matches);
+  }
+  const cached = matches.get(page);
+  if (cached !== undefined) return cached;
+  const result = matchesLandingRules(product, page);
+  matches.set(page, result);
+  return result;
+}
+function matchesLandingRules(product: Watch, page: Landing): boolean {
   if (page.brand && norm(product.brand) !== norm(page.brand)) return false;
   if (page.gender && !['unisex', norm(page.gender)].includes(norm(product.gender))) return false;
-  if (page.series && !watchSeries(product).includes(page.series)) return false;
+  if (page.series && !(enrichedSeries.get(product) ?? watchSeries(product)).includes(page.series))
+    return false;
   const attributes = Object.entries(product.attributes);
   if (
     page.movement &&
@@ -302,13 +319,17 @@ export function withWatchSeries<T extends Watch>(
   products: T[],
   filters: Node[]
 ): { products: T[]; filters: Node[] } {
-  const enriched = products.map((product) => ({
-    ...product,
-    attributes: { ...product.attributes, seo_watch_series: watchSeries(product) }
-  }));
-  const labels = [
-    ...new Set(enriched.flatMap((product) => product.attributes.seo_watch_series))
-  ].sort();
+  const labelSet = new Set<string>();
+  const enriched = products.map((product) => {
+    const cached = enrichedSeries.get(product);
+    const series = cached ?? watchSeries(product);
+    for (const label of series) labelSet.add(label);
+    if (cached) return product;
+    const item = { ...product, attributes: { ...product.attributes, seo_watch_series: series } };
+    enrichedSeries.set(item, series);
+    return item;
+  });
+  const labels = [...labelSet].sort();
   if (!labels.length) return { products: enriched, filters };
   const series: Node = {
     id: 'watch_series',

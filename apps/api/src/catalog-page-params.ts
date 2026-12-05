@@ -92,6 +92,13 @@ export function publicListingParams(
   const next = new URLSearchParams(raw);
   const landing = catalogLanding(pathname);
   if (landing) next.set('landing', landing.path.slice(1));
+  if (
+    !pathname.startsWith('/brend/') &&
+    pathname !== '/muski-satovi' &&
+    pathname !== '/zenski-satovi' &&
+    [...raw.keys()].every((key) => key === 'sort')
+  )
+    return next;
   const used = new Set(['page', 'sort', 'q', 'utm-source', 'utm-medium', 'utm-campaign']);
   const unique = (base: string, keys: Set<string>) => {
     let key = base,

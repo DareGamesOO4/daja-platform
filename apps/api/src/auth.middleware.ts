@@ -8,7 +8,7 @@ import type { RequestWithAuthContext } from './auth.controller.js';
 export class AuthMiddleware implements NestMiddleware {
   constructor(@Inject(AuthService) private readonly authService: AuthService) {}
 
-  async use(request: Request, _response: Response, next: NextFunction): Promise<void> {
+  async use(request: Request, response: Response, next: NextFunction): Promise<void> {
     try {
       if (/^\/(?:api\/v1\/)?health\/(?:live|ready)\/?$/.test(request.path)) {
         next();
@@ -37,6 +37,8 @@ export class AuthMiddleware implements NestMiddleware {
             createRequestId()
         };
       }
+      if (response.locals?.staffCatalogTiming)
+        response.locals.staffCatalogTiming.authenticatedAt = performance.now();
       next();
     } catch (error) {
       next(error);

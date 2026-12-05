@@ -18,6 +18,17 @@ import { edgeIngress } from './edge-ingress.js';
 import { BrowserSessionInterceptor, browserSessionMiddleware } from './browser-session.js';
 import { createApiDocument } from './api-contract.js';
 
+declare module 'express-serve-static-core' {
+  interface Locals {
+    staffCatalogTiming?: {
+      startedAt: number;
+      admittedAt?: number;
+      authenticatedAt?: number;
+      stages?: Record<string, number>;
+    };
+  }
+}
+
 export function configureApiPrefix(app: INestApplication): void {
   app.setGlobalPrefix('api/v1', { exclude: ['/health/live', '/health/ready'] });
 }
@@ -42,6 +53,8 @@ export function configureApiApp(app: INestApplication, config: AppConfig, logger
       res.setHeader('X-Robots-Tag', 'noindex, nofollow, noarchive');
     }
     const startedAt = performance.now();
+    const staffCatalog = req.method === 'GET' && req.path === '/api/v1/admin/catalog/page';
+    if (staffCatalog) res.locals.staffCatalogTiming = { startedAt };
     const requestId =
       typeof req.headers['x-request-id'] === 'string' &&
       /^[A-Za-z0-9_-]{1,100}$/.test(req.headers['x-request-id'])
@@ -70,6 +83,7 @@ export function configureApiApp(app: INestApplication, config: AppConfig, logger
           statusCode: res.statusCode,
           responseBytes: Number(res.getHeader('Content-Length')) || undefined,
           serverTiming: res.getHeader('Server-Timing'),
+          ...(staffCatalog && { catalogStagesMs: res.locals.staffCatalogTiming?.stages }),
           durationMs
         },
         'HTTP request completed'
@@ -96,6 +110,10 @@ export function configureApiApp(app: INestApplication, config: AppConfig, logger
   });
   // Admission control precedes body parsing and AuthMiddleware.
   app.use(admissionMiddleware(app.get(SharedRateStorage)));
+  app.use((_req: Request, res: Response, next: NextFunction) => {
+    if (res.locals.staffCatalogTiming) res.locals.staffCatalogTiming.admittedAt = performance.now();
+    next();
+  });
   // Meta signs the original bytes. Parse only this exact callback as a Buffer.
   app.use('/api/v1/whatsapp/webhook', raw({ type: 'application/json', limit: '1mb' }));
   app.use(

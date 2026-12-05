@@ -84,6 +84,7 @@ import { catalogLanding } from './catalog-landings.js';
 import {
   catalogPageDelta,
   catalogPageReadSchema,
+  cachedStaffListing,
   catalogPreparationSchema,
   prepareCatalogPages,
   publicCatalogPage,
@@ -2443,34 +2444,32 @@ export class StaffCatalogController {
     @Res({ passthrough: true }) response: Response
   ) {
     const started = performance.now();
+    const timing = response.locals?.staffCatalogTiming;
+    if (timing?.admittedAt !== undefined && timing.authenticatedAt !== undefined) {
+      timing.stages = {
+        admission: Math.round(timing.admittedAt - timing.startedAt),
+        authentication: Math.round(timing.authenticatedAt - timing.admittedAt),
+        guards: Math.round(started - timing.authenticatedAt)
+      };
+    }
     const ctx = resolveRequestContext(request);
     requirePermission(ctx, 'catalog.read');
     if (this.isCatalogContributor(ctx)) throw new TenantAccessDeniedError();
     response.setHeader('Cache-Control', 'private, no-store');
     const { knownCards, ...input } = parseWithSchema(catalogPageReadSchema, query);
-    const { configurationVersion, ...fullInput } = input;
-    const load = (previous?: Awaited<ReturnType<typeof publicCatalogPage>>) =>
-      publicCatalogPage(
-        this.database.pool,
-        ctx.organizationId,
-        fullInput,
-        true,
-        undefined,
-        reusablePageCards(previous)
-      );
+    const { configurationVersion } = input;
     if (
       catalogListingListeners.has(ctx.organizationId) &&
       input.department === 'satovi' &&
-      input.page <= 2 &&
       !input.fixedGender &&
       input.prepareOnly !== '1' &&
       (input.pathname === '/catalog' || /^\/brend\/[a-z0-9-]+\/?$/.test(input.pathname ?? '')) &&
       (!input.params || input.params === 'sort=newest')
     ) {
-      const { entry, source } = await cachedCatalogEntry(
-        `${ctx.organizationId}:page:staff:${JSON.stringify(fullInput)}`,
-        load,
-        60_000
+      const { entry, source } = await cachedStaffListing(
+        this.database.pool,
+        ctx.organizationId,
+        input
       );
       response.setHeader(
         'Server-Timing',
@@ -2482,10 +2481,12 @@ export class StaffCatalogController {
         knownCards
       );
     }
-    return catalogPageDelta(
-      await publicCatalogPage(this.database.pool, ctx.organizationId, input, true),
-      knownCards
+    const page = await publicCatalogPage(this.database.pool, ctx.organizationId, input, true);
+    response.setHeader(
+      'Server-Timing',
+      `catalog;dur=${(performance.now() - started).toFixed(1)}, catalog_cache;desc="staff-query"`
     );
+    return catalogPageDelta(page, knownCards);
   }
 
   @Post('admin/catalog/prepare')

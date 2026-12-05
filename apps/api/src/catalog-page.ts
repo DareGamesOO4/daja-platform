@@ -6,8 +6,10 @@ import {
 } from './catalog-projection.js';
 import { scalarText } from './scalar-text.js';
 import {
+  cachedCatalogEntry,
   catalogListingListeners,
   invalidatePublicCatalogCache,
+  reusablePageCards,
   type ListingChange
 } from './public-catalog-cache.js';
 import {
@@ -22,6 +24,7 @@ import {
   publicListingParams
 } from './catalog-page-params.js';
 import { createHash } from 'node:crypto';
+import { setImmediate as yieldToRequests } from 'node:timers/promises';
 import type { Pool } from 'pg';
 import type { PublicProductCard } from '@daja/database';
 import {
@@ -230,6 +233,7 @@ function activeFilters(
 }
 type Card = Awaited<ReturnType<typeof loadCards>>[number];
 const cardCache = new Map<string, { pool: Pool; card: Card; expires: number }>();
+const STAFF_LISTING_TTL = 15 * 60_000;
 let cardGeneration = 0;
 
 async function cards(
@@ -265,7 +269,7 @@ async function cards(
     const boundaries = [card.saleValidUntil, card.nextSaleStartsAt].flatMap((date) =>
       date ? [Date.parse(date)] : []
     );
-    const expires = Math.min(now + 60_000, ...boundaries);
+    const expires = Math.min(now + (includeHidden ? STAFF_LISTING_TTL : 60_000), ...boundaries);
     if (expires <= Date.now() || JSON.stringify(card).length > 16_384) continue;
     const key = prefix + card.productId;
     cardCache.delete(key);
@@ -316,7 +320,7 @@ interface Snapshot {
 // Reuse source-value posting lists across all combinations of facets.
 const sourcePostings = new WeakMap<Snapshot, Map<string, Map<string, Set<Product>>>>();
 const optionPostings = new WeakMap<Snapshot, Map<Option, Set<Product>>>();
-function indexedOptionMatches(data: Snapshot, product: Product, option: Option): boolean {
+function optionMembers(data: Snapshot, option: Option): Set<Product> {
   let options = optionPostings.get(data);
   if (!options) {
     options = new Map();
@@ -354,7 +358,7 @@ function indexedOptionMatches(data: Snapshot, product: Product, option: Option):
     }
     options.set(option, members);
   }
-  return members.has(product);
+  return members;
 }
 const snapshots = new Map<
   string,
@@ -482,66 +486,6 @@ function trimQueryPlans<T>(cache: Map<string, T>, named?: Set<string>) {
       break;
     }
 }
-function carryForwardPlans(previous: Snapshot, next: Snapshot, dirty: Set<string>) {
-  if (previous.namedOrders) next.namedOrders = new Set(previous.namedOrders);
-  if (previous.namedSelections) next.namedSelections = new Set(previous.namedSelections);
-  const newConfiguration = previous.version !== next.version;
-  const before = previous.products.filter((p) => dirty.has(p.id));
-  const after = next.products.filter((p) => dirty.has(p.id));
-  const byId = new Map(after.map((p) => [p.id, p]));
-  // Evaluate just the changed contribution, including counts from self-excluding facets.
-  // An update on another page can affect a counter even when membership is identical.
-  const subset = (source: Snapshot, products: Product[]): Snapshot => ({
-    ...source,
-    products,
-    selections: new Map(),
-    orders: new Map()
-  });
-  const oldSubset = subset(previous, before),
-    newSubset = subset(next, after);
-  for (const [key, selection] of previous.selections) {
-    const [gender, raw] = JSON.parse(key) as [string | null, string];
-    const params = new URLSearchParams(raw);
-    // An option that becomes selectable can change the meaning of the entire query.
-    if (newConfiguration && [...params.keys()].some((key) => key.startsWith('cf_'))) continue;
-    const oldPart = selectProducts(
-      oldSubset,
-      params,
-      gender ?? undefined,
-      Boolean(selection.facets)
-    );
-    const newPart = selectProducts(
-      newSubset,
-      params,
-      gender ?? undefined,
-      Boolean(selection.facets)
-    );
-    const ids = (part: Selection) =>
-      part.products
-        .map((p) => p.id)
-        .sort()
-        .join(',');
-    if (
-      ids(oldPart) !== ids(newPart) ||
-      JSON.stringify(oldPart.facets) !== JSON.stringify(newPart.facets)
-    )
-      continue;
-    next.selections.set(
-      key,
-      newPart.products.length
-        ? { ...selection, products: selection.products.map((p) => byId.get(p.id) ?? p) }
-        : selection
-    );
-  }
-  for (const [key, order] of previous.orders) {
-    const [gender, raw] = JSON.parse(key) as [string | null, string];
-    const params = new URLSearchParams(raw);
-    params.delete('sort');
-    params.sort();
-    if (!next.selections.has(JSON.stringify([gender, params.toString()]))) continue;
-    if (!order.some((p) => dirty.has(p.id))) next.orders.set(key, order);
-  }
-}
 
 function departmentStamp(data: Snapshot) {
   const digest = createHash('sha256').update(data.version);
@@ -631,6 +575,7 @@ export async function warmPublicLists(pool: Pool, g: CatalogGeneration) {
     params.sort();
     const key = params.toString();
     if (plans.has(key)) continue;
+    await yieldToRequests();
     keepNamedPlan(data, params);
     const { filtered, facets } = planCatalogPage(data, params);
     plans.set(key, { params: key, ids: filtered.map((p) => p.id), facets });
@@ -710,7 +655,8 @@ async function projectedSnapshot(pool: Pool, g: CatalogGeneration, department: s
     );
     const brands = await departmentBrandNames(pool, g.org, department);
     const data = buildSnapshot(products, base.data.publishedFilters, brands, department);
-    carryForwardPlans(base.data, data, ids);
+    // Foreground reads plan only the requested page. The background warmer fills
+    // the remaining named routes without making this revision wait for all of them.
     return { revision, data };
   };
   const request = read();
@@ -762,7 +708,11 @@ function snapshot(
   observe?.('cold');
   const entry = {
     pool,
-    expires: Date.now() + SNAPSHOT_TTL,
+    expires:
+      Date.now() +
+      (includeHidden && catalogListingListeners.has(organizationId)
+        ? STAFF_LISTING_TTL
+        : SNAPSHOT_TTL),
     dirty: new Set<string>(),
     promise: loadSnapshot(pool, organizationId, department, includeHidden)
   };
@@ -796,7 +746,7 @@ function selectProducts(
   const cached = data.selections.get(key);
   if (cached && (!withFacets || cached.facets)) return cached;
   const { products, nodes } = data;
-  const matches = (product: Product, option: Option) => indexedOptionMatches(data, product, option);
+  const matches = (product: Product, option: Option) => optionMembers(data, option).has(product);
   const tests = activeFilters(params, nodes, fixedGender, matches);
   const query = params.get('q')?.trim().toLowerCase();
   const failures = new Map<Product, string[]>();
@@ -833,14 +783,24 @@ function selectProducts(
       const options = node.options.filter((option) => option.visible);
       const selected = params.getAll(`cf_${node.id}`);
       const selectedOptions = options.filter((option) => selected.includes(option.id));
+      const subset = candidates.length === products.length ? undefined : new Set(candidates);
       const choices = options
         .map((option) => {
           const others =
             node.match === 'all' ? selectedOptions.filter((other) => other.id !== option.id) : [];
-          let count = 0;
-          for (const product of candidates)
-            if (matches(product, option) && others.every((other) => matches(product, other)))
-              count++;
+          const members = optionMembers(data, option);
+          let count = members.size;
+          if (subset || others.length) {
+            count = 0;
+            const smaller = subset && subset.size < members.size ? subset : members;
+            const larger = smaller === members ? subset : members;
+            for (const product of smaller)
+              if (
+                (!larger || larger.has(product)) &&
+                others.every((other) => matches(product, other))
+              )
+                count++;
+          }
           return {
             value: option.id,
             label: option.label,
@@ -1045,6 +1005,17 @@ export async function publicCatalogPage(
     ...(input.prepareOnly === '1' ? { productIds } : {}),
     ...(hiddenCount === undefined ? {} : { hiddenCount })
   };
+}
+
+export function cachedStaffListing(pool: Pool, organizationId: string, input: Query) {
+  const { department, page, pathname } = input;
+  const query = { department, page, params: 'sort=newest', ...(pathname && { pathname }) };
+  return cachedCatalogEntry(
+    `${organizationId}:page:staff:${JSON.stringify(query)}`,
+    (previous?: Awaited<ReturnType<typeof publicCatalogPage>>) =>
+      publicCatalogPage(pool, organizationId, query, true, undefined, reusablePageCards(previous)),
+    STAFF_LISTING_TTL
+  );
 }
 
 export async function prepareNewestBrandPages(
