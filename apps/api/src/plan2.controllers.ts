@@ -1,5 +1,5 @@
 import { recommendWatches, watchAnswers } from './watch-recommendations.js';
-import { versionedCatalogRead } from './catalog-snapshot-revision.js';
+import { projectedListingEntry, versionedCatalogRead } from './catalog-snapshot-revision.js';
 import { supplierPanelVersions } from './supplier-wake.js';
 import { ApiQuery } from '@nestjs/swagger';
 import { CatalogProjectionService } from './catalog-projection.service.js';
@@ -533,27 +533,10 @@ export class PublicCatalogController {
     const organizationId = this.publicContext(request).organizationId;
     const { knownCards, ...input } = parseWithSchema(catalogPageReadSchema, query);
     if (knownCards) response.setHeader('Cache-Control', 'no-store');
-    if (catalogGeneration.getStore()) {
-      const page = await versionedCatalogRead(this.database.pool, organizationId, () =>
-        publicCatalogPage(this.database.pool, organizationId, input)
-      );
-      const entry = catalogEntry(page, Date.now());
-      if (knownCards)
-        return {
-          ...catalogPageDelta(page, knownCards),
-          _catalogCache: {
-            generatedAt: entry.generatedAt,
-            freshUntil: entry.freshUntil,
-            staleUntil: entry.staleUntil,
-            etag: entry.etag
-          }
-        };
-      return replyCatalog(request, response, entry, 'projection', started);
-    }
     const pathname = input.pathname ?? '';
     const watchLanding =
       input.department === 'satovi' &&
-      (catalogLanding(pathname) || /^\/brend\/[a-z0-9][a-z0-9-]{0,180}$/.test(pathname));
+      (Boolean(catalogLanding(pathname)) || /^\/brend\/[a-z0-9][a-z0-9-]{0,180}$/.test(pathname));
     const admitted =
       input.page === 1 &&
       input.prepareOnly !== '1' &&
@@ -569,6 +552,20 @@ export class PublicCatalogController {
           '/daljinski'
         ].includes(pathname) ||
         watchLanding);
+    if (catalogGeneration.getStore()) {
+      const { entry, source } = await projectedListingEntry(
+        this.database.pool,
+        organizationId,
+        input,
+        this.config.PUBLIC_CATALOG_CACHE_V2 && admitted,
+        bypassCatalogCache(request)
+      );
+      if (knownCards) {
+        const { value, ...metadata } = entry;
+        return { ...catalogPageDelta(value, knownCards), _catalogCache: metadata };
+      }
+      return replyCatalog(request, response, entry, source, started);
+    }
     const prepared = this.brandCache.get(organizationId, input);
     const cached = !bypassCatalogCache(request) && !prepared?.reusableCards ? prepared : undefined;
     const loadPage = (previous?: Awaited<ReturnType<typeof publicCatalogPage>>) =>

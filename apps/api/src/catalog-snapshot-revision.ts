@@ -1,6 +1,8 @@
 import { createHash } from 'node:crypto';
 import type { Pool } from 'pg';
 import { catalogGeneration } from './catalog-generation.js';
+import { publicCatalogPage } from './catalog-page.js';
+import { catalogEntry } from './public-catalog-cache.js';
 
 export async function catalogSnapshotRevision(pool: Pool, org: string, currentRead = false) {
   const generation = currentRead ? catalogGeneration.getStore() : undefined;
@@ -38,10 +40,77 @@ export async function catalogSnapshotRevision(pool: Pool, org: string, currentRe
 
 // Publish a token only when every read contributing to this result was bracketed
 // by the same committed projection and there was no overdue price or product work.
-export async function versionedCatalogRead<T>(pool: Pool, org: string, read: () => Promise<T>) {
+export async function versionedCatalogRead<T extends object>(
+  pool: Pool,
+  org: string,
+  read: () => Promise<T>
+) {
   const before = await catalogSnapshotRevision(pool, org, true);
+  return readAtRevision(pool, org, before, read);
+}
+
+async function readAtRevision<T extends object>(
+  pool: Pool,
+  org: string,
+  before: string | undefined,
+  read: () => Promise<T>
+): Promise<T & { catalogRevision?: string }> {
   const value = await read();
   if (before && before === (await catalogSnapshotRevision(pool, org, true)))
     return { ...value, catalogRevision: before };
   return value;
+}
+
+type Listing = Awaited<ReturnType<typeof publicCatalogPage>> & { catalogRevision?: string };
+type RetainedListing = { page: Listing; until: number };
+const retainedListings = new WeakMap<Pool, Map<string, RetainedListing>>();
+
+export async function projectedListingEntry(
+  pool: Pool,
+  org: string,
+  input: Parameters<typeof publicCatalogPage>[2],
+  cacheable: boolean,
+  refresh: boolean
+) {
+  if (!cacheable) {
+    const page = await versionedCatalogRead(pool, org, () => publicCatalogPage(pool, org, input));
+    return { entry: catalogEntry(page, Date.now()), source: 'projection' };
+  }
+
+  const { configurationVersion, ...fullInput } = input;
+  const key = JSON.stringify([org, fullInput]);
+  let listings = retainedListings.get(pool);
+  if (!listings) {
+    listings = new Map<string, RetainedListing>();
+    retainedListings.set(pool, listings);
+  }
+  // Confirm after this visitor arrives, including on replicas that haven't received a notification.
+  const revision = await catalogSnapshotRevision(pool, org, true);
+  const retained = listings.get(key);
+  let page: Listing;
+  let source = 'projection';
+  if (
+    !refresh &&
+    revision &&
+    retained?.page.catalogRevision === revision &&
+    retained.until > Date.now()
+  ) {
+    page = retained.page;
+    source = 'projection-memory';
+  } else {
+    page = await readAtRevision(pool, org, revision, () => publicCatalogPage(pool, org, fullInput));
+    if (page.catalogRevision) {
+      const now = Date.now();
+      const until = catalogEntry(page, now, 3_600_000).freshUntil;
+      if (until > now) {
+        listings.delete(key);
+        listings.set(key, { page, until });
+        if (listings.size > 32) listings.delete(listings.keys().next().value!);
+      }
+    }
+  }
+  // Conditional filter configurations and card deltas are per caller.
+  const { configuration: _configuration, ...listing } = page;
+  const value = configurationVersion === page.configurationVersion ? listing : page;
+  return { entry: catalogEntry(value, Date.now()), source };
 }
