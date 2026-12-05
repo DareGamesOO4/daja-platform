@@ -21,6 +21,18 @@ import { apiUnderLoad } from './runtime/abuse-protection.js';
 // The audit context accepts labels, while sync trace columns require UUIDs.
 // A delivery's own ID stays stable across retries and across its variants.
 const syncUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+// Redis also reports common failures as plain Errors without a code. Only
+// expose known categories; provider messages can contain command arguments.
+function redisFailureReason(error: unknown) {
+  if (!(error instanceof Error)) return undefined;
+  if (error.message === 'Command timed out') return 'command_timeout';
+  if (error.message === 'Connection is closed.') return 'connection_closed';
+  if (error.message === "Stream isn't writeable and enableOfflineQueue options is false")
+    return 'connection_not_ready';
+  return /^(OOM|READONLY|NOAUTH|NOPERM|WRONGTYPE|EXECABORT|LOADING)\b/.exec(error.message)?.[1];
+}
+
 export async function enqueueCatalogDelivery(
   client: pg.PoolClient,
   ctx: RequestContext | SystemRequestContext,
@@ -134,7 +146,8 @@ export class CatalogDeliveryService implements OnModuleInit, OnModuleDestroy {
       .catch(() => {});
   }
 
-  async invalidateKeys(keys: string[]) {
+  async invalidateKeys(keys: string[], onStep?: (step: string) => void) {
+    onStep?.('local_cache_invalidate');
     const products = keys.flatMap((key) => {
       const match = /^catalog:slug:public-v4:([^:]+):(.+)$/.exec(key);
       return match?.[1] && match[2] ? [{ org: match[1], slug: match[2] }] : [];
@@ -146,12 +159,15 @@ export class CatalogDeliveryService implements OnModuleInit, OnModuleDestroy {
         catalogListingListeners.has(org) ? 'preserve' : undefined,
         slug
       );
+    onStep?.('redis_connect');
     const connecting = this.connectCache();
     if (connecting) await connecting;
     if (!products.length) {
+      onStep?.('redis_delete_keys');
       await this.cache.del(...keys);
       return;
     }
+    onStep?.('redis_transaction');
     const transaction = this.cache.multi();
     for (const org of organizations)
       transaction.set(productCacheEpoch(org), randomUUID(), 'EX', 600);
@@ -160,8 +176,13 @@ export class CatalogDeliveryService implements OnModuleInit, OnModuleDestroy {
       ...products.map((product) => productCacheKey(product.org, product.slug))
     );
     const results = await transaction.exec();
-    if (!results || results.some(([error]) => error))
-      throw new Error('Public cache invalidation failed');
+    if (!results) throw new Error('Public cache invalidation failed');
+    for (const [index, [error]] of results.entries()) {
+      if (error) {
+        onStep?.(index < organizations.size ? 'redis_set_epoch' : 'redis_delete_keys');
+        throw error;
+      }
+    }
   }
   async refreshProductReviews(organizationId: string, productId: string) {
     // Review writes have already succeeded. Cache failure must not make the
@@ -289,15 +310,26 @@ export class CatalogDeliveryService implements OnModuleInit, OnModuleDestroy {
              available_at=now()+($2 * interval '1 second') WHERE id=$1`,
               [row.id, Math.min(300, 2 ** Math.min(row.attempts + 1, 8))]
             );
-            this.logger.warn({ err: error }, 'Catalog projection will retry');
+            this.logger.warn(
+              {
+                err: error,
+                deliveryId: row.id,
+                attempt: row.attempts + 1,
+                step: 'project_product'
+              },
+              'Catalog projection will retry'
+            );
             return undefined;
           }
         }
       );
       if (!delivered) return;
+      const attempt = delivered.attempts + 1;
+      const fields = { deliveryId: delivered.id, attempt };
+      let step = 'prepare_cache_keys';
       try {
         const prefix = delivered.organization_id;
-        await this.invalidateKeys([
+        const keys = [
           ...delivered.cache_keys,
           ...[
             'sitemap',
@@ -320,27 +352,57 @@ export class CatalogDeliveryService implements OnModuleInit, OnModuleDestroy {
               (k) => `catalog:${k}:${prefix}:${slug}`
             )
           )
-        ]);
+        ];
+        await this.invalidateKeys(keys, (current) => {
+          step = current;
+        });
+        step = 'search_invalidate';
         invalidateCatalogSearch(prefix);
-        await this.database.pool.query(
-          'UPDATE catalog_deliveries SET completed_at=now(), last_error_code=NULL WHERE id=$1 AND completed_at IS NULL',
-          [delivered.id]
-        );
         // Cache/network calls run after COMMIT; no DB connection waits on Redis.
         // A crash can repeat invalidation/notifications, but not the persisted projection.
+        step = 'realtime_publish';
         for (const slug of delivered.slugs)
           this.realtime.publish({
             organizationId: prefix,
             event: 'product.updated',
             payload: { productId: delivered.product_id, slug }
           });
-      } catch (error) {
-        await this.database.pool.query(
-          `UPDATE catalog_deliveries SET attempts=attempts+1, last_error_code='DELIVERY_RETRY',
-             available_at=now()+($2 * interval '1 second') WHERE id=$1 AND completed_at IS NULL`,
-          [delivered.id, Math.min(300, 2 ** Math.min(delivered.attempts + 1, 8))]
+        step = 'delivery_complete';
+        const completed = await this.database.pool.query(
+          'UPDATE catalog_deliveries SET completed_at=now(), last_error_code=NULL WHERE id=$1 AND attempts=$2 AND completed_at IS NULL',
+          [delivered.id, delivered.attempts]
         );
-        this.logger.warn({ err: error }, 'Catalog cache delivery will retry');
+        if (completed.rowCount && delivered.attempts > 0)
+          this.logger.info(fields, 'Catalog delivery succeeded after retry');
+      } catch (error) {
+        const retryDelaySeconds = Math.min(300, 2 ** Math.min(attempt, 8));
+        const failure = {
+          ...fields,
+          step,
+          err: error,
+          ...(step.startsWith('redis_') && {
+            redisStatus: this.cache.status,
+            redisReason: redisFailureReason(error)
+          })
+        };
+        try {
+          const scheduled = await this.database.pool.query(
+            `UPDATE catalog_deliveries SET attempts=attempts+1, last_error_code='DELIVERY_RETRY',
+               available_at=now()+($2 * interval '1 second') WHERE id=$1 AND attempts=$3 AND completed_at IS NULL`,
+            [delivered.id, retryDelaySeconds, delivered.attempts]
+          );
+          if (scheduled.rowCount)
+            this.logger.warn(
+              { ...failure, retryDelaySeconds },
+              'Catalog cache delivery will retry'
+            );
+        } catch (scheduleError) {
+          this.logger.warn(failure, 'Catalog cache delivery failed');
+          this.logger.error(
+            { ...fields, step: 'schedule_retry', err: scheduleError },
+            'Catalog delivery retry could not be recorded'
+          );
+        }
       }
     } catch (error) {
       this.logger.warn({ err: error }, 'Catalog delivery will retry');
