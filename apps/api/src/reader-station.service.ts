@@ -652,7 +652,7 @@ export class ReaderStationService {
     )
       return resolved;
     const details = await this.database.query<Record<string, unknown>>(
-      `SELECT p.id AS "productId", v.id AS "variantId", p.name, p.slug, v.label_sku AS sku, v.barcode,
+      `SELECT p.id AS "productId", v.id AS "variantId", p.name, p.slug, v.sku, v.barcode,
               brand.name AS "brandName", v.mpn AS "modelNumber", v.gender, department.slug AS "departmentSlug",
               v.pos_name AS "variantName", v.current_price_amount::double precision AS "priceMinor", v.currency,
               COALESCE(inventory.quantity,0) AS quantity, location.name AS "locationName", zone.name AS "zoneName", bin.name AS "binName",

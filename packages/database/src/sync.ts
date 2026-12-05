@@ -471,7 +471,7 @@ export class SyncRepository {
               p.brand_id AS "brandId", b.name AS "brandName",
               p.primary_category_id AS "categoryId", c.name AS "categoryName", p.version AS "productVersion",
               v.id AS "variantId", v.sku, v.barcode, v.name AS "variantName", v.gender,
-              v.current_price_amount AS "priceAmount", v.currency, (v.attributes - '_posName' - '_labelSku') || jsonb_strip_nulls(jsonb_build_object('_posName', v.pos_name, '_labelSku', v.label_sku)) AS attributes, v.active, v.published,
+              v.current_price_amount AS "priceAmount", v.currency, (v.attributes - '_posName' - '_labelSku') || jsonb_strip_nulls(jsonb_build_object('_posName', v.pos_name)) AS attributes, v.active, v.published,
               v.created_at AS "variantCreatedAt", v.updated_at AS "variantUpdatedAt",
               v.version AS "variantVersion", media.public_url AS "imageUri",
               sale.amount_minor AS "salePriceAmount", sale.currency AS "saleCurrency", sale.valid_from AS "saleValidFrom", sale.valid_until AS "saleValidUntil",

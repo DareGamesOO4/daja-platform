@@ -2693,8 +2693,6 @@ export class OperationalSyncProjector {
     const savedCatalogOptions = record(inputAttributes._catalogSpecOptions) ?? {};
     const posName =
       typeof inputAttributes._posName === 'string' ? inputAttributes._posName.trim() : null;
-    const labelSku =
-      typeof inputAttributes._labelSku === 'string' ? inputAttributes._labelSku.trim() : null;
     const variantAttributes = Object.fromEntries(
       Object.entries(inputAttributes).filter(
         ([key]) => !['_variantName', '_catalogSpecOptions', '_posName', '_labelSku'].includes(key)
@@ -2816,8 +2814,8 @@ export class OperationalSyncProjector {
         ]
       );
       await this.client.query(
-        `INSERT INTO product_variants (id, organization_id, product_id, sku, barcode, pos_name, gender, current_price_amount, currency, attributes, active, published, label_sku)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10::jsonb, $11, $12, $13)`,
+        `INSERT INTO product_variants (id, organization_id, product_id, sku, barcode, pos_name, gender, current_price_amount, currency, attributes, active, published)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10::jsonb, $11, $12)`,
         [
           resolvedVariantId,
           ctx.organizationId,
@@ -2830,8 +2828,7 @@ export class OperationalSyncProjector {
           currency,
           JSON.stringify(variantAttributes),
           boolean(input, 'active', true),
-          boolean(input, 'published', true),
-          labelSku || null
+          boolean(input, 'published', true)
         ]
       );
       if (input.supplierUrl !== undefined) {
@@ -3001,7 +2998,7 @@ export class OperationalSyncProjector {
       ]
     );
     await this.client.query(
-      `UPDATE product_variants SET sku = $3, barcode = COALESCE(NULLIF($4, ''), barcode), pos_name = NULLIF(COALESCE($5::text, pos_name), ''), label_sku = NULLIF(COALESCE($12::text, label_sku), ''), gender = COALESCE($6, gender), current_price_amount = COALESCE($7, current_price_amount), currency = COALESCE($8, currency),
+      `UPDATE product_variants SET sku = $3, barcode = COALESCE(NULLIF($4, ''), barcode), pos_name = NULLIF(COALESCE($5::text, pos_name), ''), gender = COALESCE($6, gender), current_price_amount = COALESCE($7, current_price_amount), currency = COALESCE($8, currency),
        attributes = COALESCE($9::jsonb, attributes), active = $10, published = $11, version = version + 1, updated_at = now()
        WHERE organization_id = $1 AND id = $2`,
       [
@@ -3015,8 +3012,7 @@ export class OperationalSyncProjector {
         preserveRegular ? null : currency,
         input.attributes === undefined ? null : JSON.stringify(variantAttributes),
         boolean(input, 'active', true),
-        boolean(input, 'published', true),
-        labelSku
+        boolean(input, 'published', true)
       ]
     );
     if (input.supplierUrl !== undefined) {
@@ -3465,7 +3461,7 @@ export class OperationalSyncProjector {
               v.id AS "variantId", v.sku, v.barcode, v.name AS "variantName", v.gender,
               v.current_price_amount AS "priceAmount",
               regular_clock.saved_at AS "regularPriceSavedAt", promotion_clock.saved_at AS "promotionPriceSavedAt",
-              v.currency, (v.attributes - '_posName' - '_labelSku') || jsonb_strip_nulls(jsonb_build_object('_posName', v.pos_name, '_labelSku', v.label_sku)) AS attributes, v.active, v.published, v.created_at AS "variantCreatedAt", v.updated_at AS "variantUpdatedAt",
+              v.currency, (v.attributes - '_posName' - '_labelSku') || jsonb_strip_nulls(jsonb_build_object('_posName', v.pos_name)) AS attributes, v.active, v.published, v.created_at AS "variantCreatedAt", v.updated_at AS "variantUpdatedAt",
               v.version AS "variantVersion", media.public_url AS "imageUri",
               sale.amount_minor AS "salePriceAmount", sale.currency AS "saleCurrency", sale.valid_from AS "saleValidFrom", sale.valid_until AS "saleValidUntil",
               cost.amount_minor AS "costAmount",
