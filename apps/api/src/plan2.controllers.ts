@@ -562,6 +562,10 @@ export class PublicCatalogController {
       );
       if (knownCards) {
         const { value, ...metadata } = entry;
+        response.setHeader(
+          'Server-Timing',
+          `catalog;dur=${(performance.now() - started).toFixed(1)}, catalog_cache;desc="${source}"`
+        );
         return { ...catalogPageDelta(value, knownCards), _catalogCache: metadata };
       }
       return replyCatalog(request, response, entry, source, started);
@@ -2438,16 +2442,18 @@ export class StaffCatalogController {
     @Query() query: Record<string, string | undefined>,
     @Res({ passthrough: true }) response: Response
   ) {
+    const started = performance.now();
     const ctx = resolveRequestContext(request);
     requirePermission(ctx, 'catalog.read');
     if (this.isCatalogContributor(ctx)) throw new TenantAccessDeniedError();
     response.setHeader('Cache-Control', 'private, no-store');
     const { knownCards, ...input } = parseWithSchema(catalogPageReadSchema, query);
+    const { configurationVersion, ...fullInput } = input;
     const load = (previous?: Awaited<ReturnType<typeof publicCatalogPage>>) =>
       publicCatalogPage(
         this.database.pool,
         ctx.organizationId,
-        input,
+        fullInput,
         true,
         undefined,
         reusablePageCards(previous)
@@ -2458,17 +2464,28 @@ export class StaffCatalogController {
       input.page <= 2 &&
       !input.fixedGender &&
       input.prepareOnly !== '1' &&
-      /^\/brend\/[a-z0-9-]+\/?$/.test(input.pathname ?? '') &&
+      (input.pathname === '/catalog' || /^\/brend\/[a-z0-9-]+\/?$/.test(input.pathname ?? '')) &&
       (!input.params || input.params === 'sort=newest')
     ) {
-      const { entry } = await cachedCatalogEntry(
-        `${ctx.organizationId}:page:staff:${JSON.stringify(input)}`,
+      const { entry, source } = await cachedCatalogEntry(
+        `${ctx.organizationId}:page:staff:${JSON.stringify(fullInput)}`,
         load,
         60_000
       );
-      return catalogPageDelta(entry.value, knownCards);
+      response.setHeader(
+        'Server-Timing',
+        `catalog;dur=${(performance.now() - started).toFixed(1)}, catalog_cache;desc="staff-${source}"`
+      );
+      const { configuration: _configuration, ...listing } = entry.value;
+      return catalogPageDelta(
+        configurationVersion === listing.configurationVersion ? listing : entry.value,
+        knownCards
+      );
     }
-    return catalogPageDelta(await load(), knownCards);
+    return catalogPageDelta(
+      await publicCatalogPage(this.database.pool, ctx.organizationId, input, true),
+      knownCards
+    );
   }
 
   @Post('admin/catalog/prepare')

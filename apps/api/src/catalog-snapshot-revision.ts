@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import type { Pool } from 'pg';
 import { catalogGeneration } from './catalog-generation.js';
-import { publicCatalogPage } from './catalog-page.js';
+import { publicCatalogPage, readPreparedFirstPage } from './catalog-page.js';
 import { catalogEntry } from './public-catalog-cache.js';
 
 export async function catalogSnapshotRevision(pool: Pool, org: string, currentRead = false) {
@@ -98,7 +98,15 @@ export async function projectedListingEntry(
     page = retained.page;
     source = 'projection-memory';
   } else {
-    page = await readAtRevision(pool, org, revision, () => publicCatalogPage(pool, org, fullInput));
+    const generation = catalogGeneration.getStore();
+    page = await readAtRevision(pool, org, revision, async () => {
+      const prepared = generation && (await readPreparedFirstPage(pool, generation, fullInput));
+      if (prepared) {
+        source = 'projection-prepared';
+        return prepared;
+      }
+      return publicCatalogPage(pool, org, fullInput);
+    });
     if (page.catalogRevision) {
       const now = Date.now();
       const until = catalogEntry(page, now, 3_600_000).freshUntil;

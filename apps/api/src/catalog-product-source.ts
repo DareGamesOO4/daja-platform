@@ -74,7 +74,11 @@ export async function loadCards(
     .map((card) => compactCatalogCard(organizationId, card));
 }
 
-export function compactCatalogCard(organizationId: string, card: PublicProductCard) {
+export function compactCatalogCard(
+  organizationId: string,
+  card: PublicProductCard,
+  version?: string
+) {
   const { attributes: _attributes, features: _features, ...compact } = card;
   const value = {
     ...compact,
@@ -85,9 +89,9 @@ export function compactCatalogCard(organizationId: string, card: PublicProductCa
       sources: image.sources
     }))
   };
-  const encoded = JSON.stringify(value);
   return {
     ...value,
-    cardVersion: createHash('sha256').update(encoded).digest('base64url').slice(0, 22)
+    cardVersion:
+      version ?? createHash('sha256').update(JSON.stringify(value)).digest('base64url').slice(0, 22)
   };
 }

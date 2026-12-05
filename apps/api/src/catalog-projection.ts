@@ -228,7 +228,8 @@ export async function projectionSchedule(pool: Pool, org: string) {
     CROSS JOIN LATERAL (SELECT min(due_at) AS work_at FROM public_catalog_work
       WHERE organization_id=s.organization_id AND generation=s.active) w
     CROSS JOIN LATERAL (SELECT min(coalesce(lease_until,now())) AS list_at FROM public_catalog_list_state
-      WHERE organization_id=s.organization_id AND generation=s.active AND dirty) l
+      WHERE organization_id=s.organization_id AND generation=s.active
+        AND (dirty OR first_page_index->>'revision' IS DISTINCT FROM revision::text)) l
     CROSS JOIN (SELECT ((now() AT TIME ZONE 'Europe/Belgrade')-interval '5 hours')::date AS shop_day) d
     WHERE s.organization_id=$1`,
     [org]

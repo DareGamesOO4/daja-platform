@@ -23,7 +23,13 @@ import {
 } from './catalog-page-params.js';
 import { createHash } from 'node:crypto';
 import type { Pool } from 'pg';
-import { productsSnapshot, loadCards, type Product } from './catalog-product-source.js';
+import type { PublicProductCard } from '@daja/database';
+import {
+  productsSnapshot,
+  loadCards,
+  compactCatalogCard,
+  type Product
+} from './catalog-product-source.js';
 import { z } from 'zod';
 import { automaticFilterOptions } from './catalog-filter-options.js';
 import { initializeCatalogFilters } from './catalog-filters-defaults.js';
@@ -580,8 +586,10 @@ export async function warmPublicLists(pool: Pool, g: CatalogGeneration) {
     plan_settings: Record<string, string>;
   }>(
     `WITH target AS (SELECT department FROM public_catalog_list_state
-       WHERE organization_id=$1 AND generation=$2 AND dirty AND (lease_until IS NULL OR lease_until<=now())
-       ORDER BY department FOR UPDATE SKIP LOCKED LIMIT 1)
+       WHERE organization_id=$1 AND generation=$2
+         AND (dirty OR first_page_index->>'revision' IS DISTINCT FROM revision::text)
+         AND (lease_until IS NULL OR lease_until<=now())
+       ORDER BY (department='satovi' AND first_page_index IS NULL) DESC, department FOR UPDATE SKIP LOCKED LIMIT 1)
      UPDATE public_catalog_list_state l SET lease=gen_random_uuid(), lease_until=now()+interval '5 minutes'
        FROM target,public_catalog_store s WHERE l.organization_id=$1 AND l.generation=$2 AND l.department=target.department
        AND s.organization_id=l.organization_id RETURNING l.department,l.revision,l.lease,s.plan_settings`,
@@ -595,13 +603,28 @@ export async function warmPublicLists(pool: Pool, g: CatalogGeneration) {
   for (const node of data.nodes.filter((n) => n.sources.includes('brand')))
     for (const option of node.options.filter((o) => o.visible))
       queries.push(new URLSearchParams({ ['cf_' + node.id]: option.id }));
-  if (department === 'satovi')
-    for (const path of [
-      '/muski-satovi',
-      '/zenski-satovi',
-      ...catalogLandings.map((item) => item.path)
-    ])
-      queries.push(publicListingParams(new URLSearchParams(), data.configuration, path));
+  const paths = new Set(['', department === 'satovi' ? '/catalog' : '/' + department]);
+  if (department === 'satovi') {
+    paths.add('/muski-satovi');
+    paths.add('/zenski-satovi');
+    for (const { path } of catalogLandings) paths.add(path);
+    for (const node of data.nodes.filter((n) => n.sources.includes('brand'))) {
+      for (const { slug, option } of catalogOptionEntries(node)) {
+        if (option.visible) paths.add('/brend/' + slug);
+      }
+    }
+  }
+  const routes: Record<string, string> = {};
+  for (const path of paths) {
+    const params = publicListingParams(
+      new URLSearchParams({ sort: 'newest' }),
+      data.configuration,
+      path
+    );
+    params.sort();
+    routes[path] = params.toString();
+    queries.push(params);
+  }
   const plans = new Map<string, { params: string; ids: string[]; facets: Record<string, Facet> }>();
   for (const params of queries) {
     params.set('sort', 'newest');
@@ -618,9 +641,24 @@ export async function warmPublicLists(pool: Pool, g: CatalogGeneration) {
     await client.query('BEGIN');
     const current = await client.query<{ dirty: boolean }>(
       `UPDATE public_catalog_list_state SET lease=NULL,lease_until=NULL,dirty=revision<>$5,
-      stamp=CASE WHEN revision=$5 THEN $6 ELSE stamp END
+      stamp=CASE WHEN revision=$5 THEN $6 ELSE stamp END,
+      first_page_index=CASE WHEN revision=$5 THEN $7::jsonb ELSE first_page_index END
       WHERE organization_id=$1 AND generation=$2 AND department=$3 AND lease=$4 RETURNING dirty`,
-      [g.org, g.id, department, job.lease, job.revision, stamp]
+      [
+        g.org,
+        g.id,
+        department,
+        job.lease,
+        job.revision,
+        stamp,
+        JSON.stringify({
+          revision: job.revision,
+          routes,
+          configuration: data.configuration,
+          configurationVersion: data.version,
+          landingPages: availableLandings(data.products)
+        })
+      ]
     );
     if (current.rows[0]?.dirty === false) {
       await client.query(
@@ -889,6 +927,45 @@ function planCatalogPage(
 }
 
 const CATALOG_PAGE_SIZE = 32;
+// One database snapshot supplies the prepared order, counts, filters and the
+// current projected cards. A card-only write never requires rebuilding a brand.
+export async function readPreparedFirstPage(pool: Pool, g: CatalogGeneration, input: Query) {
+  const result = await pool.query<{
+    total: number;
+    facets: Record<string, Facet>;
+    configuration: Configuration;
+    version: string;
+    landings: ReturnType<typeof availableLandings>;
+    cards: { card: PublicProductCard; version: string }[];
+  }>(
+    `
+    SELECT cardinality(l.ids) AS total,l.facets,s.first_page_index->'configuration' AS configuration,
+      s.first_page_index->>'configurationVersion' AS version,s.first_page_index->'landingPages' AS landings,
+      ARRAY(SELECT jsonb_build_object('card',r.card - ARRAY['attributes','features'],'version',r.card_tag)
+        FROM unnest(l.ids[1:$5]) WITH ORDINALITY AS ids(id,position)
+        JOIN public_catalog_records r ON r.organization_id=l.organization_id AND r.generation=l.generation
+          AND r.product_id=ids.id AND r.card IS NOT NULL ORDER BY ids.position) AS cards
+    FROM public_catalog_list_state s JOIN public_catalog_lists l USING(organization_id,generation,department)
+    WHERE s.organization_id=$1 AND s.generation=$2 AND s.department=$3 AND NOT s.dirty
+      AND s.first_page_index->>'revision'=s.revision::text
+      AND l.params=(s.first_page_index->'routes'->>$4::text)`,
+    [g.org, g.id, input.department, input.pathname ?? '', CATALOG_PAGE_SIZE]
+  );
+  const row = result.rows[0];
+  if (!row) return undefined;
+  return {
+    total: row.total,
+    page: 1,
+    perPage: CATALOG_PAGE_SIZE,
+    landingPages: row.landings,
+    configurationVersion: row.version,
+    facets: row.facets,
+    items: row.cards.map(({ card, version }) => compactCatalogCard(g.org, card, version)),
+    ...(input.pathname ? { pathname: input.pathname } : {}),
+    configuration: row.configuration
+  };
+}
+
 function catalogPageMetadata(
   data: Snapshot,
   total: number,
