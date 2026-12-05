@@ -1,4 +1,5 @@
 import { performance } from 'node:perf_hooks';
+import { observeCatalogPool } from './catalog-request-timing.js';
 import pg, { type QueryResult, type QueryResultRow } from 'pg';
 import type { AppConfig } from '@daja/config';
 import type { Logger } from '@daja/observability';
@@ -48,6 +49,7 @@ export function createDatabase(config: AppConfig, logger: Logger): Database {
     options: '-c search_path=public'
   });
 
+  observeCatalogPool(pool);
   pool.on('error', (error) => {
     logger.error({ err: error }, 'PostgreSQL pool error');
   });

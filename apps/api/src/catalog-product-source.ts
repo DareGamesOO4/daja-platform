@@ -1,3 +1,4 @@
+import { catalogRequestTiming } from '@daja/database';
 import type { Pool } from 'pg';
 import { CatalogRepository, type PublicProductCard } from '@daja/database';
 import { createHash } from 'node:crypto';
@@ -79,19 +80,25 @@ export function compactCatalogCard(
   card: PublicProductCard,
   version?: string
 ) {
-  const { attributes: _attributes, features: _features, ...compact } = card;
-  const value = {
-    ...compact,
-    catalogChangeKey: catalogChangeKey(organizationId, card.productId),
-    images: compact.images.map((image) => ({
-      url: image.url,
-      thumb: image.thumb,
-      sources: image.sources
-    }))
-  };
-  return {
-    ...value,
-    cardVersion:
-      version ?? createHash('sha256').update(JSON.stringify(value)).digest('base64url').slice(0, 22)
-  };
+  const end = catalogRequestTiming.getStore()?.begin('card_cpu');
+  try {
+    const { attributes: _attributes, features: _features, ...compact } = card;
+    const value = {
+      ...compact,
+      catalogChangeKey: catalogChangeKey(organizationId, card.productId),
+      images: compact.images.map((image) => ({
+        url: image.url,
+        thumb: image.thumb,
+        sources: image.sources
+      }))
+    };
+    return {
+      ...value,
+      cardVersion:
+        version ??
+        createHash('sha256').update(JSON.stringify(value)).digest('base64url').slice(0, 22)
+    };
+  } finally {
+    end?.();
+  }
 }

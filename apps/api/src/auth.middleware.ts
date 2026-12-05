@@ -1,3 +1,4 @@
+import { catalogRequestTiming } from '@daja/database';
 import { Inject, Injectable, type NestMiddleware } from '@nestjs/common';
 import type { NextFunction, Request, Response } from 'express';
 import { createRequestId } from '@daja/shared';
@@ -37,6 +38,7 @@ export class AuthMiddleware implements NestMiddleware {
             createRequestId()
         };
       }
+      catalogRequestTiming.getStore()?.mark('authenticated');
       if (response.locals?.staffCatalogTiming)
         response.locals.staffCatalogTiming.authenticatedAt = performance.now();
       next();

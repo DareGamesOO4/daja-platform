@@ -1,3 +1,4 @@
+import { catalogRequestTiming } from '@daja/database';
 import { catalogGeneration } from './catalog-generation.js';
 import { createHash } from 'node:crypto';
 import { ServiceUnavailableException } from '@nestjs/common';
@@ -129,31 +130,36 @@ export function catalogEntry<T extends Value>(
   generatedAt: number,
   ttl = FRESH_MS
 ): Entry<T> {
-  const boundary = (input: unknown): number => {
-    if (!input || typeof input !== 'object') return Infinity;
-    if (Array.isArray(input))
-      return (input as unknown[]).reduce<number>(
-        (end, item) => Math.min(end, boundary(item)),
-        Infinity
+  const end = catalogRequestTiming.getStore()?.begin('etag');
+  try {
+    const boundary = (input: unknown): number => {
+      if (!input || typeof input !== 'object') return Infinity;
+      if (Array.isArray(input))
+        return (input as unknown[]).reduce<number>(
+          (end, item) => Math.min(end, boundary(item)),
+          Infinity
+        );
+      const item = input as Record<string, unknown>;
+      const times = [item.saleValidUntil, item.nextSaleStartsAt]
+        .map((date) => (typeof date === 'string' ? Date.parse(date) : NaN))
+        .filter(Number.isFinite);
+      return Math.min(
+        ...times,
+        boundary(item.items),
+        boundary(item.groups),
+        boundary(item.variantGroup)
       );
-    const item = input as Record<string, unknown>;
-    const times = [item.saleValidUntil, item.nextSaleStartsAt]
-      .map((date) => (typeof date === 'string' ? Date.parse(date) : NaN))
-      .filter(Number.isFinite);
-    return Math.min(
-      ...times,
-      boundary(item.items),
-      boundary(item.groups),
-      boundary(item.variantGroup)
-    );
-  };
-  return {
-    value,
-    generatedAt,
-    freshUntil: Math.min(generatedAt + ttl, boundary(value)),
-    staleUntil: generatedAt + 300_000,
-    etag: `W/"catalog-${createHash('sha256').update(JSON.stringify(value)).digest('base64url')}"`
-  };
+    };
+    return {
+      value,
+      generatedAt,
+      freshUntil: Math.min(generatedAt + ttl, boundary(value)),
+      staleUntil: generatedAt + 300_000,
+      etag: `W/"catalog-${createHash('sha256').update(JSON.stringify(value)).digest('base64url')}"`
+    };
+  } finally {
+    end?.();
+  }
 }
 
 export function bypassCatalogCache(request: Request) {

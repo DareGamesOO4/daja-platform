@@ -1,3 +1,4 @@
+import { measureCatalogWait, catalogRequestTiming } from '@daja/database';
 import {
   catalogGeneration,
   projectedCards,
@@ -962,9 +963,12 @@ export async function publicCatalogPage(
 ) {
   const started = performance.now();
   let cache: 'warm' | 'cold' = 'cold';
-  const data = await snapshot(pool, organizationId, input.department, includeHidden, (value) => {
-    cache = value;
-  });
+  const data = await measureCatalogWait('snapshot', () =>
+    snapshot(pool, organizationId, input.department, includeHidden, (value) => {
+      cache = value;
+    })
+  );
+  const planned = catalogRequestTiming.getStore()?.begin('plan');
   const snapshotMs = performance.now() - started;
   const rawParams = new URLSearchParams(input.params);
   const params = input.pathname
@@ -986,11 +990,14 @@ export async function publicCatalogPage(
     .slice((page - 1) * perPage, page * perPage)
     .map((product) => product.id);
   // Planning resolves membership/order only. No card, gallery or stock query.
+  planned?.();
   const cardQueryStarted = performance.now();
   const items =
     input.prepareOnly === '1'
       ? []
-      : await cards(pool, organizationId, productIds, includeHidden, previousCards);
+      : await measureCatalogWait('cards', () =>
+          cards(pool, organizationId, productIds, includeHidden, previousCards)
+        );
   observe?.({
     cache,
     snapshotMs,

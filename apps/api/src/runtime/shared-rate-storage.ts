@@ -1,3 +1,4 @@
+import { measureCatalogWait } from '@daja/database';
 import { createHash } from 'node:crypto';
 import { Redis } from 'ioredis';
 import type { ThrottlerStorage } from '@nestjs/throttler';
@@ -32,9 +33,12 @@ export class SharedRateStorage implements ThrottlerStorage {
           this.connecting = undefined;
         });
       }
-      if (this.connecting) await this.connecting;
+      const connecting = this.connecting;
+      if (connecting) await measureCatalogWait('redis_connect', () => connecting);
       const hashed = createHash('sha256').update(key).digest('hex');
-      const result = await this.client.eval(script, 1, `api:rate:v2:${hashed}`, ...args);
+      const result = await measureCatalogWait('redis_rate', () =>
+        this.client.eval(script, 1, `api:rate:v2:${hashed}`, ...args)
+      );
       if (
         !Array.isArray(result) ||
         !result.every((n) => typeof n === 'number' && Number.isFinite(n))

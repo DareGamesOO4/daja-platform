@@ -1,3 +1,4 @@
+import { catalogRequestTiming } from '@daja/database';
 import { recommendWatches, watchAnswers } from './watch-recommendations.js';
 import { projectedListingEntry, versionedCatalogRead } from './catalog-snapshot-revision.js';
 import { supplierPanelVersions } from './supplier-wake.js';
@@ -531,6 +532,7 @@ export class PublicCatalogController {
     @Res({ passthrough: true }) response: Response
   ) {
     const started = performance.now();
+    catalogRequestTiming.getStore()?.mark('handler');
     const organizationId = this.publicContext(request).organizationId;
     const { knownCards, ...input } = parseWithSchema(catalogPageReadSchema, query);
     if (knownCards) response.setHeader('Cache-Control', 'no-store');
@@ -2444,6 +2446,7 @@ export class StaffCatalogController {
     @Res({ passthrough: true }) response: Response
   ) {
     const started = performance.now();
+    catalogRequestTiming.getStore()?.mark('handler');
     const timing = response.locals?.staffCatalogTiming;
     if (timing?.admittedAt !== undefined && timing.authenticatedAt !== undefined) {
       timing.stages = {

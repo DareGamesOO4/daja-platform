@@ -1,4 +1,5 @@
 export * from './pool.js';
+export * from './catalog-request-timing.js';
 export * from './redis.js';
 export * from './migrations.js';
 export * from './repositories.js';

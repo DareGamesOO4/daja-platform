@@ -1,3 +1,4 @@
+import { catalogRequestTiming } from '@daja/database';
 import { createHash } from 'node:crypto';
 import type { Pool, PoolClient } from 'pg';
 import {
@@ -32,6 +33,7 @@ export async function projectedCards(
   const keys = rows.map((row) => keyFor(g, row.product_id, row.card_tag));
   let hits: (string | null)[] = [];
   if (cache.status === 'ready') {
+    const end = catalogRequestTiming.getStore()?.begin('redis_cards');
     let timer: NodeJS.Timeout | undefined;
     try {
       hits = await Promise.race([
@@ -43,6 +45,7 @@ export async function projectedCards(
     } catch {
       /* PostgreSQL remains authoritative during Redis failover. */
     } finally {
+      end?.();
       clearTimeout(timer);
     }
   }

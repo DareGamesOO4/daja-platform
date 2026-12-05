@@ -1,3 +1,4 @@
+import { measureCatalogWait } from '@daja/database';
 import { createHash } from 'node:crypto';
 import type { Pool } from 'pg';
 import { catalogGeneration } from './catalog-generation.js';
@@ -100,7 +101,11 @@ export async function projectedListingEntry(
   } else {
     const generation = catalogGeneration.getStore();
     page = await readAtRevision(pool, org, revision, async () => {
-      const prepared = generation && (await readPreparedFirstPage(pool, generation, fullInput));
+      const prepared =
+        generation &&
+        (await measureCatalogWait('prepared', () =>
+          readPreparedFirstPage(pool, generation, fullInput)
+        ));
       if (prepared) {
         source = 'projection-prepared';
         return prepared;

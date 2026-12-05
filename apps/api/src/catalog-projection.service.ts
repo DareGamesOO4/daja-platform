@@ -1,3 +1,4 @@
+import { measureCatalogWait } from '@daja/database';
 import { warmPublicLists } from './catalog-page.js';
 import {
   Inject,
@@ -195,7 +196,8 @@ export class CatalogProjectionUpdates implements OnModuleInit, OnModuleDestroy {
       throw err;
     }
     while (state?.active && state.pending) {
-      await this.drain(org, state.active, department);
+      const active = state.active;
+      await measureCatalogWait('drain', () => this.drain(org, active, department));
       state = await status();
     }
     if (state?.active)
@@ -227,7 +229,9 @@ export class CatalogProjectionService implements NestInterceptor {
               ? 'satovi'
               : undefined;
       const department = typeof rawDepartment === 'string' ? rawDepartment : undefined;
-      const state = await this.updates.generation(department);
+      const state = await measureCatalogWait('projection', () =>
+        this.updates.generation(department)
+      );
       if (state) return catalogGeneration.run(state, () => lastValueFrom(next.handle()));
       return lastValueFrom(next.handle());
     });

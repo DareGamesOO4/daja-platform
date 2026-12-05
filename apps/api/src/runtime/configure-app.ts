@@ -1,3 +1,4 @@
+import { CatalogRequestTiming, catalogRequestTiming } from '@daja/database';
 import { recordSearchTiming } from '../catalog-search-metrics.js';
 import { performance } from 'node:perf_hooks';
 import { json, raw, urlencoded } from 'express';
@@ -54,6 +55,38 @@ export function configureApiApp(app: INestApplication, config: AppConfig, logger
     }
     const startedAt = performance.now();
     const staffCatalog = req.method === 'GET' && req.path === '/api/v1/admin/catalog/page';
+    const timedCatalog =
+      req.method === 'GET' && /^\/api\/v1\/(public|admin)\/catalog\/page\/?$/.test(req.path);
+    const profile = timedCatalog ? new CatalogRequestTiming() : undefined;
+    if (profile) {
+      res.writeHead = new Proxy(res.writeHead.bind(res), {
+        apply(target, receiver, args) {
+          profile.mark('headers');
+          res.append('Server-Timing', profile.header());
+          return Reflect.apply(target, receiver, args) as Response;
+        }
+      });
+      const sendJson = res.json;
+      res.json = function (body) {
+        const end = profile.begin('json_send');
+        try {
+          return sendJson.call(this, body);
+        } finally {
+          end();
+        }
+      };
+      res.once('close', () => {
+        if (!res.writableFinished)
+          logger.info(
+            {
+              requestId,
+              catalogProfile: profile.report(),
+              durationMs: performance.now() - startedAt
+            },
+            'Catalog request interrupted'
+          );
+      });
+    }
     if (staffCatalog) res.locals.staffCatalogTiming = { startedAt };
     const requestId =
       typeof req.headers['x-request-id'] === 'string' &&
@@ -83,13 +116,15 @@ export function configureApiApp(app: INestApplication, config: AppConfig, logger
           statusCode: res.statusCode,
           responseBytes: Number(res.getHeader('Content-Length')) || undefined,
           serverTiming: res.getHeader('Server-Timing'),
+          ...(profile && { catalogProfile: profile.report() }),
           ...(staffCatalog && { catalogStagesMs: res.locals.staffCatalogTiming?.stages }),
           durationMs
         },
         'HTTP request completed'
       );
     });
-    next();
+    if (profile) catalogRequestTiming.run(profile, next);
+    else next();
   });
 
   app.use(helmet());
@@ -111,6 +146,7 @@ export function configureApiApp(app: INestApplication, config: AppConfig, logger
   // Admission control precedes body parsing and AuthMiddleware.
   app.use(admissionMiddleware(app.get(SharedRateStorage)));
   app.use((_req: Request, res: Response, next: NextFunction) => {
+    catalogRequestTiming.getStore()?.mark('admitted');
     if (res.locals.staffCatalogTiming) res.locals.staffCatalogTiming.admittedAt = performance.now();
     next();
   });
