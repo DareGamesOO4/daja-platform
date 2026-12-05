@@ -8,6 +8,7 @@ import { parseWithSchema, uuidSchema } from '@daja/validation';
 import { DATABASE, LOGGER } from './tokens.js';
 import { resolveRequestContext } from './runtime/request-context.js';
 import { contractBody } from './runtime/api-contract.js';
+import { requireScopedPermission } from './access-policy.js';
 
 const documentSchema = z
   .object({
@@ -83,7 +84,7 @@ export class BrandLabelTemplatesController {
   @contractBody(saveSchema)
   async save(@Req() request: Request, @Param('brandId') raw: string, @Body() body: unknown) {
     const ctx = resolveRequestContext(request);
-    requirePermission(ctx, 'settings.configure');
+    requireScopedPermission(ctx, ['settings.configure']);
     const id = parseWithSchema(uuidSchema, raw);
     const input = parseWithSchema(saveSchema, body);
     const json = JSON.stringify(input.document);
