@@ -74,7 +74,8 @@ function ekkaProduct(body: string, productId: string): Outcome {
     body.match(
       /<(?:span|div|p)\b(?=[^>]*\bid=["']product-availability["'])(?![^>]*\shidden(?:\s|=|>))[^>]*>([\s\S]*?)<\/(?:span|div|p)>/i
     )?.[1] ?? '';
-  const stockStatus = explicitStock(stockMeta) ?? explicitStock(availability);
+  // Ekka keeps a product page online while the item is in stock.
+  const stockStatus = explicitStock(stockMeta) ?? explicitStock(availability) ?? 'in_stock';
   const result = {
     status: 'available' as const,
     stockStatus,
