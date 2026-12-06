@@ -3125,6 +3125,55 @@
         "tags": ["StaffCatalog"]
       }
     },
+    "/api/v1/supplier-links/stock-changes": {
+      "get": {
+        "operationId": "StaffCatalogController_supplierChanges",
+        "parameters": [
+          {
+            "name": "reviewed",
+            "required": false,
+            "in": "query",
+            "schema": { "enum": ["true", "false"], "type": "string" }
+          },
+          { "name": "before", "required": false, "in": "query", "schema": { "type": "string" } },
+          {
+            "name": "kind",
+            "required": false,
+            "in": "query",
+            "schema": { "enum": ["restocked", "sold_out", "first"], "type": "string" }
+          }
+        ],
+        "responses": { "200": { "description": "" } },
+        "tags": ["StaffCatalog"]
+      }
+    },
+    "/api/v1/supplier-links/stock-changes/read": {
+      "post": {
+        "operationId": "StaffCatalogController_readSupplierChanges",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "ids": {
+                    "minItems": 1,
+                    "maxItems": 20,
+                    "type": "array",
+                    "items": { "type": "string", "pattern": "^[1-9][0-9]{0,18}$" }
+                  }
+                },
+                "required": ["ids"]
+              }
+            }
+          }
+        },
+        "responses": { "201": { "description": "" } },
+        "tags": ["StaffCatalog"]
+      }
+    },
     "/api/v1/supplier-links/states": {
       "get": {
         "operationId": "StaffCatalogController_supplierCurrentStates",
@@ -3196,6 +3245,28 @@
             }
           },
           {
+            "name": "metric",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "enum": [
+                "active",
+                "disabled",
+                "unverified",
+                "problems",
+                "confirmations",
+                "initial",
+                "running",
+                "in_stock",
+                "out_of_stock",
+                "near_cycle_limit",
+                "cycle_limit",
+                "recent_access"
+              ],
+              "type": "string"
+            }
+          },
+          {
             "name": "availability",
             "required": false,
             "in": "query",
@@ -3246,6 +3317,28 @@
                 "type": "string",
                 "enum": ["ekka", "bultime", "timezone", "qandq", "linkel", "milano"]
               }
+            }
+          },
+          {
+            "name": "metric",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "enum": [
+                "active",
+                "disabled",
+                "unverified",
+                "problems",
+                "confirmations",
+                "initial",
+                "running",
+                "in_stock",
+                "out_of_stock",
+                "near_cycle_limit",
+                "cycle_limit",
+                "recent_access"
+              ],
+              "type": "string"
             }
           },
           {

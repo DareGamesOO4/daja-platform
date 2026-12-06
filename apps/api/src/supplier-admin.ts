@@ -1,3 +1,4 @@
+import { supplierMetricCondition, type SupplierMetric } from './supplier-link-metrics.js';
 import { scalarText } from './scalar-text.js';
 import type pg from 'pg';
 import { ValidationFailedError } from '@daja/security';
@@ -15,6 +16,7 @@ export const SUPPLIER_SCHEDULE = ['overdue', 'next_day', 'unscheduled'] as const
 export const SUPPLIER_PRICE = ['known', 'unknown'] as const;
 
 export type SupplierFilters = {
+  metric?: SupplierMetric | undefined;
   provider?: string | undefined;
   providers?: string[] | undefined;
   status?: string | undefined;
@@ -229,8 +231,6 @@ const SHARED_FILTERS = `($4::text IS NULL OR "productName" ILIKE '%'||$4||'%' OR
    WHEN 'known' THEN "priceAmount" IS NOT NULL
    WHEN 'unknown' THEN "priceAmount" IS NULL
    ELSE true END`;
-const LINK_VIEW = `WITH links AS (${LINK_SOURCE})
- SELECT * FROM links WHERE ${FACET_MATCHES.join(' AND ')} AND ${SHARED_FILTERS}`;
 
 // Each menu excludes its own selection and uses the other filters across all pages.
 const FACET_COLUMNS = FACETS.map(({ key, value }, index) => {
@@ -243,6 +243,10 @@ export async function supplierLinksList(
   filters: SupplierFilters,
   exporting = false
 ) {
+  const source = filters.metric
+    ? LINK_SOURCE + ' AND (' + supplierMetricCondition[filters.metric] + ')'
+    : LINK_SOURCE;
+  const linkView = `WITH links AS (${source}) SELECT * FROM links WHERE ${FACET_MATCHES.join(' AND ')} AND ${SHARED_FILTERS}`;
   const values: unknown[] = [
     organizationId,
     filters.providers?.length ? filters.providers : filters.provider ? [filters.provider] : null,
@@ -271,13 +275,13 @@ export async function supplierLinksList(
   const direction = filters.direction === 'desc' ? 'DESC' : 'ASC';
   if (exporting)
     return {
-      items: (await pool.query(LINK_VIEW + ` ORDER BY ${order} ${direction} NULLS LAST,id`, values))
+      items: (await pool.query(linkView + ` ORDER BY ${order} ${direction} NULLS LAST,id`, values))
         .rows
     };
   const summary = await pool.query<
     { total: number } & Record<(typeof FACETS)[number]['key'], string[]>
   >(
-    `WITH links AS (${LINK_SOURCE})
+    `WITH links AS (${source})
      SELECT count(*) FILTER (WHERE ${FACET_MATCHES.join(' AND ')})::integer AS total,
        ${FACET_COLUMNS.join(',\n')}
      FROM links WHERE ${SHARED_FILTERS}`,
@@ -285,11 +289,12 @@ export async function supplierLinksList(
   );
   const items = await pool.query(
     `SELECT page.*, COALESCE(siblings.items,'[]'::jsonb) AS "supplierLinks"
-     FROM (${LINK_VIEW} ORDER BY ${order} ${direction} NULLS LAST,id LIMIT 50 OFFSET $15) page
+     FROM (${linkView} ORDER BY ${order} ${direction} NULLS LAST,id LIMIT 50 OFFSET $15) page
      LEFT JOIN LATERAL (
        SELECT jsonb_agg(jsonb_build_object('id', l.id, 'providerCode', l.provider_code, 'url', l.url,
          'stockStatus', l.stock_status, 'checksEnabled', l.checks_enabled, 'checkStatus', l.check_status,
-         'lastCheckedAt', l.last_checked_at, 'lastError', l.last_error, 'stockConfirmationPending', l.negative_count>0)
+         'lastCheckedAt', l.last_checked_at, 'outOfStockCycles',l.out_of_stock_cycles,
+         'disabledReason',l.disabled_reason,'lastError', l.last_error, 'stockConfirmationPending', l.negative_count>0)
          ORDER BY l.provider_code) AS items
        FROM supplier_product_links l
        WHERE l.organization_id=$1 AND l.product_id=page."productId" AND NOT l.removed AND l.url IS NOT NULL

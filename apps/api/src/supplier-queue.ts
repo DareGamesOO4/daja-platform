@@ -1,3 +1,4 @@
+import { SUPPLIER_METRICS, supplierMetricCondition } from './supplier-link-metrics.js';
 import type pg from 'pg';
 import { SyncRepository, mediaProcessingActive, type Database } from '@daja/database';
 import { randomUUID } from 'node:crypto';
@@ -428,18 +429,18 @@ export async function supplierProviderSummary(pool: pg.Pool, organizationId: str
     (SELECT max(l.last_checked_at) FROM supplier_product_links l WHERE l.provider_code=p.provider_code AND l.organization_id=$1 AND NOT l.removed) AS "lastCheckedAt",
     (SELECT min(LEAST(l.initial_requested_at,l.manual_requested_at,l.bulk_requested_at,CASE WHEN l.next_regular_at<l.first_problem_at+interval '24 hours' THEN NULL ELSE COALESCE(l.next_regular_at,l.next_check_at) END,l.confirmation_due_at)) FROM supplier_product_links l JOIN products product ON product.id=l.product_id
       WHERE l.provider_code=p.provider_code AND l.organization_id=$1 AND l.checks_enabled AND NOT l.removed AND product.deleted_at IS NULL) AS "nextCheckAt",
-    (SELECT count(*)::integer FROM supplier_product_links l WHERE l.provider_code=p.provider_code AND l.organization_id=$1 AND NOT l.removed AND l.check_status='unverified') AS "unverified",
-    (SELECT count(*)::integer FROM supplier_product_links l WHERE l.provider_code=p.provider_code AND l.organization_id=$1 AND NOT l.removed AND (l.last_error IS NOT NULL OR l.negative_count>0 OR l.missing_count>0)) AS "problems",
-    (SELECT count(*)::integer FROM supplier_product_links l WHERE l.provider_code=p.provider_code AND l.organization_id=$1 AND NOT l.removed
-      AND l.checks_enabled AND l.confirmation_due_at IS NOT NULL) AS "confirmations",
-    (SELECT count(*)::integer FROM supplier_product_links l WHERE l.provider_code=p.provider_code AND l.organization_id=$1 AND NOT l.removed AND l.initial_requested_at IS NOT NULL) AS "initialPending",
+    own.active AS "ownActive",own.disabled AS "ownDisabled",own.unverified,own.problems,own.confirmations,own.initial AS "initialPending",
+    own.running AS "ownRunning",own.in_stock AS "inStock",own.out_of_stock AS "outOfStock",
+    own.cycle_limit AS "cycleLimit",own.recent_access AS "recentAccess",
     p.health_checked_at AS "healthCheckedAt", p.health_ok AS "healthOk", p.probe_requested_at AS "probeRequestedAt",
     CASE WHEN p.cycle_epoch>now() THEN p.cycle_epoch ELSE p.cycle_epoch + (floor(extract(epoch FROM now()-p.cycle_epoch)/p.cycle_seconds)::integer+1)*make_interval(secs => p.cycle_seconds) END AS "nextCycleAt",
     (SELECT count(*)::integer FROM supplier_product_links l WHERE l.provider_code=p.provider_code AND l.queue_position IS NOT NULL) AS occupied,
-    (SELECT count(*)::integer FROM supplier_product_links l WHERE l.provider_code=p.provider_code AND l.organization_id=$1 AND l.checks_enabled AND NOT l.removed AND EXISTS(SELECT 1 FROM products product WHERE product.id=l.product_id AND product.deleted_at IS NULL)) AS "ownActive",
-    (SELECT count(*)::integer FROM supplier_product_links l WHERE l.provider_code=p.provider_code AND l.organization_id=$1 AND NOT l.checks_enabled AND NOT l.removed) AS "ownDisabled",
     samples.total AS "sampleCount", samples.bad AS "badCount"
-    FROM supplier_provider_checks p LEFT JOIN LATERAL (
+    FROM supplier_provider_checks p CROSS JOIN LATERAL (
+      SELECT ${SUPPLIER_METRICS.map((key) => `count(*) FILTER (WHERE ${supplierMetricCondition[key]})::integer AS ${key}`).join(',')}
+      FROM supplier_product_links l JOIN products product ON product.id=l.product_id AND product.organization_id=l.organization_id
+      WHERE l.provider_code=p.provider_code AND l.organization_id=$1 AND NOT l.removed AND l.url IS NOT NULL AND product.deleted_at IS NULL
+    ) own LEFT JOIN LATERAL (
       SELECT count(*)::integer AS total, count(*) FILTER (WHERE recent.window_bad)::integer AS bad FROM (
         SELECT DISTINCT ON (url) window_bad FROM supplier_product_links
         WHERE provider_code=p.provider_code AND NOT removed AND window_observed_at>now()-interval '2 hours'
@@ -915,7 +916,7 @@ async function finishLegacy(
     await updateOutOfStockCycles(
       client,
       row,
-      outcome,
+      outcome.status === 'available' ? { ...outcome, stockStatus: confirmedStock } : outcome,
       !paused && (isLinkel ? Boolean(link.legacy_due) : Boolean(link.stock_cycle_due))
     );
     return (await client.query<SupplierState>(STATE_SELECT + ' WHERE l.id=$1', [row.id])).rows[0];

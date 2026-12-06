@@ -17,6 +17,7 @@ export function supplierPanelVersions(org: string) {
   return {
     providers: stamp('queue', org + ':supplier', 'stats'),
     links: stamp('queue', org + ':supplier', org + ':catalog'),
+    inbox: stamp(org + ':stock-changes', org + ':catalog'),
     statistics: stamp('stats') + ':' + Math.floor(Date.now() / 3_600_000),
     timeline:
       stamp('queue', org + ':supplier', org + ':catalog') + ':' + Math.floor(Date.now() / 60_000)
@@ -154,6 +155,10 @@ export function listenSupplierChanges(
         markRead(payload + ':supplier');
         onRevision(payload, 'supplier.state.updated');
       }
+      if (channel === 'daja_supplier_stock_inbox') {
+        markRead(payload + ':stock-changes');
+        onRevision(payload, 'supplier.state.updated');
+      }
       if (channel === 'daja_supplier_stats') {
         markRead('stats');
         onRevision('*', 'supplier.queue.updated');
@@ -193,7 +198,7 @@ export function listenSupplierChanges(
     try {
       await connection.connect();
       await connection.query(
-        'LISTEN daja_supplier_wake; LISTEN daja_supplier_revision; LISTEN daja_admin_catalog; LISTEN daja_admin_orders; LISTEN daja_order_details; LISTEN daja_lookup_changed; LISTEN daja_supplier_stats; LISTEN daja_admin_media; LISTEN daja_catalog_bulk_wake'
+        'LISTEN daja_supplier_wake; LISTEN daja_supplier_revision; LISTEN daja_supplier_stock_inbox; LISTEN daja_admin_catalog; LISTEN daja_admin_orders; LISTEN daja_order_details; LISTEN daja_lookup_changed; LISTEN daja_supplier_stats; LISTEN daja_admin_media; LISTEN daja_catalog_bulk_wake'
       );
       if (!stopped && client === connection) {
         connectionId = randomUUID();

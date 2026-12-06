@@ -1,3 +1,9 @@
+import {
+  CHANGE_KINDS,
+  markSupplierChangesRead,
+  supplierStockChanges
+} from './supplier-stock-changes.js';
+import { SUPPLIER_METRICS } from './supplier-link-metrics.js';
 import { catalogRequestTiming } from '@daja/database';
 import { recommendWatches, watchAnswers } from './watch-recommendations.js';
 import { projectedListingEntry, versionedCatalogRead } from './catalog-snapshot-revision.js';
@@ -198,6 +204,12 @@ import {
   writeHomeHeroSettings
 } from './home-hero-settings.js';
 
+const stockChangeId = z
+  .string()
+  .regex(/^[1-9][0-9]{0,18}$/)
+  .refine((id) => id.length < 19 || id <= '9223372036854775807');
+const stockReadsSchema = z.object({ ids: z.array(stockChangeId).min(1).max(20) });
+
 function SupplierLinkQueryParameters() {
   return applyDecorators(
     ApiQuery({
@@ -208,6 +220,7 @@ function SupplierLinkQueryParameters() {
       style: 'form',
       explode: false
     }),
+    ApiQuery({ name: 'metric', required: false, enum: [...SUPPLIER_METRICS] }),
     ApiQuery({ name: 'availability', required: false, enum: [...SUPPLIER_AVAILABILITY] }),
     ApiQuery({ name: 'checkAge', required: false, enum: [...SUPPLIER_CHECK_AGE] }),
     ApiQuery({ name: 'linkCount', required: false, enum: [...SUPPLIER_LINK_COUNT] }),
@@ -1300,6 +1313,45 @@ export class StaffCatalogController {
     return { items: await supplierProviderSummary(this.database.pool, ctx.organizationId) };
   }
 
+  @Get('supplier-links/stock-changes')
+  @ApiQuery({ name: 'kind', required: false, enum: [...CHANGE_KINDS] })
+  @ApiQuery({ name: 'before', required: false, type: String })
+  @ApiQuery({ name: 'reviewed', required: false, enum: ['true', 'false'] })
+  async supplierChanges(
+    @Req() request: Request,
+    @Query() query: Record<string, string>,
+    @Res({ passthrough: true }) response: Response
+  ) {
+    const ctx = resolveRequestContext(request);
+    requirePermission(ctx, 'catalog.read');
+    const input = z
+      .object({
+        kind: z.enum(CHANGE_KINDS).optional(),
+        before: stockChangeId.optional(),
+        reviewed: z.enum(['true', 'false']).optional()
+      })
+      .parse(query);
+    response.setHeader('Cache-Control', 'private, no-store');
+    return supplierStockChanges(
+      this.database.pool,
+      ctx.organizationId,
+      ctx.userId,
+      input.kind,
+      input.before,
+      input.reviewed === 'true'
+    );
+  }
+
+  @Post('supplier-links/stock-changes/read')
+  @contractBody(stockReadsSchema)
+  async readSupplierChanges(@Req() request: Request, @Body() body: unknown) {
+    const ctx = resolveRequestContext(request);
+    requirePermission(ctx, 'catalog.read');
+    const { ids } = stockReadsSchema.parse(body);
+    await markSupplierChangesRead(this.database.pool, ctx.organizationId, ctx.userId, ids);
+    return { ok: true };
+  }
+
   @Get('supplier-links/states')
   async supplierCurrentStates(@Req() request: Request, @Query() query: Record<string, string>) {
     const ctx = resolveRequestContext(request);
@@ -1407,6 +1459,7 @@ export class StaffCatalogController {
         departmentId: z.string().uuid().optional(),
         stock: z.enum(['in_stock', 'out_of_stock', 'unknown']).optional(),
         visibility: z.enum(['visible', 'hidden']).optional(),
+        metric: z.enum(SUPPLIER_METRICS).optional(),
         availability: z.enum(SUPPLIER_AVAILABILITY).optional(),
         checkAge: z.enum(SUPPLIER_CHECK_AGE).optional(),
         linkCount: z.enum(SUPPLIER_LINK_COUNT).optional(),
