@@ -8,8 +8,15 @@ import {
   STATE_SELECT
 } from './supplier-queue.js';
 
+export const SUPPLIER_AVAILABILITY = ['any', 'other', 'none', 'no_confirmed_stock'] as const;
+export const SUPPLIER_CHECK_AGE = ['never', 'last_day', 'older_week'] as const;
+export const SUPPLIER_LINK_COUNT = ['single', 'multiple'] as const;
+export const SUPPLIER_SCHEDULE = ['overdue', 'next_day', 'unscheduled'] as const;
+export const SUPPLIER_PRICE = ['known', 'unknown'] as const;
+
 export type SupplierFilters = {
   provider?: string | undefined;
+  providers?: string[] | undefined;
   status?: string | undefined;
   search?: string | undefined;
   attention?: boolean;
@@ -18,6 +25,11 @@ export type SupplierFilters = {
   stock?: string | undefined;
   visibility?: string | undefined;
   alternative?: boolean;
+  availability?: (typeof SUPPLIER_AVAILABILITY)[number] | undefined;
+  checkAge?: (typeof SUPPLIER_CHECK_AGE)[number] | undefined;
+  linkCount?: (typeof SUPPLIER_LINK_COUNT)[number] | undefined;
+  schedule?: (typeof SUPPLIER_SCHEDULE)[number] | undefined;
+  price?: (typeof SUPPLIER_PRICE)[number] | undefined;
   sort?: string | undefined;
   direction?: string | undefined;
   page?: number;
@@ -176,7 +188,7 @@ const STOCK = `CASE WHEN "stockConfirmationPending" OR "lastError" IS NOT NULL
   THEN 'unknown' ELSE COALESCE("stockStatus",'unknown') END`;
 const VISIBILITY = `CASE WHEN "productActive" AND "productPublished" THEN 'visible' ELSE 'hidden' END`;
 const FACETS = [
-  { key: 'provider', value: '"providerCode"', parameter: '$2::text' },
+  { key: 'provider', value: '"providerCode"', parameter: '$2::text[]' },
   { key: 'status', value: 'status', parameter: '$3::text' },
   { key: 'brandId', value: '"brandId"', parameter: '$6::uuid' },
   { key: 'departmentId', value: '"departmentId"', parameter: '$7::uuid' },
@@ -184,16 +196,39 @@ const FACETS = [
   { key: 'visibility', value: VISIBILITY, parameter: '$9::text' }
 ] as const;
 const FACET_MATCHES = FACETS.map(
-  ({ value, parameter }) => `(${parameter} IS NULL OR (${value})=${parameter})`
+  ({ key, value, parameter }) =>
+    `(${parameter} IS NULL OR (${value})=${key === 'provider' ? `ANY(${parameter})` : parameter})`
 );
+const PRODUCT_SUPPLIERS = `FROM supplier_product_links s
+  WHERE s.organization_id=$1 AND s.product_id=links."productId" AND NOT s.removed AND s.url IS NOT NULL`;
+const CLEAN_STOCK = `s.negative_count=0 AND s.last_error IS NULL`;
+const ACTIVE_IN_STOCK = `s.checks_enabled AND s.stock_status='in_stock' AND ${CLEAN_STOCK}`;
 const SHARED_FILTERS = `($4::text IS NULL OR "productName" ILIKE '%'||$4||'%' OR url ILIKE '%'||$4||'%')
  AND (NOT $5::boolean OR status IN ('disabled','waiting_confirmation','unverified','missing') OR "lastError" IS NOT NULL OR "stockStatus"='out_of_stock')
- AND (NOT $10::boolean OR EXISTS (
-   SELECT 1 FROM supplier_product_links alternative
-   WHERE alternative.organization_id=$1 AND alternative.product_id=links."productId"
-     AND alternative.id<>links.id AND NOT alternative.removed AND alternative.url IS NOT NULL
-     AND alternative.stock_status='in_stock' AND alternative.last_error IS NULL AND alternative.negative_count=0
- ))`;
+ AND CASE $10::text
+   WHEN 'any' THEN EXISTS (SELECT 1 ${PRODUCT_SUPPLIERS} AND ${ACTIVE_IN_STOCK})
+   WHEN 'other' THEN EXISTS (SELECT 1 ${PRODUCT_SUPPLIERS} AND s.id<>links.id AND ${ACTIVE_IN_STOCK})
+   WHEN 'legacy_other' THEN EXISTS (SELECT 1 ${PRODUCT_SUPPLIERS} AND s.id<>links.id
+     AND s.stock_status='in_stock' AND ${CLEAN_STOCK})
+   WHEN 'none' THEN NOT EXISTS (SELECT 1 ${PRODUCT_SUPPLIERS}
+     AND (s.checks_enabled AND s.check_status='available' AND s.stock_status='out_of_stock' AND ${CLEAN_STOCK}) IS NOT TRUE)
+   WHEN 'no_confirmed_stock' THEN NOT EXISTS (SELECT 1 ${PRODUCT_SUPPLIERS} AND ${ACTIVE_IN_STOCK})
+   ELSE true END
+ AND CASE $11::text
+   WHEN 'never' THEN "lastCheckedAt" IS NULL
+   WHEN 'last_day' THEN "lastCheckedAt" >= now() - interval '24 hours'
+   WHEN 'older_week' THEN "lastCheckedAt" < now() - interval '7 days'
+   ELSE true END
+ AND ($12::text IS NULL OR (EXISTS (SELECT 1 ${PRODUCT_SUPPLIERS} AND s.id<>links.id)) = ($12='multiple'))
+ AND CASE $13::text
+   WHEN 'overdue' THEN "checksEnabled" AND status NOT IN ('paused','checking') AND "nextCheckAt" <= now()
+   WHEN 'next_day' THEN "checksEnabled" AND status NOT IN ('paused','checking') AND "nextCheckAt" > now() AND "nextCheckAt" <= now()+interval '24 hours'
+   WHEN 'unscheduled' THEN "nextCheckAt" IS NULL
+   ELSE true END
+ AND CASE $14::text
+   WHEN 'known' THEN "priceAmount" IS NOT NULL
+   WHEN 'unknown' THEN "priceAmount" IS NULL
+   ELSE true END`;
 const LINK_VIEW = `WITH links AS (${LINK_SOURCE})
  SELECT * FROM links WHERE ${FACET_MATCHES.join(' AND ')} AND ${SHARED_FILTERS}`;
 
@@ -210,7 +245,7 @@ export async function supplierLinksList(
 ) {
   const values: unknown[] = [
     organizationId,
-    filters.provider || null,
+    filters.providers?.length ? filters.providers : filters.provider ? [filters.provider] : null,
     filters.status || null,
     filters.search || null,
     !!filters.attention,
@@ -218,7 +253,11 @@ export async function supplierLinksList(
     filters.departmentId || null,
     filters.stock || null,
     filters.visibility || null,
-    !!filters.alternative
+    filters.availability ?? (filters.alternative ? 'legacy_other' : null),
+    filters.checkAge ?? null,
+    filters.linkCount ?? null,
+    filters.schedule ?? null,
+    filters.price ?? null
   ];
   const order =
     (
@@ -246,7 +285,7 @@ export async function supplierLinksList(
   );
   const items = await pool.query(
     `SELECT page.*, COALESCE(siblings.items,'[]'::jsonb) AS "supplierLinks"
-     FROM (${LINK_VIEW} ORDER BY ${order} ${direction} NULLS LAST,id LIMIT 50 OFFSET $11) page
+     FROM (${LINK_VIEW} ORDER BY ${order} ${direction} NULLS LAST,id LIMIT 50 OFFSET $15) page
      LEFT JOIN LATERAL (
        SELECT jsonb_agg(jsonb_build_object('id', l.id, 'providerCode', l.provider_code, 'url', l.url,
          'stockStatus', l.stock_status, 'checksEnabled', l.checks_enabled, 'checkStatus', l.check_status,

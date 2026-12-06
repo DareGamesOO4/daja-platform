@@ -3180,7 +3180,52 @@
     "/api/v1/supplier-links/links": {
       "get": {
         "operationId": "StaffCatalogController_supplierLinks",
-        "parameters": [],
+        "parameters": [
+          {
+            "name": "providers",
+            "required": false,
+            "in": "query",
+            "style": "form",
+            "explode": false,
+            "schema": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "enum": ["ekka", "bultime", "timezone", "qandq", "linkel", "milano"]
+              }
+            }
+          },
+          {
+            "name": "availability",
+            "required": false,
+            "in": "query",
+            "schema": { "enum": ["any", "other", "none", "no_confirmed_stock"], "type": "string" }
+          },
+          {
+            "name": "checkAge",
+            "required": false,
+            "in": "query",
+            "schema": { "enum": ["never", "last_day", "older_week"], "type": "string" }
+          },
+          {
+            "name": "linkCount",
+            "required": false,
+            "in": "query",
+            "schema": { "enum": ["single", "multiple"], "type": "string" }
+          },
+          {
+            "name": "schedule",
+            "required": false,
+            "in": "query",
+            "schema": { "enum": ["overdue", "next_day", "unscheduled"], "type": "string" }
+          },
+          {
+            "name": "price",
+            "required": false,
+            "in": "query",
+            "schema": { "enum": ["known", "unknown"], "type": "string" }
+          }
+        ],
         "responses": { "200": { "description": "" } },
         "tags": ["StaffCatalog"]
       }
@@ -3188,7 +3233,52 @@
     "/api/v1/supplier-links/links/export": {
       "get": {
         "operationId": "StaffCatalogController_supplierLinksExport",
-        "parameters": [],
+        "parameters": [
+          {
+            "name": "providers",
+            "required": false,
+            "in": "query",
+            "style": "form",
+            "explode": false,
+            "schema": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "enum": ["ekka", "bultime", "timezone", "qandq", "linkel", "milano"]
+              }
+            }
+          },
+          {
+            "name": "availability",
+            "required": false,
+            "in": "query",
+            "schema": { "enum": ["any", "other", "none", "no_confirmed_stock"], "type": "string" }
+          },
+          {
+            "name": "checkAge",
+            "required": false,
+            "in": "query",
+            "schema": { "enum": ["never", "last_day", "older_week"], "type": "string" }
+          },
+          {
+            "name": "linkCount",
+            "required": false,
+            "in": "query",
+            "schema": { "enum": ["single", "multiple"], "type": "string" }
+          },
+          {
+            "name": "schedule",
+            "required": false,
+            "in": "query",
+            "schema": { "enum": ["overdue", "next_day", "unscheduled"], "type": "string" }
+          },
+          {
+            "name": "price",
+            "required": false,
+            "in": "query",
+            "schema": { "enum": ["known", "unknown"], "type": "string" }
+          }
+        ],
         "responses": { "200": { "description": "" } },
         "tags": ["StaffCatalog"]
       }

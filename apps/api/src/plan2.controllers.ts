@@ -21,6 +21,7 @@ import { CatalogDeliveryService, enqueueCatalogDelivery } from './catalog-delive
 /* eslint-disable @typescript-eslint/no-unsafe-return, @typescript-eslint/no-unsafe-assignment, @typescript-eslint/no-unsafe-member-access, @typescript-eslint/no-unsafe-argument */
 import {
   UseInterceptors,
+  applyDecorators,
   Body,
   Controller,
   Delete,
@@ -142,6 +143,11 @@ import {
   resumeSuppliers,
   supplierLinkActions,
   supplierLinksList,
+  SUPPLIER_AVAILABILITY,
+  SUPPLIER_CHECK_AGE,
+  SUPPLIER_LINK_COUNT,
+  SUPPLIER_SCHEDULE,
+  SUPPLIER_PRICE,
   supplierStatistics,
   supplierTimeline,
   supplierCsv
@@ -191,6 +197,24 @@ import {
   readHomeHeroSettings,
   writeHomeHeroSettings
 } from './home-hero-settings.js';
+
+function SupplierLinkQueryParameters() {
+  return applyDecorators(
+    ApiQuery({
+      name: 'providers',
+      required: false,
+      enum: [...ALL_PROVIDERS],
+      isArray: true,
+      style: 'form',
+      explode: false
+    }),
+    ApiQuery({ name: 'availability', required: false, enum: [...SUPPLIER_AVAILABILITY] }),
+    ApiQuery({ name: 'checkAge', required: false, enum: [...SUPPLIER_CHECK_AGE] }),
+    ApiQuery({ name: 'linkCount', required: false, enum: [...SUPPLIER_LINK_COUNT] }),
+    ApiQuery({ name: 'schedule', required: false, enum: [...SUPPLIER_SCHEDULE] }),
+    ApiQuery({ name: 'price', required: false, enum: [...SUPPLIER_PRICE] })
+  );
+}
 
 const catalogTimestamp = z
   .string()
@@ -1361,6 +1385,12 @@ export class StaffCatalogController {
     return z
       .object({
         provider: z.enum(ALL_PROVIDERS).optional(),
+        providers: z
+          .string()
+          .max(120)
+          .transform((value) => value.split(','))
+          .pipe(z.array(z.enum(ALL_PROVIDERS)).min(1).max(ALL_PROVIDERS.length))
+          .optional(),
         status: z
           .enum([
             'available',
@@ -1377,6 +1407,11 @@ export class StaffCatalogController {
         departmentId: z.string().uuid().optional(),
         stock: z.enum(['in_stock', 'out_of_stock', 'unknown']).optional(),
         visibility: z.enum(['visible', 'hidden']).optional(),
+        availability: z.enum(SUPPLIER_AVAILABILITY).optional(),
+        checkAge: z.enum(SUPPLIER_CHECK_AGE).optional(),
+        linkCount: z.enum(SUPPLIER_LINK_COUNT).optional(),
+        schedule: z.enum(SUPPLIER_SCHEDULE).optional(),
+        price: z.enum(SUPPLIER_PRICE).optional(),
         alternative: z
           .enum(['true', 'false'])
           .optional()
@@ -1393,6 +1428,7 @@ export class StaffCatalogController {
   }
 
   @Get('supplier-links/links')
+  @SupplierLinkQueryParameters()
   async supplierLinks(@Req() request: Request, @Query() query: Record<string, string>) {
     const ctx = resolveRequestContext(request);
     requirePermission(ctx, 'catalog.read');
@@ -1400,6 +1436,7 @@ export class StaffCatalogController {
   }
 
   @Get('supplier-links/links/export')
+  @SupplierLinkQueryParameters()
   async supplierLinksExport(
     @Req() request: Request,
     @Query() query: Record<string, string>,
