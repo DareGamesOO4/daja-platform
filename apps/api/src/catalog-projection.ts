@@ -132,15 +132,24 @@ export async function projectedGroup(
 export async function projectedRelated(pool: Pool, g: CatalogGeneration, slug: string) {
   const { rows } = await pool.query<{ card: PublicProductCard }>(
     `
-    SELECT r.low_card AS card FROM public_catalog_records p JOIN public_catalog_records r
-      ON r.organization_id=p.organization_id AND r.generation=p.generation AND r.product_id<>p.product_id
-      AND r.low_card IS NOT NULL AND (r.lookup->>'departmentId') IS NOT DISTINCT FROM (p.lookup->>'departmentId')
-      AND (r.low_card->>'brandId') IS NOT DISTINCT FROM (p.low_card->>'brandId')
-      AND coalesce(r.low_card->>'gender','')=coalesce(p.low_card->>'gender','')
-      AND r.low_card->>'currency'=p.low_card->>'currency'
-      AND abs(coalesce(r.low_card->>'salePrice',r.low_card->>'price')::bigint-coalesce(p.low_card->>'salePrice',p.low_card->>'price')::bigint)<=100000
-    WHERE p.organization_id=$1 AND p.generation=$2 AND p.slug=$3 AND p.low_card IS NOT NULL
-    ORDER BY r.modified DESC,r.product_id DESC LIMIT 12`,
+    WITH source AS MATERIALIZED (
+      SELECT product_id, coalesce(lookup->>'departmentId', '') AS department_id,
+             coalesce(low_card->>'brandId', '') AS brand_id,
+             coalesce(low_card->>'gender', '') AS gender, low_card->>'currency' AS currency,
+             coalesce(low_card->>'salePrice', low_card->>'price')::bigint AS price
+      FROM public_catalog_records
+      WHERE organization_id = $1 AND generation = $2 AND slug = $3 AND low_card IS NOT NULL
+    )
+    SELECT r.low_card AS card
+    FROM source p JOIN public_catalog_records r
+      ON r.organization_id = $1 AND r.generation = $2 AND r.product_id <> p.product_id
+      AND r.low_card IS NOT NULL
+      AND coalesce(r.lookup->>'departmentId', '') = p.department_id
+      AND coalesce(r.low_card->>'brandId', '') = p.brand_id
+      AND coalesce(r.low_card->>'gender', '') = p.gender AND r.low_card->>'currency' = p.currency
+      AND coalesce(r.low_card->>'salePrice', r.low_card->>'price')::bigint
+          BETWEEN p.price - 100000 AND p.price + 100000
+    ORDER BY r.modified DESC, r.product_id DESC LIMIT 12`,
     [g.org, g.id, slug]
   );
   return {
