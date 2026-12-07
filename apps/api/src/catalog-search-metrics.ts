@@ -18,18 +18,20 @@ export function recordSearchTiming(metric: keyof typeof histograms, ms: number) 
   if (Number.isFinite(ms)) histograms[metric].record(Math.max(1, Math.round(ms * 1000)));
 }
 
+export function catalogProcessMemory() {
+  const { heapUsed, rss, external } = process.memoryUsage();
+  return {
+    heapUsedBytes: heapUsed,
+    heapLimitBytes: getHeapStatistics().heap_size_limit,
+    residentBytes: rss,
+    externalBytes: external
+  };
+}
+
 export function startSearchMetrics(logger: Logger) {
   function report() {
     if (Object.values(histograms).some((histogram) => histogram.count > 0)) {
-      const { heapUsed, rss } = process.memoryUsage();
-      logger.info(
-        {
-          heapUsedBytes: heapUsed,
-          heapLimitBytes: getHeapStatistics().heap_size_limit,
-          residentBytes: rss
-        },
-        'API process memory during catalog search activity'
-      );
+      logger.info(catalogProcessMemory(), 'API process memory during catalog search activity');
     }
     for (const [metric, histogram] of Object.entries(histograms)) {
       if (!histogram.count) continue;

@@ -1,4 +1,6 @@
 import { measureCatalogWait, catalogRequestTiming } from '@daja/database';
+import type { Logger } from '@daja/observability';
+import { catalogProcessMemory } from './catalog-search-metrics.js';
 import {
   catalogGeneration,
   projectedCards,
@@ -470,7 +472,12 @@ function buildSnapshot(
   };
 }
 type PreparedDepartment = { revision: string; data: Snapshot };
-const preparedDepartments = new WeakMap<Pool, Map<string, Promise<PreparedDepartment>>>();
+type GenerationDepartments = Map<
+  string,
+  { settings: string; request: Promise<PreparedDepartment> }
+>;
+const preparedDepartments = new WeakMap<object, GenerationDepartments>();
+const listBatchSize = 4;
 
 // Keep named routes ready across arbitrary searches and user-selected filters.
 function keepNamedPlan(data: Snapshot, params: URLSearchParams) {
@@ -500,29 +507,39 @@ async function restorePreparedLists(
   department: string,
   data: Snapshot
 ) {
-  const result = await pool.query<{ params: string; ids: string[]; facets: Record<string, Facet> }>(
-    `
-    SELECT params,ids,facets FROM public_catalog_lists JOIN public_catalog_list_state USING(organization_id,generation,department)
-      WHERE organization_id=$1 AND generation=$2 AND department=$3 AND stamp=$4`,
-    [g.org, g.id, department, departmentStamp(data)]
-  );
+  const stamp = departmentStamp(data);
   const byId = new Map(data.products.map((product) => [product.id, product]));
-  for (const row of result.rows) {
-    const params = new URLSearchParams(row.params);
-    keepNamedPlan(data, params);
-    const products = row.ids.flatMap((id) => byId.get(id) ?? []);
-    if (products.length !== row.ids.length) continue;
-    data.orders.set(JSON.stringify([null, row.params]), products);
-    params.delete('sort');
-    const members = new Set(row.ids);
-    data.selections.set(JSON.stringify([null, params.toString()]), {
-      products: data.products.filter((p) => members.has(p.id)),
-      facets: row.facets
-    });
+  let after = '';
+  for (;;) {
+    const result = await pool.query<{
+      params: string;
+      ids: string[];
+      facets: Record<string, Facet>;
+    }>(
+      `SELECT params,ids,facets FROM public_catalog_lists JOIN public_catalog_list_state USING(organization_id,generation,department)
+        WHERE organization_id=$1 AND generation=$2 AND department=$3 AND stamp=$4 AND params>$5
+        ORDER BY params LIMIT $6`,
+      [g.org, g.id, department, stamp, after, listBatchSize]
+    );
+    for (const row of result.rows) {
+      const params = new URLSearchParams(row.params);
+      keepNamedPlan(data, params);
+      const products = row.ids.flatMap((id) => byId.get(id) ?? []);
+      if (products.length !== row.ids.length) continue;
+      data.orders.set(JSON.stringify([null, row.params]), products);
+      params.delete('sort');
+      const members = new Set(row.ids);
+      data.selections.set(JSON.stringify([null, params.toString()]), {
+        products: data.products.filter((p) => members.has(p.id)),
+        facets: row.facets
+      });
+    }
+    if (result.rows.length < listBatchSize) return;
+    after = result.rows[result.rows.length - 1]!.params;
   }
 }
 
-export async function warmPublicLists(pool: Pool, g: CatalogGeneration) {
+export async function warmPublicLists(pool: Pool, g: CatalogGeneration, logger: Logger) {
   // A time-bounded claim survives process exits and works with a single pool connection.
   const claim = await pool.query<{
     department: string;
@@ -543,7 +560,14 @@ export async function warmPublicLists(pool: Pool, g: CatalogGeneration) {
   const job = claim.rows[0];
   if (!job) return;
   const { department } = job;
+  const logMemory = (phase: string) =>
+    logger.info(
+      { generation: g.id, department, revision: job.revision, phase, ...catalogProcessMemory() },
+      'Catalog list rebuild memory'
+    );
+  logMemory('snapshot.start');
   const data = await projectedSnapshot(pool, { ...g, planSettings: job.plan_settings }, department);
+  logMemory('snapshot.end');
   const queries = [new URLSearchParams()];
   for (const node of data.nodes.filter((n) => n.sources.includes('brand')))
     for (const option of node.options.filter((o) => o.visible))
@@ -570,17 +594,43 @@ export async function warmPublicLists(pool: Pool, g: CatalogGeneration) {
     routes[path] = params.toString();
     queries.push(params);
   }
-  const plans = new Map<string, { params: string; ids: string[]; facets: Record<string, Facet> }>();
+  const keys = new Set<string>();
   for (const params of queries) {
     params.set('sort', 'newest');
     params.sort();
-    const key = params.toString();
-    if (plans.has(key)) continue;
-    await yieldToRequests();
-    keepNamedPlan(data, params);
-    const { filtered, facets } = planCatalogPage(data, params);
-    plans.set(key, { params: key, ids: filtered.map((p) => p.id), facets });
+    keys.add(params.toString());
   }
+  const planKeys = [...keys];
+  logMemory('batches.start');
+  let stagedPlans = 0;
+  for (let offset = 0; offset < planKeys.length; offset += listBatchSize) {
+    const batch = [];
+    for (const key of planKeys.slice(offset, offset + listBatchSize)) {
+      await yieldToRequests();
+      const { filtered, facets } = planCatalogPage(data, new URLSearchParams(key), {
+        cacheResult: false
+      });
+      batch.push({ params: key, ids: filtered.map((p) => p.id), facets });
+    }
+    // Release the pool connection between batches. Only the current lease can stage rows.
+    const staged = await pool.query(
+      `WITH owned AS (
+         UPDATE public_catalog_list_state SET lease_until=now()+interval '5 minutes'
+         WHERE organization_id=$1 AND generation=$2 AND department=$3 AND lease=$4 AND revision=$5
+         RETURNING organization_id,generation,department,lease
+       )
+       INSERT INTO public_catalog_list_staging (organization_id,generation,department,lease,params,ids,facets)
+       SELECT o.organization_id,o.generation,o.department,o.lease,x.params,x.ids,x.facets
+       FROM owned o CROSS JOIN jsonb_to_recordset($6::jsonb) AS x(params text,ids uuid[],facets jsonb)
+       ON CONFLICT (organization_id,generation,department,params)
+       DO UPDATE SET lease=excluded.lease,ids=excluded.ids,facets=excluded.facets`,
+      [g.org, g.id, department, job.lease, job.revision, JSON.stringify(batch)]
+    );
+    stagedPlans += staged.rowCount ?? 0;
+    if (staged.rowCount !== batch.length) break;
+  }
+  logMemory('batches.end');
+  logMemory('publish.start');
   const stamp = departmentStamp(data);
   const client = await pool.connect();
   try {
@@ -607,19 +657,27 @@ export async function warmPublicLists(pool: Pool, g: CatalogGeneration) {
       ]
     );
     if (current.rows[0]?.dirty === false) {
+      if (stagedPlans !== planKeys.length) throw new Error('Catalog list staging incomplete');
       await client.query(
         `INSERT INTO public_catalog_lists AS l(organization_id,generation,department,params,ids,facets)
-        SELECT $1,$2,$3,x.params,x.ids,x.facets FROM jsonb_to_recordset($4::jsonb) AS x(params text,ids uuid[],facets jsonb)
+        SELECT organization_id,generation,department,params,ids,facets FROM public_catalog_list_staging
+        WHERE organization_id=$1 AND generation=$2 AND department=$3 AND lease=$4
         ON CONFLICT(organization_id,generation,department,params) DO UPDATE SET ids=excluded.ids,facets=excluded.facets
         WHERE (l.ids,l.facets) IS DISTINCT FROM (excluded.ids,excluded.facets)`,
-        [g.org, g.id, department, JSON.stringify([...plans.values()])]
+        [g.org, g.id, department, job.lease]
       );
       await client.query(
         `DELETE FROM public_catalog_lists WHERE organization_id=$1 AND generation=$2 AND department=$3 AND NOT(params=ANY($4::text[]))`,
-        [g.org, g.id, department, [...plans.keys()]]
+        [g.org, g.id, department, planKeys]
       );
     }
+    if (current.rowCount)
+      await client.query(
+        'DELETE FROM public_catalog_list_staging WHERE organization_id=$1 AND generation=$2 AND department=$3',
+        [g.org, g.id, department]
+      );
     await client.query('COMMIT');
+    logMemory(current.rows[0]?.dirty === false ? 'publish.end' : 'publish.superseded');
   } catch (error) {
     await client.query('ROLLBACK');
     throw error;
@@ -628,27 +686,31 @@ export async function warmPublicLists(pool: Pool, g: CatalogGeneration) {
   }
 }
 async function projectedSnapshot(pool: Pool, g: CatalogGeneration, department: string) {
-  let entries = preparedDepartments.get(pool);
-  if (!entries) {
+  // In-flight readers keep their snapshot. Retired generations cannot repopulate the shared cache.
+  const scope = g.listCacheScope;
+  let entries = scope && preparedDepartments.get(scope);
+  if (scope && !entries) {
     entries = new Map();
-    preparedDepartments.set(pool, entries);
+    preparedDepartments.set(scope, entries);
   }
-  const key = [g.org, g.id, g.planSettings[department] ?? 0, department].join(':');
-  const previous = entries.get(key);
+  const settings = String(g.planSettings[department] ?? 0);
+  const cached = entries?.get(department);
+  const previous = cached?.settings === settings ? cached.request : undefined;
   const read = async (): Promise<PreparedDepartment> => {
     const base = await previous;
     const changes = await projectionPlanChanges(pool, g, base?.revision ?? '0', department);
     if (base && !changes.length) return base;
     const revision = changes.at(-1)?.revision ?? base?.revision ?? '0';
     const updates = changes.flatMap((row) => row.plan ?? []);
-    const ids = new Set(changes.map((row) => row.product_id));
     const compare = (a: Product, b: Product) =>
       b.updatedMicros - a.updatedMicros || b.id.localeCompare(a.id);
     if (!base) {
       const data = await loadSnapshot(pool, g.org, department, false, updates.sort(compare));
-      await restorePreparedLists(pool, g, department, data);
+      // The nightly builder stages one department at a time and releases it after publishing.
+      if (entries) await restorePreparedLists(pool, g, department, data);
       return { revision, data };
     }
+    const ids = new Set(changes.map((row) => row.product_id));
     if (!updates.length && !base.data.products.some((p) => ids.has(p.id)))
       return { revision, data: base.data };
     const products = [...base.data.products.filter((p) => !ids.has(p.id)), ...updates].sort(
@@ -661,12 +723,14 @@ async function projectedSnapshot(pool: Pool, g: CatalogGeneration, department: s
     return { revision, data };
   };
   const request = read();
-  entries.set(key, request);
-  if (entries.size > 16) entries.delete(entries.keys().next().value!);
+  if (entries) {
+    entries.set(department, { settings, request });
+    if (entries.size > 16) entries.delete(entries.keys().next().value!);
+  }
   try {
     return (await request).data;
   } catch (e) {
-    if (entries.get(key) === request) entries.delete(key);
+    if (entries?.get(department)?.request === request) entries.delete(department);
     throw e;
   }
 }
@@ -736,7 +800,8 @@ function selectProducts(
   data: Snapshot,
   params: URLSearchParams,
   fixedGender?: string,
-  withFacets = true
+  withFacets = true,
+  cacheResult = true
 ): Selection {
   // Pagination and sorting cannot change facet counts. Ignore tracking keys too.
   const selectionParams = new URLSearchParams(
@@ -771,8 +836,10 @@ function selectProducts(
     cached?.products || eligible.filter((product) => failures.get(product)!.length === 0);
   if (!withFacets) {
     const selection = { products: filtered };
-    data.selections.set(key, selection);
-    trimQueryPlans(data.selections, data.namedSelections);
+    if (cacheResult) {
+      data.selections.set(key, selection);
+      trimQueryPlans(data.selections, data.namedSelections);
+    }
     return selection;
   }
   const facets = Object.fromEntries(
@@ -838,18 +905,28 @@ function selectProducts(
     })
   );
   const result = { products: filtered, facets };
-  data.selections.set(key, result);
-  trimQueryPlans(data.selections, data.namedSelections);
+  if (cacheResult) {
+    data.selections.set(key, result);
+    trimQueryPlans(data.selections, data.namedSelections);
+  }
   return result;
 }
 function planCatalogPage(
   data: Snapshot,
   params: URLSearchParams,
-  fixedGender?: string,
-  includeHidden = false,
-  withFacets = true
+  {
+    fixedGender,
+    includeHidden = false,
+    withFacets = true,
+    cacheResult = true
+  }: {
+    fixedGender?: string | undefined;
+    includeHidden?: boolean;
+    withFacets?: boolean;
+    cacheResult?: boolean;
+  } = {}
 ) {
-  const selection = selectProducts(data, params, fixedGender, withFacets);
+  const selection = selectProducts(data, params, fixedGender, withFacets, cacheResult);
   const sort = params.get('sort') || 'newest';
   const orderParams = new URLSearchParams(
     [...params].filter(
@@ -878,7 +955,7 @@ function planCatalogPage(
       if (sort === 'name-desc') return collator.compare(b.name, a.name);
       return 0;
     });
-  if (!preparedOrder) {
+  if (!preparedOrder && cacheResult) {
     data.orders.set(orderKey, filtered);
     trimQueryPlans(data.orders, data.namedOrders);
   }
@@ -972,13 +1049,11 @@ export async function publicCatalogPage(
   const params = input.pathname
     ? publicListingParams(rawParams, data.configuration, input.pathname)
     : rawParams;
-  const { filtered, facets } = planCatalogPage(
-    data,
-    params,
-    input.fixedGender,
+  const { filtered, facets } = planCatalogPage(data, params, {
+    fixedGender: input.fixedGender,
     includeHidden,
-    input.prepareOnly !== '1'
-  );
+    withFacets: input.prepareOnly !== '1'
+  });
   const metadata = catalogPageMetadata(data, filtered.length, input.page, facets);
   const { page, perPage } = metadata;
   const hiddenCount = includeHidden

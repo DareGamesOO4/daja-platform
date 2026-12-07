@@ -1,5 +1,6 @@
 import { measureCatalogWait } from '@daja/database';
 import { warmPublicLists } from './catalog-page.js';
+import { catalogProcessMemory } from './catalog-search-metrics.js';
 import {
   Inject,
   Injectable,
@@ -37,6 +38,9 @@ export class CatalogProjectionUpdates implements OnModuleInit, OnModuleDestroy {
   private draining = new Map<string, Promise<void>>();
   private readonly readBatch = batchCatalogReads<Awaited<ReturnType<typeof projectionStatus>>>();
   private reportAt = Date.now() + 60_000;
+  private sampledBuild: string | null = null;
+  private activeListCache: { id: string } | undefined;
+  private nextBuildSampleAt = 0;
   private counts = {
     backgroundReads: 0,
     idleReads: 0,
@@ -90,6 +94,8 @@ export class CatalogProjectionUpdates implements OnModuleInit, OnModuleDestroy {
       this.counts.backgroundReads++;
       const status = await projectionSchedule(this.db.pool, org);
       if (!status) return;
+      if (this.activeListCache?.id !== status.active)
+        this.activeListCache = status.active ? { id: status.active } : undefined;
       this.changes.setProjectionActive(Boolean(status.active));
       if (status.delay_ms > 0) delay = Math.min(delay, status.delay_ms);
       if (!status.pending && !status.dirty_lists && !status.building && !status.rebuild_due)
@@ -122,7 +128,10 @@ export class CatalogProjectionUpdates implements OnModuleInit, OnModuleDestroy {
       delay = 5000;
     } finally {
       if (Date.now() >= this.reportAt) {
-        this.logger.info({ ...this.counts }, 'Public catalog projection activity');
+        this.logger.info(
+          { ...this.counts, ...catalogProcessMemory() },
+          'Public catalog projection activity'
+        );
         this.counts = {
           backgroundReads: 0,
           idleReads: 0,
@@ -140,18 +149,39 @@ export class CatalogProjectionUpdates implements OnModuleInit, OnModuleDestroy {
     state: NonNullable<Awaited<ReturnType<typeof projectionSchedule>>>
   ) {
     const warm = (id: string) =>
-      warmPublicLists(this.db.pool, {
-        org,
-        id,
-        settings: state.settings,
-        planSettings: state.plan_settings,
-        redis: this.redis
-      });
+      warmPublicLists(
+        this.db.pool,
+        {
+          org,
+          id,
+          listCacheScope: this.activeListCache?.id === id ? this.activeListCache : undefined,
+          settings: state.settings,
+          planSettings: state.plan_settings,
+          redis: this.redis
+        },
+        this.logger
+      );
     if (state.active && state.dirty_lists) await warm(state.active);
     if (state.building || state.rebuild_due) {
       const build = await maintainProjection(this.db.pool, org);
       if (build && !apiUnderLoad()) {
-        if (await applyProjectionBatch(this.db.pool, org, build)) return 100;
+        // Sample record batches once a minute, including the first batch of each rebuild.
+        const sample = build !== this.sampledBuild || Date.now() >= this.nextBuildSampleAt;
+        if (sample) {
+          this.sampledBuild = build;
+          this.nextBuildSampleAt = Date.now() + 60_000;
+          this.logger.info(
+            { generation: build, phase: 'records.start', ...catalogProcessMemory() },
+            'Catalog rebuild memory'
+          );
+        }
+        const count = await applyProjectionBatch(this.db.pool, org, build);
+        if (sample)
+          this.logger.info(
+            { generation: build, phase: 'records.end', products: count, ...catalogProcessMemory() },
+            'Catalog rebuild memory'
+          );
+        if (count) return 100;
         await warm(build);
       }
       return 250;
@@ -204,6 +234,8 @@ export class CatalogProjectionUpdates implements OnModuleInit, OnModuleDestroy {
       return {
         org,
         id: state.active,
+        listCacheScope:
+          this.activeListCache?.id === state.active ? this.activeListCache : undefined,
         settings: state.settings,
         planSettings: state.plan_settings,
         redis: this.redis
