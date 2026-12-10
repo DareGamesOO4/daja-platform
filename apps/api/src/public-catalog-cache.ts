@@ -14,7 +14,14 @@ type Entry<T extends Value = Value> = {
   staleUntil: number;
 };
 
-const memory = new Map<string, Entry>();
+const publicEntries = new Map<string, Entry>();
+const staffPages = new Map<string, Entry>();
+
+export function expireCatalogEntries(now: number) {
+  for (const cache of [publicEntries, staffPages]) {
+    for (const [key, entry] of cache) if (entry.freshUntil <= now) cache.delete(key);
+  }
+}
 const inflight = new Map<string, Promise<unknown>>();
 let activeReads = 0;
 
@@ -93,16 +100,18 @@ export function invalidatePublicCatalogCache(
       (!path?.startsWith('/brend/') || !listing.brandPaths || listing.brandPaths.includes(path))
     );
   };
-  for (const [key, entry] of memory) {
-    if (!affected(key)) continue;
-    if (
-      productId &&
-      key.startsWith(pagePrefix) &&
-      'items' in entry.value &&
-      Array.isArray(entry.value.items)
-    ) {
-      markCatalogPage(entry.value as { items: { productId: string }[] }, productId, replan);
-    } else memory.delete(key);
+  for (const memory of [publicEntries, staffPages]) {
+    for (const [key, entry] of memory) {
+      if (!affected(key)) continue;
+      if (
+        productId &&
+        key.startsWith(pagePrefix) &&
+        'items' in entry.value &&
+        Array.isArray(entry.value.items)
+      ) {
+        markCatalogPage(entry.value as { items: { productId: string }[] }, productId, replan);
+      } else memory.delete(key);
+    }
   }
   for (const key of inflight.keys()) if (affected(key)) inflight.delete(key);
 }
@@ -230,10 +239,17 @@ export async function cachedCatalogEntry<T extends Value>(
   ttl = FRESH_MS,
   force = false
 ) {
+  const isStaffPage = /^[^:]+:page:staff:/.test(key);
+  const memory = isStaffPage ? staffPages : publicEntries;
   const cached = memory.get(key);
   const fresh = cached && cached.freshUntil > Date.now() ? cached : undefined;
-  if (!force && fresh && !changedPages.has(fresh.value))
+  if (!force && fresh && !changedPages.has(fresh.value)) {
+    if (isStaffPage) {
+      memory.delete(key);
+      memory.set(key, fresh);
+    }
     return { entry: fresh as Entry<T>, source: 'memory' };
+  }
   const entry = await readPublicCatalog(key + (force ? ':refresh' : ''), async (current) => {
     const confirmedAt = Date.now();
     const result = catalogEntry(await load(fresh?.value as T | undefined), confirmedAt, ttl);
@@ -244,7 +260,7 @@ export async function cachedCatalogEntry<T extends Value>(
     ) {
       memory.delete(key);
       memory.set(key, result);
-      if (memory.size > 96) memory.delete(memory.keys().next().value!);
+      if (memory.size > (isStaffPage ? 8 : 96)) memory.delete(memory.keys().next().value!);
     }
     return result;
   });

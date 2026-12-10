@@ -2,6 +2,7 @@ import { catalogGeneration, projectedSearchCards } from './catalog-projection.js
 import { readSearchChanges, searchIndexState, searchSourceRows } from './catalog-search-store.js';
 import { setImmediate as yieldToRequests } from 'node:timers/promises';
 import { recordSearchTiming } from './catalog-search-metrics.js';
+import { batchCatalogReads } from './catalog-read-batch.js';
 import { HttpException } from '@nestjs/common';
 import { buildTraitIndex, traitWordAliases, type SearchTrait } from './catalog-search-traits.js';
 import { SearchWordIndex } from './catalog-search-prediction.js';
@@ -175,6 +176,7 @@ interface Snapshot {
   refreshAfter: number;
 }
 interface SnapshotSlot {
+  staffUsedAt?: number;
   current?: Snapshot;
   pending?: Promise<Snapshot>;
   invalidated?: boolean;
@@ -182,6 +184,29 @@ interface SnapshotSlot {
 const snapshots = new Map<string, SnapshotSlot>();
 // A scope holds a whole catalog. Keep room for the shop and active staff searches.
 const maxCatalogScopes = 3;
+const staffIndexIdleMs = 5 * 60_000;
+
+function storeSearchScope<T extends { staffUsedAt?: number }>(
+  cache: Map<string, T>,
+  key: string,
+  value: T
+) {
+  if (!cache.has(key) && cache.size >= maxCatalogScopes) {
+    let oldestStaff: string | undefined;
+    let oldestUse = Infinity;
+    for (const [candidate, scope] of cache) {
+      if (scope.staffUsedAt !== undefined && scope.staffUsedAt < oldestUse) {
+        oldestStaff = candidate;
+        oldestUse = scope.staffUsedAt;
+      }
+    }
+    // Staff traffic must not displace a warm public index.
+    if (oldestStaff === undefined && value.staffUsedAt !== undefined) return;
+    cache.delete(oldestStaff ?? cache.keys().next().value!);
+  }
+  cache.set(key, value);
+}
+
 function snapshotKey(organizationId: string, staff?: { contributorId?: string | undefined }) {
   return staff ? `${organizationId}:${staff.contributorId ?? 'staff'}` : organizationId;
 }
@@ -751,12 +776,11 @@ async function snapshot(
 ): Promise<Snapshot> {
   const cacheKey = snapshotKey(organizationId, staff);
   let slot = snapshots.get(cacheKey);
-  if (!slot) {
-    if (snapshots.size >= maxCatalogScopes) snapshots.delete(snapshots.keys().next().value!);
-    slot = {};
-    snapshots.set(cacheKey, slot);
-  }
   const now = Date.now();
+  if (!slot) {
+    slot = staff ? { staffUsedAt: now } : {};
+    storeSearchScope(snapshots, cacheKey, slot);
+  } else if (staff) slot.staffUsedAt = now;
   const current = slot.current;
   if (current && current.expires > now) {
     // Refresh in the background only when a real search is still using this
@@ -1037,6 +1061,7 @@ async function modelSnapshot(
 }
 
 interface PreparedCatalog {
+  staffUsedAt?: number;
   organizationId: string;
   revision: string;
   settings: string;
@@ -1044,6 +1069,17 @@ interface PreparedCatalog {
 }
 const preparedCatalogs = new Map<string, PreparedCatalog>();
 const preparingCatalogs = new Map<string, Promise<Snapshot | null>>();
+const batchPendingReads = batchCatalogReads<Snapshot | null>();
+const pendingLoads = new Map<string, Promise<Snapshot | null>>();
+
+export function expireIdleStaffSearch(now: number) {
+  for (const cache of [snapshots, preparedCatalogs]) {
+    for (const [key, scope] of cache) {
+      if (scope.staffUsedAt !== undefined && now - scope.staffUsedAt >= staffIndexIdleMs)
+        cache.delete(key);
+    }
+  }
+}
 
 async function indexedSnapshot(
   pool: Pool,
@@ -1052,6 +1088,7 @@ async function indexedSnapshot(
 ) {
   const key = JSON.stringify([org, staff ? (staff.contributorId ?? 'staff') : null]);
   const previous = preparedCatalogs.get(key);
+  if (staff && previous) previous.staffUsedAt = Date.now();
   const state = await searchIndexState(pool, org);
   if (!state?.ready) return null;
   if (
@@ -1070,8 +1107,19 @@ async function indexedSnapshot(
   }
 
   // Typing and opening results can both arrive while a new revision loads.
-  // Only share a read already identified as the same settled revision and scope.
-  if (state.pending) return loadIndexedSnapshot(pool, org, key, previous, staff);
+  if (state.pending) {
+    // Unprocessed writes need not change the index revision. Readers arriving
+    // after a transaction started must join a later batch with a fresh DB snapshot.
+    const running = pendingLoads.get(key);
+    if (running) await running.catch(() => {});
+    return batchPendingReads(key, () => {
+      const read = loadIndexedSnapshot(pool, org, key, preparedCatalogs.get(key), staff).finally(
+        () => pendingLoads.delete(key)
+      );
+      pendingLoads.set(key, read);
+      return read;
+    });
+  }
   const revisionKey = JSON.stringify([
     key,
     state.revision,
@@ -1184,9 +1232,8 @@ async function loadIndexedSnapshot(
     // A reader seeing unprocessed changes must never advance the reusable revision.
     if (!current.pending && preparedCatalogs.get(key) === previous) {
       snapshots.delete(snapshotKey(org, staff));
-      if (preparedCatalogs.size >= maxCatalogScopes && !previous)
-        preparedCatalogs.delete(preparedCatalogs.keys().next().value!);
-      preparedCatalogs.set(key, {
+      storeSearchScope(preparedCatalogs, key, {
+        ...(staff && { staffUsedAt: Date.now() }),
         organizationId: org,
         revision: current.revision,
         settings: current.settings_revision,

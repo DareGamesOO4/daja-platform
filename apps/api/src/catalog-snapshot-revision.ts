@@ -2,7 +2,7 @@ import { measureCatalogWait } from '@daja/database';
 import { createHash } from 'node:crypto';
 import type { Pool } from 'pg';
 import { catalogGeneration } from './catalog-generation.js';
-import { publicCatalogPage, readPreparedFirstPage } from './catalog-page.js';
+import { publicCatalogPage, readPreparedCatalogPage } from './catalog-page.js';
 import { catalogEntry } from './public-catalog-cache.js';
 
 export async function catalogSnapshotRevision(pool: Pool, org: string, currentRead = false) {
@@ -73,9 +73,24 @@ export async function projectedListingEntry(
   cacheable: boolean,
   refresh: boolean
 ) {
+  let source = 'projection';
+  const read = async (query: typeof input): Promise<Listing> => {
+    const generation = catalogGeneration.getStore();
+    const prepared =
+      generation && generation.org === org
+        ? await measureCatalogWait('prepared', () =>
+            readPreparedCatalogPage(pool, generation, query)
+          )
+        : undefined;
+    if (prepared) {
+      source = 'projection-prepared';
+      return prepared;
+    }
+    return publicCatalogPage(pool, org, query);
+  };
   if (!cacheable) {
-    const page = await versionedCatalogRead(pool, org, () => publicCatalogPage(pool, org, input));
-    return { entry: catalogEntry(page, Date.now()), source: 'projection' };
+    const page = await versionedCatalogRead(pool, org, () => read(input));
+    return { entry: catalogEntry(page, Date.now()), source };
   }
 
   const { configurationVersion, ...fullInput } = input;
@@ -89,7 +104,6 @@ export async function projectedListingEntry(
   const revision = await catalogSnapshotRevision(pool, org, true);
   const retained = listings.get(key);
   let page: Listing;
-  let source = 'projection';
   if (
     !refresh &&
     revision &&
@@ -99,19 +113,7 @@ export async function projectedListingEntry(
     page = retained.page;
     source = 'projection-memory';
   } else {
-    const generation = catalogGeneration.getStore();
-    page = await readAtRevision(pool, org, revision, async () => {
-      const prepared =
-        generation &&
-        (await measureCatalogWait('prepared', () =>
-          readPreparedFirstPage(pool, generation, fullInput)
-        ));
-      if (prepared) {
-        source = 'projection-prepared';
-        return prepared;
-      }
-      return publicCatalogPage(pool, org, fullInput);
-    });
+    page = await readAtRevision(pool, org, revision, () => read(fullInput));
     if (page.catalogRevision) {
       const now = Date.now();
       const until = catalogEntry(page, now, 3_600_000).freshUntil;

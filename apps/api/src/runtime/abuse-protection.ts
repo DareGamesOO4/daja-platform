@@ -53,10 +53,6 @@ export class AdmissionBudget {
 }
 
 let activeRequests = 0;
-let publicCatalogReads = 0;
-export function publicCatalogReadActive(): boolean {
-  return publicCatalogReads > 0;
-}
 export function apiUnderLoad(): boolean {
   return activeRequests >= 16 || mediaProcessingActive();
 }
@@ -96,9 +92,6 @@ export function admissionMiddleware(storage: SharedRateStorage): RequestHandler 
       return;
     }
     total++;
-    const publicCatalog =
-      request.method === 'GET' && request.path.startsWith('/api/v1/public/catalog/');
-    if (publicCatalog) publicCatalogReads++;
     if (mediaWork) mediaActive++;
     activeRequests++;
     active.set(network, (active.get(network) ?? 0) + 1);
@@ -107,7 +100,6 @@ export function admissionMiddleware(storage: SharedRateStorage): RequestHandler 
       if (released) return;
       released = true;
       total--;
-      if (publicCatalog) publicCatalogReads--;
       if (mediaWork) mediaActive--;
       activeRequests--;
       const remaining = (active.get(network) ?? 1) - 1;

@@ -3,9 +3,7 @@ import type { AppConfig } from '@daja/config';
 import { databaseConnectionOptions, type Database } from '@daja/database';
 import type { Logger } from '@daja/observability';
 import pg from 'pg';
-import { setTimeout as pause } from 'node:timers/promises';
 import {
-  cachedStaffListing,
   invalidateCatalogPages,
   prepareNewestBrandPages,
   publicCatalogPage
@@ -23,7 +21,7 @@ import {
   reusablePageCards,
   type ListingChange
 } from './public-catalog-cache.js';
-import { apiUnderLoad, publicCatalogReadActive } from './runtime/abuse-protection.js';
+import { apiUnderLoad } from './runtime/abuse-protection.js';
 import { RealtimeGateway } from './realtime.gateway.js';
 import { CONFIG, DATABASE, LOGGER } from './tokens.js';
 
@@ -73,9 +71,6 @@ export class PublicBrandCacheService implements OnModuleInit, OnModuleDestroy {
   private staffTimer: NodeJS.Timeout | undefined;
   private staffChanges = new Map<string, Set<string> | null>();
   private staffProducts = new Set<string>();
-  private staffWarmTimer: NodeJS.Timeout | undefined;
-  private staffWarmAt = Infinity;
-  private staffWarming: Promise<void> | undefined;
 
   constructor(
     @Inject(CONFIG) private readonly config: AppConfig,
@@ -115,11 +110,9 @@ export class PublicBrandCacheService implements OnModuleInit, OnModuleDestroy {
     clearTimeout(this.variantTimer);
     clearTimeout(this.listingTimer);
     clearTimeout(this.staffTimer);
-    clearTimeout(this.staffWarmTimer);
     if (this.config.PUBLIC_ORGANIZATION_ID)
       catalogListingListeners.delete(this.config.PUBLIC_ORGANIZATION_ID);
     this.warming?.abort();
-    await this.staffWarming;
     await this.listener?.end().catch(() => {});
   }
 
@@ -266,7 +259,6 @@ export class PublicBrandCacheService implements OnModuleInit, OnModuleDestroy {
       }
       const change = this.listingChange(notice.department, notice.brand);
       invalidateCatalogPages(org, change, notice.productId, notice.replan, notice.slug);
-      if (change.department === 'satovi') this.scheduleStaffWarm(5000);
       this.invalidatePrepared(change, notice.productId, notice.replan);
       if (this.warming) {
         if (this.changedDuringWarm.length < 256) this.changedDuringWarm.push(notice);
@@ -435,63 +427,7 @@ export class PublicBrandCacheService implements OnModuleInit, OnModuleDestroy {
     delete this.watchConfiguration;
     this.defaults.clear();
     this.warming?.abort();
-    this.scheduleStaffWarm(5000);
     this.schedule(CHANGE_DELAY);
-  }
-
-  private scheduleStaffWarm(delay: number) {
-    const at = Date.now() + delay;
-    if (this.stopped || !this.listening || this.staffWarmAt <= at) return;
-    clearTimeout(this.staffWarmTimer);
-    this.staffWarmAt = at;
-    this.staffWarmTimer = setTimeout(() => {
-      this.staffWarmAt = Infinity;
-      if (!this.listening || this.stopped) return;
-      if (this.staffWarming || apiUnderLoad() || publicCatalogReadActive())
-        return this.scheduleStaffWarm(5000);
-      this.staffWarming = this.warmStaffListings()
-        .catch((err: unknown) => {
-          this.logger.warn({ err }, 'Staff catalog warming deferred');
-          this.scheduleStaffWarm(30_000);
-        })
-        .finally(() => {
-          this.staffWarming = undefined;
-          this.scheduleStaffWarm(15 * 60_000);
-        });
-    }, delay).unref();
-  }
-
-  private async warmStaffListings() {
-    const org = this.config.PUBLIC_ORGANIZATION_ID;
-    const listener = this.listener;
-    if (!org || !listener) return;
-    const first = (pathname: string) =>
-      cachedStaffListing(this.database.pool, org, {
-        department: 'satovi',
-        page: 1,
-        params: 'sort=newest',
-        pathname
-      });
-    const { entry } = await first('/catalog');
-    const configuration = entry.value.configuration;
-    if (!configuration) return;
-    const paths = new Set<string>();
-    const visit = (nodes: typeof configuration.filters) => {
-      for (const node of nodes) {
-        if (!node.visible) continue;
-        if (node.mode === 'group') visit(node.children);
-        else if (node.sources.includes('brand'))
-          for (const { option, slug } of catalogOptionEntries(node))
-            if (option.visible) paths.add('/brend/' + slug);
-      }
-    };
-    visit(configuration.filters);
-    for (const path of paths) {
-      await pause(50);
-      if (this.stopped || !this.listening || listener !== this.listener) return;
-      if (apiUnderLoad() || publicCatalogReadActive()) return this.scheduleStaffWarm(5000);
-      await first(path);
-    }
   }
 
   private schedule(delay: number) {

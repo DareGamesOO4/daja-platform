@@ -10,6 +10,7 @@ import {
 import { scalarText } from './scalar-text.js';
 import {
   cachedCatalogEntry,
+  expireCatalogEntries,
   catalogListingListeners,
   invalidatePublicCatalogCache,
   reusablePageCards,
@@ -317,8 +318,6 @@ interface Snapshot {
   nodes: Node[];
   selections: Map<string, Selection>;
   orders: Map<string, Product[]>;
-  namedOrders?: Set<string>;
-  namedSelections?: Set<string>;
 }
 // Reuse source-value posting lists across all combinations of facets.
 const sourcePostings = new WeakMap<Snapshot, Map<string, Map<string, Set<Product>>>>();
@@ -368,6 +367,13 @@ const snapshots = new Map<
   { pool: Pool; expires: number; promise: Promise<Snapshot>; dirty: Set<string> }
 >();
 const SNAPSHOT_TTL = 60_000;
+
+export function expireCatalogPageCaches(now: number) {
+  expireCatalogEntries(now);
+  for (const [key, entry] of snapshots) if (entry.expires <= now) snapshots.delete(key);
+  for (const [key, entry] of cardCache) if (entry.expires <= now) cardCache.delete(key);
+}
+
 export function invalidateCatalogPages(
   organizationId: string,
   change?: ListingChange,
@@ -479,64 +485,14 @@ type GenerationDepartments = Map<
 const preparedDepartments = new WeakMap<object, GenerationDepartments>();
 const listBatchSize = 4;
 
-// Keep named routes ready across arbitrary searches and user-selected filters.
-function keepNamedPlan(data: Snapshot, params: URLSearchParams) {
-  const selection = new URLSearchParams(params);
-  selection.delete('sort');
-  (data.namedOrders ??= new Set()).add(JSON.stringify([null, params.toString()]));
-  (data.namedSelections ??= new Set()).add(JSON.stringify([null, selection.toString()]));
-}
-function trimQueryPlans<T>(cache: Map<string, T>, named?: Set<string>) {
-  if (cache.size <= 64 + (named?.size ?? 0)) return;
-  for (const key of cache.keys())
-    if (!named?.has(key)) {
-      cache.delete(key);
-      break;
-    }
+function trimQueryPlans<T>(cache: Map<string, T>) {
+  if (cache.size > 64) cache.delete(cache.keys().next().value!);
 }
 
 function departmentStamp(data: Snapshot) {
   const digest = createHash('sha256').update(data.version);
   for (const product of data.products) digest.update(JSON.stringify(product));
   return digest.digest('hex');
-}
-
-async function restorePreparedLists(
-  pool: Pool,
-  g: CatalogGeneration,
-  department: string,
-  data: Snapshot
-) {
-  const stamp = departmentStamp(data);
-  const byId = new Map(data.products.map((product) => [product.id, product]));
-  let after = '';
-  for (;;) {
-    const result = await pool.query<{
-      params: string;
-      ids: string[];
-      facets: Record<string, Facet>;
-    }>(
-      `SELECT params,ids,facets FROM public_catalog_lists JOIN public_catalog_list_state USING(organization_id,generation,department)
-        WHERE organization_id=$1 AND generation=$2 AND department=$3 AND stamp=$4 AND params>$5
-        ORDER BY params LIMIT $6`,
-      [g.org, g.id, department, stamp, after, listBatchSize]
-    );
-    for (const row of result.rows) {
-      const params = new URLSearchParams(row.params);
-      keepNamedPlan(data, params);
-      const products = row.ids.flatMap((id) => byId.get(id) ?? []);
-      if (products.length !== row.ids.length) continue;
-      data.orders.set(JSON.stringify([null, row.params]), products);
-      params.delete('sort');
-      const members = new Set(row.ids);
-      data.selections.set(JSON.stringify([null, params.toString()]), {
-        products: data.products.filter((p) => members.has(p.id)),
-        facets: row.facets
-      });
-    }
-    if (result.rows.length < listBatchSize) return;
-    after = result.rows[result.rows.length - 1]!.params;
-  }
 }
 
 export async function warmPublicLists(pool: Pool, g: CatalogGeneration, logger: Logger) {
@@ -706,8 +662,6 @@ async function projectedSnapshot(pool: Pool, g: CatalogGeneration, department: s
       b.updatedMicros - a.updatedMicros || b.id.localeCompare(a.id);
     if (!base) {
       const data = await loadSnapshot(pool, g.org, department, false, updates.sort(compare));
-      // The nightly builder stages one department at a time and releases it after publishing.
-      if (entries) await restorePreparedLists(pool, g, department, data);
       return { revision, data };
     }
     const ids = new Set(changes.map((row) => row.product_id));
@@ -838,7 +792,7 @@ function selectProducts(
     const selection = { products: filtered };
     if (cacheResult) {
       data.selections.set(key, selection);
-      trimQueryPlans(data.selections, data.namedSelections);
+      trimQueryPlans(data.selections);
     }
     return selection;
   }
@@ -907,7 +861,7 @@ function selectProducts(
   const result = { products: filtered, facets };
   if (cacheResult) {
     data.selections.set(key, result);
-    trimQueryPlans(data.selections, data.namedSelections);
+    trimQueryPlans(data.selections);
   }
   return result;
 }
@@ -957,48 +911,91 @@ function planCatalogPage(
     });
   if (!preparedOrder && cacheResult) {
     data.orders.set(orderKey, filtered);
-    trimQueryPlans(data.orders, data.namedOrders);
+    trimQueryPlans(data.orders);
   }
   return { filtered, facets: selection.facets || {} };
 }
 
 const CATALOG_PAGE_SIZE = 32;
-// One database snapshot supplies the prepared order, counts, filters and the
-// current projected cards. A card-only write never requires rebuilding a brand.
-export async function readPreparedFirstPage(pool: Pool, g: CatalogGeneration, input: Query) {
+// Named routes and canonical filter plans are already ordered in PostgreSQL.
+// Slice there so a page read never retains the complete list of IDs or its other plans.
+export async function readPreparedCatalogPage(
+  pool: Pool,
+  g: CatalogGeneration,
+  input: Query,
+  includeMetadata = true
+) {
+  if (input.fixedGender) return;
+  const params = new URLSearchParams(input.params);
+  if (params.has('sort') && params.get('sort') !== 'newest') return;
+  params.delete('sort');
+  const path = input.pathname ?? '';
+  let plan: string | null = null;
+  if (params.size) {
+    // A brand, gender or landing pathname contributes implicit filters. Only a
+    // neutral pathname can use an explicitly supplied plan without translating it.
+    if (path && path !== '/catalog' && path !== '/' + input.department) return;
+    if (params.size !== 1) return;
+    const key = params.keys().next().value!;
+    if (!key.startsWith('cf_') && key !== 'landing') return;
+    params.set('sort', 'newest');
+    params.sort();
+    plan = params.toString();
+  }
+  const idsOnly = input.prepareOnly === '1';
   const result = await pool.query<{
     total: number;
+    page: number;
     facets: Record<string, Facet>;
-    configuration: Configuration;
+    configuration: Configuration | null;
     version: string;
     landings: ReturnType<typeof availableLandings>;
+    ids: string[] | null;
     cards: { card: PublicProductCard; version: string }[];
   }>(
-    `
-    SELECT cardinality(l.ids) AS total,l.facets,s.first_page_index->'configuration' AS configuration,
-      s.first_page_index->>'configurationVersion' AS version,s.first_page_index->'landingPages' AS landings,
+    `SELECT n.total,p.page,CASE WHEN NOT $8::boolean THEN l.facets ELSE '{}'::jsonb END AS facets,
+      CASE WHEN $10::boolean AND s.first_page_index->>'configurationVersion' IS DISTINCT FROM $9::text
+        THEN s.first_page_index->'configuration' END AS configuration,
+      s.first_page_index->>'configurationVersion' AS version,
+      CASE WHEN $10::boolean THEN s.first_page_index->'landingPages' ELSE '[]'::jsonb END AS landings,
+      CASE WHEN $8::boolean THEN slice.ids END AS ids,
       ARRAY(SELECT jsonb_build_object('card',r.card - ARRAY['attributes','features'],'version',r.card_tag)
-        FROM unnest(l.ids[1:$5]) WITH ORDINALITY AS ids(id,position)
+        FROM unnest(slice.ids) WITH ORDINALITY AS ids(id,position)
         JOIN public_catalog_records r ON r.organization_id=l.organization_id AND r.generation=l.generation
-          AND r.product_id=ids.id AND r.card IS NOT NULL ORDER BY ids.position) AS cards
+          AND r.product_id=ids.id AND r.card IS NOT NULL WHERE NOT $8::boolean ORDER BY ids.position) AS cards
     FROM public_catalog_list_state s JOIN public_catalog_lists l USING(organization_id,generation,department)
+    CROSS JOIN LATERAL (SELECT cardinality(l.ids) AS total) n
+    CROSS JOIN LATERAL (SELECT least($6::int,greatest(1,(n.total+$7::int-1)/$7::int)) AS page) p
+    CROSS JOIN LATERAL (SELECT l.ids[((p.page-1)*$7::int+1):(p.page*$7::int)] AS ids) slice
     WHERE s.organization_id=$1 AND s.generation=$2 AND s.department=$3 AND NOT s.dirty
       AND s.first_page_index->>'revision'=s.revision::text
-      AND l.params=(s.first_page_index->'routes'->>$4::text)`,
-    [g.org, g.id, input.department, input.pathname ?? '', CATALOG_PAGE_SIZE]
+      AND l.params=coalesce($5::text,s.first_page_index->'routes'->>$4::text)`,
+    [
+      g.org,
+      g.id,
+      input.department,
+      path,
+      plan,
+      input.page,
+      CATALOG_PAGE_SIZE,
+      idsOnly,
+      input.configurationVersion ?? null,
+      includeMetadata
+    ]
   );
   const row = result.rows[0];
-  if (!row) return undefined;
+  if (!row) return;
   return {
     total: row.total,
-    page: 1,
+    page: row.page,
     perPage: CATALOG_PAGE_SIZE,
     landingPages: row.landings,
     configurationVersion: row.version,
     facets: row.facets,
     items: row.cards.map(({ card, version }) => compactCatalogCard(g.org, card, version)),
+    ...(row.ids && { productIds: row.ids }),
     ...(input.pathname ? { pathname: input.pathname } : {}),
-    configuration: row.configuration
+    ...(row.configuration && { configuration: row.configuration })
   };
 }
 
@@ -1154,13 +1151,14 @@ export async function prepareCatalogPages(
   includeHidden = false
 ) {
   const plans = [];
+  const generation = !includeHidden && catalogGeneration.getStore();
   for (const request of input.requests) {
-    const plan = await publicCatalogPage(
-      pool,
-      organizationId,
-      { ...request, prepareOnly: '1' },
-      includeHidden
-    );
+    const query = { ...request, prepareOnly: '1' as const };
+    const prepared =
+      generation && generation.org === organizationId
+        ? await readPreparedCatalogPage(pool, generation, query, false)
+        : undefined;
+    const plan = prepared ?? (await publicCatalogPage(pool, organizationId, query, includeHidden));
     plans.push({
       productIds: plan.productIds || [],
       page: plan.page,

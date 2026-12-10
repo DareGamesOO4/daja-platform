@@ -6,7 +6,8 @@ import { NestFactory } from '@nestjs/core';
 import { loadConfig } from '@daja/config';
 import { startSearchMetrics } from './catalog-search-metrics.js';
 import { startSearchIndexer } from './catalog-search-store.js';
-import { prepareSearchEntry, warmPublicSearch } from './catalog-search.js';
+import { expireCatalogPageCaches } from './catalog-page.js';
+import { expireIdleStaffSearch, prepareSearchEntry, warmPublicSearch } from './catalog-search.js';
 import { type Database } from '@daja/database';
 import { createLogger } from '@daja/observability';
 import { EmailWorker } from '@daja/worker/email-worker';
@@ -45,6 +46,11 @@ server.maxHeadersCount = 60;
 await app.listen(config.PORT);
 const database = app.get<Database>(DATABASE);
 const stopSearchMetrics = startSearchMetrics(logger);
+const cacheExpiry = setInterval(() => {
+  const now = Date.now();
+  expireCatalogPageCaches(now);
+  expireIdleStaffSearch(now);
+}, 60_000).unref();
 const stopSearchIndexer = startSearchIndexer(
   database.pool,
   prepareSearchEntry,
@@ -72,6 +78,7 @@ if (config.NODE_ENV === 'production') {
   const shutdown = () => {
     if (shuttingDown) return;
     shuttingDown = true;
+    clearInterval(cacheExpiry);
     stopSearchIndexer();
     stopSupplierChecks();
     stopSupplierListener();
