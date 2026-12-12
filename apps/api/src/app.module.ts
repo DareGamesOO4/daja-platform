@@ -43,6 +43,7 @@ import { BrandLabelTemplatesController } from './brand-label-templates.controlle
 import { DeviceController, SyncController } from './sync.controller.js';
 import { InternalSalesReportController } from './internal-sales-report.controller.js';
 import { AuthController } from './auth.controller.js';
+import { PomocController } from './pomoc.controller.js';
 import { AuthMiddleware } from './auth.middleware.js';
 import { EngravingController } from './engraving.controller.js';
 import { EngravingService } from './engraving.service.js';
@@ -119,6 +120,7 @@ const rateStorage = new SharedRateStorage(config);
     EngravingController,
     CatalogFiltersController,
     AuthController,
+    PomocController,
     AccessControlController,
     CustomerAuthController,
     CustomerController,

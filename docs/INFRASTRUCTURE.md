@@ -1,5 +1,9 @@
 # DAJA — mapa infrastrukture i veza
 
+## DAJA Pomoć, 12.12.2026.
+
+Lokalni dashboard sluša na `127.0.0.1:4382`. TV galerija se otvara bez prijave. Poseban lokalni nalog `admin` otključava katalog i Excel izvoz. Lozinka i privatni ključ uređaja zaštićeni su Windows DPAPI-jem. Lokalni servis čita `GET https://api.dajashop.rs/api/v1/pomoc/catalog` potpisivanjem konkretne stranice kratkotrajnim Ed25519 potpisom. Čitač u backendu izvršava SELECT upite za DAJA katalog. Javni ključ se može zameniti preko `DAJA_POMOC_READ_PUBLIC_KEY`, a vrednost `disabled` isključuje pristup. Radne slike, nacrti i tabele čuvaju se na računaru.
+
 ## AWS potvrde o mejlovima, 03.12.2026.
 
 SNS tema `dajashop-email-feedback` u regionu `eu-north-1` koristi potpisani HTTPS prijem na `/api/v1/email/ses-feedback`. Šablon pretplate i reda za neuspele isporuke je `daja-platform/infra/ses-feedback-webhook.json`. Worker čita postojeći SQS red do potvrđene obrade prve webhook poruke i pražnjenja reda. Stanje prelaza čuva tabela `ses_feedback_webhooks`.

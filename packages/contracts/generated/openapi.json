@@ -1005,6 +1005,16 @@
         "tags": ["Auth"]
       }
     },
+    "/api/v1/pomoc/catalog": {
+      "get": {
+        "operationId": "PomocController_catalog",
+        "parameters": [
+          { "name": "after", "required": false, "in": "query", "schema": { "type": "string" } }
+        ],
+        "responses": { "200": { "description": "" } },
+        "tags": ["Pomoc"]
+      }
+    },
     "/api/v1/admin/access/me": {
       "get": {
         "operationId": "AccessControlController_me",

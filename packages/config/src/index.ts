@@ -197,6 +197,7 @@ const envSchema = z.object({
   // Comma-separated email allowlist. These storefront customers may exchange a
   // verified customer session for a real staff/admin session.
   STOREFRONT_ADMIN_EMAILS: optionalPreparedSecret,
+  DAJA_POMOC_READ_PUBLIC_KEY: optionalPreparedSecret,
   OFFLINE_PACKAGE_SIGNING_PRIVATE_KEY: optionalPreparedSecret,
   OFFLINE_LEASE_SIGNING_PRIVATE_KEY: optionalPreparedSecret
 });
