@@ -1015,6 +1015,14 @@
         "tags": ["Pomoc"]
       }
     },
+    "/api/v1/pomoc/watch-specifications": {
+      "get": {
+        "operationId": "PomocController_watchSpecifications",
+        "parameters": [],
+        "responses": { "200": { "description": "" } },
+        "tags": ["Pomoc"]
+      }
+    },
     "/api/v1/admin/access/me": {
       "get": {
         "operationId": "AccessControlController_me",

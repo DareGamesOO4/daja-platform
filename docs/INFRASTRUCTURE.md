@@ -1,6 +1,8 @@
 # DAJA — mapa infrastrukture i veza
 
-## DAJA Pomoć, 12.12.2026.
+## DAJA Pomoć, 13.12.2026.
+
+Ručna optimizacija specifikacija satova koristi potpisani `GET /api/v1/pomoc/watch-specifications` na istom API-ju. Čita raspored, pravila izbora, ponuđene odgovore i broj varijanti po odgovoru iz DajaShop urednika. DAJA Pomoć čuva lokalni snimak i menja ga samo na zahtev administratora.
 
 Lokalni dashboard sluša na `127.0.0.1:4382`. TV galerija se otvara bez prijave. Poseban lokalni nalog `admin` otključava katalog i Excel izvoz. Lozinka i privatni ključ uređaja zaštićeni su Windows DPAPI-jem. Lokalni servis čita `GET https://api.dajashop.rs/api/v1/pomoc/catalog` potpisivanjem konkretne stranice kratkotrajnim Ed25519 potpisom. Čitač u backendu izvršava SELECT upite za DAJA katalog. Javni ključ se može zameniti preko `DAJA_POMOC_READ_PUBLIC_KEY`, a vrednost `disabled` isključuje pristup. Radne slike, nacrti i tabele čuvaju se na računaru.
 

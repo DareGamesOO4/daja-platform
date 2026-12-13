@@ -6,6 +6,7 @@ import type { Database } from '@daja/database';
 import { InvalidTokenError, ValidationFailedError } from '@daja/security';
 import { z } from 'zod';
 import { pomocCatalog } from './pomoc-catalog.js';
+import { specificationEditor } from './specification-editor.js';
 import { CONFIG, DATABASE } from './tokens.js';
 
 // The public verification key belongs to the owner's enrolled Windows device.
@@ -20,15 +21,7 @@ export class PomocController {
     @Inject(CONFIG) private readonly config: AppConfig
   ) {}
 
-  @Get('catalog')
-  @ApiQuery({ name: 'after', required: false, type: String })
-  @Header('Cache-Control', 'private, no-store')
-  async catalog(
-    @Headers('authorization') authorization: string | undefined,
-    @Query('after') after?: string
-  ) {
-    if (after !== undefined && !z.string().uuid().safeParse(after).success)
-      throw new ValidationFailedError('Invalid cursor');
+  private verifyRequest(authorization: string | undefined, path: string, cursor = '') {
     const parts = /^DajaPomoc (\d{10})\.([0-9a-f]{32})\.([\w-]{86})$/.exec(authorization || '');
     if (!parts || Math.abs(Date.now() / 1000 - Number(parts[1])) > 60)
       throw new InvalidTokenError();
@@ -44,19 +37,41 @@ export class PomocController {
       format: 'der',
       type: 'spki'
     });
-    const body = [
-      'daja-pomoc-v1',
-      'GET',
-      '/api/v1/pomoc/catalog',
-      after || '',
-      parts[1],
-      parts[2]
-    ].join('\n');
+    const body = ['daja-pomoc-v1', 'GET', path, cursor, parts[1], parts[2]].join('\n');
     if (
       key.asymmetricKeyType !== 'ed25519' ||
       !verify(null, Buffer.from(body), key, Buffer.from(parts[3]!, 'base64url'))
     )
       throw new InvalidTokenError();
+  }
+
+  @Get('catalog')
+  @ApiQuery({ name: 'after', required: false, type: String })
+  @Header('Cache-Control', 'private, no-store')
+  async catalog(
+    @Headers('authorization') authorization: string | undefined,
+    @Query('after') after?: string
+  ) {
+    if (after !== undefined && !z.string().uuid().safeParse(after).success)
+      throw new ValidationFailedError('Invalid cursor');
+    this.verifyRequest(authorization, '/api/v1/pomoc/catalog', after);
     return pomocCatalog(this.database, catalogOrganization, after || null);
+  }
+
+  @Get('watch-specifications')
+  @Header('Cache-Control', 'private, no-store')
+  async watchSpecifications(@Headers('authorization') authorization: string | undefined) {
+    this.verifyRequest(authorization, '/api/v1/pomoc/watch-specifications');
+    const { rows } = await this.database.pool.query<{ id: string }>(
+      "SELECT id FROM departments WHERE organization_id=$1 AND slug='satovi' AND deleted_at IS NULL",
+      [catalogOrganization]
+    );
+    if (!rows[0]) throw new ValidationFailedError('Odeljenje satova nije pronađeno.');
+    const { configuration, specifications, usageCounts } = await specificationEditor(
+      this.database,
+      catalogOrganization,
+      { action: 'get', departmentId: rows[0].id, includeUsage: true }
+    );
+    return { configuration, specifications, usageCounts };
   }
 }
