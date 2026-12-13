@@ -7,6 +7,7 @@ import type { RequestContext } from '@daja/shared';
 
 export interface NormalizedImportRow {
   sourceId: string;
+  casioPosition?: number;
   name: string;
   slug?: string;
   brand?: string;
@@ -34,6 +35,14 @@ export class ImportRepository {
     input: { sourceName: string; buffer: Buffer; dryRun: boolean }
   ) {
     const rows = await parseXlsxRows(input.buffer);
+    const orderedCasio =
+      rows.length > 0 &&
+      rows.every(
+        (row) =>
+          stringField(row.Brend).toUpperCase() === 'CASIO' &&
+          stringField(row.Odeljenje).toLowerCase() === 'satovi' &&
+          /^[1-9]\d*$/.test(stringField(row['Redosled Casio']))
+      );
     const job = await this.client.query<{ id: string }>(
       `INSERT INTO import_jobs (organization_id, source_type, status, dry_run, source_name, created_by)
        VALUES ($1, 'xlsx', 'validated', $2, $3, $4)
@@ -49,6 +58,8 @@ export class ImportRepository {
     let invalid = 0;
     for (const [index, raw] of rows.entries()) {
       const normalized = normalizeWebshopRow(raw);
+      // Use the actual row sequence, even after filtering a copy of the workbook.
+      if (orderedCasio && normalized.value) normalized.value.casioPosition = index + 1;
       if (normalized.errors.length === 0) {
         valid += 1;
       } else {
@@ -85,6 +96,7 @@ export class ImportRepository {
       sourceRows: rows.length,
       validRows: valid,
       invalidRows: invalid,
+      ...(orderedCasio ? { orderedCasio: true } : {}),
       dryRun: input.dryRun
     };
   }
@@ -153,17 +165,19 @@ export class ImportRepository {
       ? await this.upsertImportedCategory(ctx, payload.category)
       : null;
     const result = await this.client.query<{ id: string; slug: string }>(
-      `INSERT INTO products (organization_id, name, slug, description, brand_id, primary_category_id, legacy_firestore_id, external_id, published)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+      `INSERT INTO products (organization_id, name, slug, description, brand_id, primary_category_id, legacy_firestore_id, external_id, published, casio_import_sort_at)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, now() - $10::integer * interval '1 millisecond')
        ON CONFLICT (organization_id, ${conflictColumn}) WHERE ${conflictColumn} IS NOT NULL AND deleted_at IS NULL
        DO UPDATE SET
          name = EXCLUDED.name,
          description = EXCLUDED.description,
          brand_id = EXCLUDED.brand_id,
          primary_category_id = EXCLUDED.primary_category_id,
-         published = EXCLUDED.published,
+         published = CASE WHEN $10::integer IS NULL THEN EXCLUDED.published ELSE products.published END,
+         casio_import_sort_at = COALESCE(EXCLUDED.casio_import_sort_at, products.casio_import_sort_at),
          version = products.version + 1,
          updated_at = now()
+       WHERE $10::integer IS NULL OR products.brand_id = EXCLUDED.brand_id
        RETURNING id, slug`,
       [
         ctx.organizationId,
@@ -174,11 +188,15 @@ export class ImportRepository {
         categoryId,
         legacyFirestoreId,
         externalId,
-        sourceType === 'firestore'
+        sourceType === 'firestore',
+        sourceType === 'xlsx' ? (payload.casioPosition ?? null) : null
       ]
     );
     const row = result.rows[0];
     if (!row) {
+      if (payload.casioPosition) {
+        throw new ValidationFailedError('ID iz Casio tabele već pripada drugom brendu.');
+      }
       throw new Error('Imported product upsert did not return a row');
     }
     return row;
@@ -215,14 +233,21 @@ export class ImportRepository {
     productId: string,
     payload: NormalizedImportRow
   ) {
-    const existing = await this.client.query<{ id: string; current_price_amount: number }>(
-      `SELECT id, current_price_amount
+    const existing = await this.client.query<{
+      id: string;
+      product_id: string;
+      current_price_amount: number;
+    }>(
+      `SELECT id, product_id, current_price_amount
        FROM product_variants
        WHERE organization_id = $1 AND normalized_sku = upper($2) AND deleted_at IS NULL
        FOR UPDATE`,
       [ctx.organizationId, payload.sourceId]
     );
     const existingRow = existing.rows[0];
+    if (payload.casioPosition && existingRow && existingRow.product_id !== productId) {
+      throw new ValidationFailedError('Šifra Casio sata pripada drugom proizvodu.');
+    }
     const result = await this.client.query<{ id: string }>(
       `INSERT INTO product_variants (organization_id, product_id, sku, gender, current_price_amount, currency, attributes, published)
        VALUES ($1, $2, $3, $4, $5, 'RSD', $6::jsonb, true)

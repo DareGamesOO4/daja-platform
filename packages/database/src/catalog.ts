@@ -244,7 +244,9 @@ export class CatalogRepository {
     const orderDirection = filters.sort === 'price_asc' ? 'ASC' : 'DESC';
     const publicationDate = 'COALESCE(p.published_at, p.created_at)';
     const newest = filters.sort === 'newest';
-    const orderDate = newest ? publicationDate : 'p.updated_at';
+    const orderDate = newest
+      ? 'COALESCE(p.casio_import_sort_at, p.published_at, p.created_at)'
+      : 'p.updated_at';
     const cursorKey = newest ? 'publishedAt' : 'updatedAt';
     const cursor = decodeCatalogCursor(filters.cursor, cursorKey);
     if (cursor) {
@@ -277,6 +279,7 @@ export class CatalogRepository {
               media.primary_image_url,
               media.thumbnail_url,
               to_char(${publicationDate} AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS published_at,
+              to_char(${orderDate} AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS sort_at,
               p.updated_at::text AS updated_at
        FROM products p
        JOIN LATERAL (
@@ -379,7 +382,7 @@ export class CatalogRepository {
         filters.limit !== null && result.rows.length > filters.limit && lastRow
           ? encodeCatalogCursor(
               cursorKey,
-              newest ? lastRow.published_at : lastRow.updated_at,
+              newest ? lastRow.sort_at : lastRow.updated_at,
               lastRow.product_id
             )
           : null
@@ -1021,6 +1024,7 @@ interface PublicProductRow {
   primary_image_url: string | null;
   thumbnail_url: string | null;
   published_at: string;
+  sort_at: string;
   updated_at: string;
 }
 

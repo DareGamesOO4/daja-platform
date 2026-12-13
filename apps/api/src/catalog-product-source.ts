@@ -34,7 +34,7 @@ export async function productsSnapshot(
     b.name AS brand, c.name AS category, v.gender, v.current_price_amount::double precision / 100 AS price,
     COALESCE(v.attributes,'{}'::jsonb) AS attributes, COALESCE(p.features,'[]'::jsonb) AS features,
     p.active, p.published, (EXTRACT(EPOCH FROM p.updated_at) * 1000000)::float8 AS "updatedMicros",
-    EXTRACT(EPOCH FROM COALESCE(p.published_at, p.created_at))::double precision AS "publicationTime"
+    EXTRACT(EPOCH FROM COALESCE(p.casio_import_sort_at, p.published_at, p.created_at))::double precision AS "publicationTime"
     FROM products p
     JOIN LATERAL (SELECT pv.gender, pv.current_price_amount, pv.attributes FROM product_variants pv
       WHERE pv.organization_id=p.organization_id AND pv.product_id=p.id AND pv.deleted_at IS NULL AND pv.active AND pv.published
