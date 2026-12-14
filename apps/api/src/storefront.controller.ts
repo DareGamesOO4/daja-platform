@@ -351,9 +351,8 @@ export class CustomerAuthController {
 
   @Post('register')
   @Throttle({ default: { limit: 3, ttl: 60_000 } })
-  async register(@Body() body: unknown) {
+  register(@Body() body: unknown) {
     const input = parseWithSchema(registerSchema, body);
-    if (input.identity.includes('@')) await requireStorefrontEmail(input.identity);
     return this.auth.register({ organizationId: publicOrganizationId(this.config), ...input });
   }
 

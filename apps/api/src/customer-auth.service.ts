@@ -24,6 +24,7 @@ import {
 import { CONFIG, DATABASE, LOGGER } from './tokens.js';
 import { NovostiEmailService } from './novosti-email.service.js';
 import { consumeLoginAttempt } from './login-attempts.js';
+import { requireStorefrontEmail } from './storefront-email.js';
 
 export interface CustomerTokenPair {
   accessToken: string;
@@ -178,6 +179,7 @@ export class CustomerAuthService {
     password: string;
     name: string;
   }) {
+    if (input.identity.includes('@')) await requireStorefrontEmail(input.identity);
     return new TransactionManager(this.database.pool, this.logger).run(async (client) => {
       const repo = new StorefrontRepository(client);
       const principal = await repo

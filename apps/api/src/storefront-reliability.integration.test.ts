@@ -1,6 +1,7 @@
 /* eslint-disable @typescript-eslint/no-unsafe-assignment, @typescript-eslint/no-unsafe-argument, @typescript-eslint/no-unsafe-member-access */
 import 'reflect-metadata';
 import { createHmac, randomBytes, randomUUID } from 'node:crypto';
+import { Resolver } from 'node:dns/promises';
 import type { INestApplication } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
 import {
@@ -17,7 +18,7 @@ import { createLogger } from '@daja/observability';
 import { sha256Hex } from '@daja/security';
 import { io, type Socket } from 'socket.io-client';
 import request from 'supertest';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { resetDatabase } from '../../../packages/database/test/helpers.js';
 import { AppModule } from './app.module.js';
 import { AuthService } from './auth.service.js';
@@ -156,6 +157,13 @@ describe('storefront and desktop write reliability', () => {
   });
 
   it('recovers a single order and email from parallel submissions and a lost response', async () => {
+    // The reserved fixture domain has no public DNS records.
+    const mx = vi
+      .spyOn(Resolver.prototype, 'resolveMx')
+      .mockResolvedValue([{ priority: 10, exchange: 'mail.example.test' }]);
+    onTestFinished(() => {
+      mx.mockRestore();
+    });
     const headers = {
       'Idempotency-Key': randomUUID(),
       'X-Daja-Checkout-Proof': randomBytes(32).toString('hex')
