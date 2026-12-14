@@ -7,6 +7,7 @@ import type { Logger } from '@daja/observability';
 import { brandedEmail, emailEscape } from '@daja/shared';
 import { parseWithSchema } from '@daja/validation';
 import { EmailDeliveryService } from './email-delivery.service.js';
+import { requireStorefrontEmail } from './storefront-email.js';
 import { OrderWhatsAppService } from './order-whatsapp.service.js';
 import { CONFIG, DATABASE, LOGGER } from './tokens.js';
 
@@ -34,6 +35,7 @@ export class ContactController {
   async submit(@Body() body: unknown) {
     const input = parseWithSchema(contactSchema, body);
     if (input.website) return { status: 'accepted' };
+    await requireStorefrontEmail(input.email);
     const details = `<p><strong>Ime:</strong> ${emailEscape(input.name)}<br><strong>Email:</strong> ${emailEscape(input.email)}<br><strong>Telefon:</strong> ${emailEscape(input.phone || 'Nije unet')}</p>`;
     const email = {
       recipients: [this.config.CONTACT_NOTIFICATION_EMAIL],

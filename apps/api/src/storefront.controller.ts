@@ -45,6 +45,7 @@ import {
 } from './runtime/browser-session.js';
 import { parseWithSchema, uuidSchema } from '@daja/validation';
 import { CustomerAuthService, serializeCustomerPrincipal } from './customer-auth.service.js';
+import { requireStorefrontEmail, storefrontEmailError } from './storefront-email.js';
 import { CustomerPasskeysService } from './customer-passkeys.service.js';
 import {
   beginBrowserPasskey,
@@ -350,8 +351,9 @@ export class CustomerAuthController {
 
   @Post('register')
   @Throttle({ default: { limit: 3, ttl: 60_000 } })
-  register(@Body() body: unknown) {
+  async register(@Body() body: unknown) {
     const input = parseWithSchema(registerSchema, body);
+    if (input.identity.includes('@')) await requireStorefrontEmail(input.identity);
     return this.auth.register({ organizationId: publicOrganizationId(this.config), ...input });
   }
 
@@ -931,6 +933,10 @@ export class StorefrontOrdersController {
       ? await this.auth.authenticateAccessToken(token).catch(() => null)
       : null;
     const input = parseWithSchema(orderSchema, body);
+    if (input.customer.email) {
+      const invalid = await storefrontEmailError(input.customer.email);
+      if (invalid) throw invalid;
+    }
     const organizationId = publicOrganizationId(this.config);
     const order = await new TransactionManager(this.database.pool, this.logger).run((client) =>
       this.placeOrder(client, organizationId, customer, input)
@@ -947,6 +953,8 @@ export class StorefrontOrdersController {
     const organizationId = publicOrganizationId(this.config);
     const customer = await this.checkoutCustomer(request, organizationId);
     const input = parseWithSchema(orderSchema, body);
+    // Resolve before acquiring a connection, but never reject the replay of a completed order.
+    const emailError = await storefrontEmailError(input.customer.email);
     const requestHash = checkoutRequestHash(this.config.JWT_ACCESS_SECRET, {
       customer: input.customer,
       note: input.note ?? '',
@@ -974,6 +982,7 @@ export class StorefrontOrdersController {
             throw new AppError('CHECKOUT_ATTEMPT_UNAVAILABLE', 'Checkout attempt not ready', 409);
           return { ...receipt, created: false };
         }
+        if (emailError) throw emailError;
         const order = await this.placeOrder(client, organizationId, customer, input);
         await attempt.finish(order.docId);
         return { order, guest: !customer, created: true };
@@ -1601,6 +1610,7 @@ export class StorefrontContentController {
         : null;
     const email =
       input.deliveryChannel === 'email' ? (input.email ?? owner?.email ?? undefined) : undefined;
+    if (input.deliveryChannel === 'email' && input.email) await requireStorefrontEmail(input.email);
     return this.productAlerts.subscribe({
       organizationId,
       productId: parseWithSchema(uuidSchema, productId),
@@ -1702,6 +1712,7 @@ export class StorefrontContentController {
       }),
       body
     );
+    await requireStorefrontEmail(input.email);
     await this.privacy.subscribeNewsletter({
       organizationId: publicOrganizationId(this.config),
       email: input.email,
@@ -1776,6 +1787,7 @@ export class StorefrontContentController {
       : null;
     const email = input.email ?? alertContact?.email ?? customer?.email;
     if (!email) throw new ValidationFailedError('Email adresa nije dostupna.');
+    if (input.email) await requireStorefrontEmail(input.email);
     return this.privacy.subscribeNewsletter({
       organizationId,
       email,
