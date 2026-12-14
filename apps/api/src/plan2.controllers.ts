@@ -198,6 +198,14 @@ import {
 } from './variant-groups.js';
 import { publicBrandPaths } from './catalog-brand-pages.js';
 import {
+  sitemapCacheKey,
+  sitemapCacheKeys,
+  sitemapIndex,
+  sitemapParts,
+  sitemapProducts,
+  type SitemapPart
+} from './catalog-sitemap.js';
+import {
   homeHeroSlidesSchema,
   publicHomeHeroSettings,
   readHomeHeroSettings,
@@ -720,43 +728,24 @@ export class PublicCatalogController {
   }
 
   @Get('sitemap.xml')
+  @ApiQuery({ name: 'part', required: false, enum: [...sitemapParts] })
   async sitemap(@Req() request: Request, @Res() response: Response): Promise<void> {
-    const ctx = this.publicContext(request);
-    const cacheKey = `catalog:sitemap:v11:${ctx.organizationId}`;
-    const cached = await this.redis.client.get(cacheKey);
-    if (cached) {
-      response
-        .type('application/xml')
-        .setHeader('Cache-Control', 'public, max-age=3600')
-        .send(cached);
-      return;
+    const { organizationId } = this.publicContext(request);
+    const part = parseWithSchema(z.enum(sitemapParts), request.query.part ?? 'index');
+    const cacheKey = sitemapCacheKey(organizationId, part);
+    const epoch = productCacheEpoch(organizationId);
+    const cached = await this.catalogDelivery.readPublicProductCache(cacheKey, epoch);
+    const xml = cached?.[0] ?? (await this.buildSitemap(organizationId, part));
+    if (cached && !cached[0]) {
+      this.catalogDelivery.rememberPublicProductCache(cacheKey, epoch, cached[1], 3_600_000, xml);
     }
+    response.type('application/xml').setHeader('Cache-Control', 'public, max-age=3600').send(xml);
+  }
 
-    const rows = (
-      await this.database.pool.query<{
-        slug: string;
-        updated_at: string | Date;
-        images: string[];
-      }>(
-        `SELECT p.slug, p.updated_at,
-                COALESCE(media.items, '[]'::jsonb) AS images
-         FROM products p
-         LEFT JOIN departments sitemap_department ON sitemap_department.id=p.department_id
-           AND sitemap_department.organization_id=p.organization_id AND sitemap_department.deleted_at IS NULL
-         LEFT JOIN LATERAL (
-           SELECT jsonb_agg(ma.public_url ORDER BY pm.is_primary DESC, pm.position ASC, pm.id) AS items
-           FROM product_media pm
-           JOIN media_assets ma ON ma.id = pm.media_asset_id AND ma.status = 'ready'
-           WHERE pm.organization_id = p.organization_id AND pm.product_id = p.id
-         ) media ON true
-         WHERE p.organization_id = $1 AND p.deleted_at IS NULL AND p.published
-           AND (p.active OR sitemap_department.slug='satovi')
-         ORDER BY p.updated_at DESC, p.id DESC`,
-        [ctx.organizationId]
-      )
-    ).rows;
+  private async buildSitemap(organizationId: string, part: SitemapPart) {
     const siteUrl = storefrontSiteUrl();
-    const brandPaths = await publicBrandPaths(this.database, ctx.organizationId, this.logger);
+    const pool = this.database.pool;
+    if (part === 'index') return sitemapIndex(pool, organizationId, siteUrl);
     const localizedEntries = (path: string, details = '') => {
       const serbianUrl = `${siteUrl}${path}`;
       const englishUrl = `${siteUrl}/en${path === '/' ? '' : path}`;
@@ -778,58 +767,57 @@ export class PublicCatalogController {
         .map((url) => `<url><loc>${escapeXml(url)}</loc>${alternates}${details}</url>`)
         .join('');
     };
-    const staticEntries = [
-      '/',
-      '/catalog',
-      '/kolekcije-satova',
-      '/magazin/brendovi/orient',
-      '/magazin/brendovi/orient-star',
-      '/magazin/brendovi/daniel-klein',
-      '/magazin/brendovi/casio',
-      '/magazin/brendovi/q-q',
-      '/magazin/clanci/g-shock-analogni-2500',
-      '/magazin/clanci/orient-jesen-zima-2026',
-      '/magazin/clanci/orient-mako-40-boje-2026',
+    let entries: string;
+    if (part === 'pages') {
+      const brandPaths = await publicBrandPaths(this.database, organizationId, this.logger);
+      entries = [
+        '/',
+        '/catalog',
+        '/kolekcije-satova',
+        '/magazin/brendovi/orient',
+        '/magazin/brendovi/orient-star',
+        '/magazin/brendovi/daniel-klein',
+        '/magazin/brendovi/casio',
+        '/magazin/brendovi/q-q',
+        '/magazin/clanci/g-shock-analogni-2500',
+        '/magazin/clanci/orient-jesen-zima-2026',
+        '/magazin/clanci/orient-mako-40-boje-2026',
 
-      '/muski-satovi',
-      '/zenski-satovi',
-      '/naocare',
-      '/baterije',
-      '/daljinski',
-      '/about',
-      '/contact',
-      '/faq',
-      '/usluge',
-      '/usluge/lasersko-graviranje',
-      '/usluge/zamena-baterije-sata',
-      '/usluge/zamena-narukvice-sata',
-      '/usluge/skracivanje-narukvice-sata',
-      '/usluge/programiranje-daljinskih-upravljaca',
-      '/graviranje',
-      ...(await publicLandingPages(this.database.pool, ctx.organizationId)).map(
-        (page) => page.path
-      ),
-      ...brandPaths
-    ]
-      .map((path) => localizedEntries(path))
-      .join('');
-    const entries = rows
-      .map((row) => {
-        const productPath = `/product/${encodeURIComponent(row.slug)}`;
-        const images = (Array.isArray(row.images) ? row.images : [])
-          .filter(Boolean)
-          .slice(0, 1)
-          .map((image) => `<image:image><image:loc>${escapeXml(image)}</image:loc></image:image>`)
-          .join('');
-        return localizedEntries(
-          productPath,
-          `<lastmod>${sitemapLastmod(row.updated_at)}</lastmod>${images}`
-        );
-      })
-      .join('');
-    const xml = `<?xml version="1.0" encoding="UTF-8"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9" xmlns:image="http://www.google.com/schemas/sitemap-image/1.1" xmlns:xhtml="http://www.w3.org/1999/xhtml">${staticEntries}${entries}</urlset>`;
-    await this.redis.client.set(cacheKey, xml, 'EX', 3600);
-    response.type('application/xml').setHeader('Cache-Control', 'public, max-age=3600').send(xml);
+        '/muski-satovi',
+        '/zenski-satovi',
+        '/naocare',
+        '/baterije',
+        '/daljinski',
+        '/about',
+        '/contact',
+        '/faq',
+        '/usluge',
+        '/usluge/lasersko-graviranje',
+        '/usluge/zamena-baterije-sata',
+        '/usluge/zamena-narukvice-sata',
+        '/usluge/skracivanje-narukvice-sata',
+        '/usluge/programiranje-daljinskih-upravljaca',
+        '/graviranje',
+        ...(await publicLandingPages(this.database.pool, organizationId)).map((page) => page.path),
+        ...brandPaths
+      ]
+        .map((path) => localizedEntries(path))
+        .join('');
+    } else {
+      const rows = await sitemapProducts(pool, organizationId, part);
+      entries = rows
+        .map((row) => {
+          const image = row.image
+            ? `<image:image><image:loc>${escapeXml(row.image)}</image:loc></image:image>`
+            : '';
+          return localizedEntries(
+            `/product/${encodeURIComponent(row.slug)}`,
+            `<lastmod>${sitemapLastmod(row.updated_at)}</lastmod>${image}`
+          );
+        })
+        .join('');
+    }
+    return `<?xml version="1.0" encoding="UTF-8"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9" xmlns:image="http://www.google.com/schemas/sitemap-image/1.1" xmlns:xhtml="http://www.w3.org/1999/xhtml">${entries}</urlset>`;
   }
 
   @Get('merchant-feed.xml')
@@ -4772,17 +4760,7 @@ export class StaffCatalogController {
   private async invalidateCatalog(organizationId: string, ...slugs: Array<string | undefined>) {
     const validSlugs = slugs.filter((slug): slug is string => Boolean(slug));
     const keys = [
-      `catalog:sitemap:${organizationId}`,
-      `catalog:sitemap:v2:${organizationId}`,
-      `catalog:sitemap:v3:${organizationId}`,
-      `catalog:sitemap:v4:${organizationId}`,
-      `catalog:sitemap:v5:${organizationId}`,
-      `catalog:sitemap:v6:${organizationId}`,
-      `catalog:sitemap:v7:${organizationId}`,
-      `catalog:sitemap:v8:${organizationId}`,
-      `catalog:sitemap:v9:${organizationId}`,
-      `catalog:sitemap:v10:${organizationId}`,
-      `catalog:sitemap:v11:${organizationId}`,
+      ...sitemapCacheKeys(organizationId),
       `catalog:merchant-feed:${organizationId}`,
       `catalog:merchant-feed:v2:${organizationId}`,
       `catalog:merchant-feed:v3:${organizationId}`,

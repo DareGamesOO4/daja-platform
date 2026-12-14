@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { sitemapCacheKeys } from './catalog-sitemap.js';
 import {
   catalogListingListeners,
   invalidatePublicCatalogCache,
@@ -200,10 +201,7 @@ export class CatalogDeliveryService implements OnModuleInit, OnModuleDestroy {
           ...['slug', 'slug:public-v2', 'slug:public-v3', 'slug:public-v4'].map(
             (key) => `catalog:${key}:${organizationId}:${slug}`
           ),
-          `catalog:sitemap:v8:${organizationId}`,
-          `catalog:sitemap:v9:${organizationId}`,
-          `catalog:sitemap:v10:${organizationId}`,
-          `catalog:sitemap:v11:${organizationId}`
+          ...sitemapCacheKeys(organizationId)
         ]);
       } catch (error) {
         this.logger.warn(
@@ -331,22 +329,10 @@ export class CatalogDeliveryService implements OnModuleInit, OnModuleDestroy {
         const prefix = delivered.organization_id;
         const keys = [
           ...delivered.cache_keys,
-          ...[
-            'sitemap',
-            'sitemap:v2',
-            'sitemap:v3',
-            'sitemap:v4',
-            'sitemap:v5',
-            'sitemap:v6',
-            'sitemap:v7',
-            'sitemap:v8',
-            'sitemap:v9',
-            'sitemap:v10',
-            'sitemap:v11',
-            'merchant-feed',
-            'merchant-feed:v2',
-            'merchant-feed:v3'
-          ].map((k) => `catalog:${k}:${prefix}`),
+          ...sitemapCacheKeys(prefix),
+          ...['merchant-feed', 'merchant-feed:v2', 'merchant-feed:v3'].map(
+            (k) => `catalog:${k}:${prefix}`
+          ),
           ...delivered.slugs.flatMap((slug) =>
             ['slug', 'slug:public-v2', 'slug:public-v3', 'slug:public-v4'].map(
               (k) => `catalog:${k}:${prefix}:${slug}`

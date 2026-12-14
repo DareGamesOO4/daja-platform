@@ -2992,7 +2992,36 @@
     "/api/v1/public/catalog/sitemap.xml": {
       "get": {
         "operationId": "PublicCatalogController_sitemap",
-        "parameters": [],
+        "parameters": [
+          {
+            "name": "part",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "enum": [
+                "index",
+                "pages",
+                "0",
+                "1",
+                "2",
+                "3",
+                "4",
+                "5",
+                "6",
+                "7",
+                "8",
+                "9",
+                "a",
+                "b",
+                "c",
+                "d",
+                "e",
+                "f"
+              ],
+              "type": "string"
+            }
+          }
+        ],
         "responses": { "200": { "description": "" } },
         "tags": ["PublicCatalog"]
       }
